@@ -104,7 +104,7 @@ impl AgentRuns {
                 }
             }
             Err(err) => {
-                tracing::warn!(%err, "the sweep's scan failed; sweeping the tracked processes only");
+                tracing::warn!(err = %sy_log::chain(&err), "the sweep's scan failed; sweeping the tracked processes only");
             }
         }
 
@@ -146,7 +146,7 @@ impl AgentRuns {
             && let Err(err) = tracking.store.untrack_processes(id, &rows).await
             && self.write_warn.ready()
         {
-            tracing::warn!(%err, "could not delete the run's process rows; engine start retries them");
+            tracing::warn!(err = %sy_log::chain(&err), "could not delete the run's process rows; engine start retries them");
         }
 
         let names: BTreeSet<&str> = targets.values().map(String::as_str).collect();

@@ -8,8 +8,10 @@ publish.workspace = true
 
 # Rule (spec 0001): sy-protocol, tokio, serde_json, dirs (plus small utility crates).
 # Never sy-core, sy-infra, any adapter, or tauri.
+# spec 0005: sy-log (default features: error chains only), so AC-8 holds here too.
 [dependencies]
 sy-protocol.workspace = true
+sy-log.workspace = true
 dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true

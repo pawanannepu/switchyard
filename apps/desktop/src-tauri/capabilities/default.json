@@ -1,7 +1,27 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window may only relay frames to and from the engine. No file system, shell, HTTP or process access.",
+  "description": "The main window may relay frames to and from the engine, log UI errors, toggle Detailed logging, listen for the host's diagnostics:open event, and get a diagnostics bundle as redacted text pages (saved only where you pick in the native dialog). It may open the native folder picker and get back the path you chose. It never gets file access: no file system, shell, HTTP or process permission, and it never emits events.",
   "windows": ["main"],
-  "permissions": ["allow-engine-subscribe", "allow-engine-send", "allow-engine-restart"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-engine-subscribe",
+    "allow-engine-send",
+    "allow-engine-restart",
+    "allow-log-ui",
+    "allow-log-set-detailed",
+    "allow-diagnostics-take-request",
+    "allow-diagnostics-prepare",
+    "allow-diagnostics-read",
+    "allow-diagnostics-save",
+    "allow-diagnostics-reveal",
+    "allow-diagnostics-discard",
+    "allow-pick-folder",
+    "allow-focus-workspace",
+    "allow-open-external",
+    "allow-update-check",
+    "allow-update-install",
+    "allow-update-restart"
+  ]
 }

@@ -1,0 +1,85 @@
+// Locale aware formatting helpers (spec 0006, AC-8). Every number, size,
+// date and duration the UI shows goes through here.
+
+/** The UI locale. English only until translations land. */
+export const LOCALE = "en";
+
+const plurals = new Intl.PluralRules(LOCALE);
+const integer = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
+const decimal = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 });
+const relative = new Intl.RelativeTimeFormat(LOCALE, { numeric: "auto" });
+const dateTime = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium", timeStyle: "short" });
+const time = new Intl.DateTimeFormat(LOCALE, { timeStyle: "short" });
+
+/** The plural forms a message needs; `other` is always required. */
+export interface PluralForms {
+  zero?: string;
+  one?: string;
+  two?: string;
+  few?: string;
+  many?: string;
+  other: string;
+}
+
+/** Pick the plural form for `count` and put the count in place of `#`. */
+export function plural(count: number, forms: PluralForms): string {
+  const rule = plurals.select(count);
+  const form = (rule === "other" ? undefined : forms[rule]) ?? forms.other;
+  return form.replaceAll("#", integer.format(count));
+}
+
+/** A whole number with grouping, such as 12,480. */
+export function formatNumber(n: number): string {
+  return integer.format(n);
+}
+
+/** A byte count, such as 4.2 MB. */
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 ? integer.format(value) : decimal.format(value)} ${units[unit] ?? "B"}`;
+}
+
+/** A duration in ms, such as 1h 4m, 3m 12s or 8s. */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${String(h)}h ${String(m)}m`;
+  if (m > 0) return `${String(m)}m ${String(s)}s`;
+  return `${String(s)}s`;
+}
+
+/** Money in micro units of `currency`, such as $0.42. */
+export function formatMoney(micros: number, currency: string): string {
+  return new Intl.NumberFormat(LOCALE, { style: "currency", currency, maximumFractionDigits: 4 }).format(
+    micros / 1_000_000,
+  );
+}
+
+/** A date and time, such as Dec 12, 2026, 3:04 PM. */
+export function formatDateTime(ms: number): string {
+  return dateTime.format(ms);
+}
+
+/** A time of day, such as 3:04 PM. */
+export function formatTime(ms: number): string {
+  return time.format(ms);
+}
+
+/** How long ago, such as "5 minutes ago" or "yesterday". */
+export function formatRelative(ms: number, now: number = Date.now()): string {
+  const diff = (ms - now) / 1000;
+  const abs = Math.abs(diff);
+  if (abs < 45) return relative.format(Math.round(diff), "second");
+  if (abs < 2700) return relative.format(Math.round(diff / 60), "minute");
+  if (abs < 79200) return relative.format(Math.round(diff / 3600), "hour");
+  if (abs < 86400 * 26) return relative.format(Math.round(diff / 86400), "day");
+  return formatDateTime(ms);
+}

@@ -2,3 +2,15 @@
 # Tests may still use them: a panic there is a clear test failure.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+
+# One way to log (spec 0005, AC-20): `tracing` through `sy-log`. The allowed
+# spots carry `#[allow(clippy::disallowed_macros)]` with a reason: `--version`
+# and fatal errors in the two `main`s, sy-devbridge's handshake, build scripts,
+# sy-fake-agent, sy-signal and `gen-schema` (stdout is their interface), and tests.
+disallowed-macros = [
+  { path = "std::println", reason = "log with tracing (spec 0005)" },
+  { path = "std::print", reason = "log with tracing (spec 0005)" },
+  { path = "std::eprintln", reason = "log with tracing (spec 0005)" },
+  { path = "std::eprint", reason = "log with tracing (spec 0005)" },
+  { path = "std::dbg", reason = "log with tracing (spec 0005)" },
+]

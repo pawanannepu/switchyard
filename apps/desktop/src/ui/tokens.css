@@ -1,0 +1,153 @@
+/* Design tokens (spec 0006). The only file with raw color values. Every text
+   pair below meets WCAG 2.2 AA (4.5:1 body, 3:1 large text and boundaries)
+   in both themes. */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --sy-bg: #f5f5f3;
+  --sy-surface: #ffffff;
+  --sy-surface-raised: #ffffff;
+  --sy-surface-sunken: #eeeeeb;
+  --sy-surface-hover: #ecece8;
+  --sy-surface-selected: #e4ebfb;
+  --sy-overlay: rgb(20 20 19 / 42%);
+
+  --sy-text: #1b1b19;
+  --sy-text-muted: #55554f;
+  --sy-text-faint: #6b6b65;
+  --sy-border: #dcdcd6;
+  --sy-border-strong: #83837c;
+
+  --sy-accent: #2456c7;
+  --sy-accent-hover: #1d47a8;
+  --sy-accent-text: #1f4fb8;
+  --sy-on-accent: #ffffff;
+  --sy-danger: #b3261e;
+  --sy-danger-hover: #93201a;
+  --sy-on-danger: #ffffff;
+  --sy-focus: #2456c7;
+
+  --sy-status-running: #1d58c4;
+  --sy-status-running-bg: #e6eefc;
+  --sy-status-waiting: #8a4f00;
+  --sy-status-waiting-bg: #fdf0d8;
+  --sy-status-finished: #17733a;
+  --sy-status-finished-bg: #e2f3e7;
+  --sy-status-failed: #b3261e;
+  --sy-status-failed-bg: #fbe6e4;
+  --sy-status-queued: #55554f;
+  --sy-status-queued-bg: #ecece8;
+  --sy-status-merged: #6a3fb5;
+  --sy-status-merged-bg: #efe8fa;
+
+  --sy-diff-add-bg: #e3f5e8;
+  --sy-diff-add-text: #135c2e;
+  --sy-diff-del-bg: #fbe8e6;
+  --sy-diff-del-text: #8f1f18;
+
+  --sy-terminal-bg: #111110;
+  --sy-terminal-text: #e8e8e5;
+
+  --sy-shadow-raised: 0 1px 2px rgb(0 0 0 / 6%), 0 4px 16px rgb(0 0 0 / 8%);
+  --sy-shadow-overlay: 0 8px 40px rgb(0 0 0 / 22%);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --sy-bg: #131312;
+  --sy-surface: #1b1b19;
+  --sy-surface-raised: #232321;
+  --sy-surface-sunken: #0f0f0e;
+  --sy-surface-hover: #2a2a27;
+  --sy-surface-selected: #1d2a47;
+  --sy-overlay: rgb(0 0 0 / 60%);
+
+  --sy-text: #ecece9;
+  --sy-text-muted: #aaaaa4;
+  --sy-text-faint: #909089;
+  --sy-border: #33332f;
+  --sy-border-strong: #6e6e67;
+
+  --sy-accent: #8fb0ff;
+  --sy-accent-hover: #a9c2ff;
+  --sy-accent-text: #9dbaff;
+  --sy-on-accent: #0b1734;
+  --sy-danger: #ff8a80;
+  --sy-danger-hover: #ffa69e;
+  --sy-on-danger: #3a0b07;
+  --sy-focus: #8fb0ff;
+
+  --sy-status-running: #8fb0ff;
+  --sy-status-running-bg: #1a2743;
+  --sy-status-waiting: #f2b95e;
+  --sy-status-waiting-bg: #36290f;
+  --sy-status-finished: #72d08e;
+  --sy-status-finished-bg: #142e1c;
+  --sy-status-failed: #ff8a80;
+  --sy-status-failed-bg: #3a1815;
+  --sy-status-queued: #aaaaa4;
+  --sy-status-queued-bg: #2a2a27;
+  --sy-status-merged: #c5a6ff;
+  --sy-status-merged-bg: #2a1f40;
+
+  --sy-diff-add-bg: #12301c;
+  --sy-diff-add-text: #9be3b0;
+  --sy-diff-del-bg: #3a1714;
+  --sy-diff-del-text: #ffb3ab;
+
+  --sy-terminal-bg: #0c0c0b;
+  --sy-terminal-text: #e8e8e5;
+
+  --sy-shadow-raised: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 16px rgb(0 0 0 / 35%);
+  --sy-shadow-overlay: 0 8px 40px rgb(0 0 0 / 60%);
+}
+
+:root {
+  --sy-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --sy-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  --sy-text-xs: 11px;
+  --sy-text-sm: 12px;
+  --sy-text-md: 13px;
+  --sy-text-lg: 15px;
+  --sy-text-xl: 18px;
+  --sy-text-2xl: 22px;
+  --sy-weight-regular: 400;
+  --sy-weight-medium: 500;
+  --sy-weight-bold: 600;
+  --sy-leading: 1.45;
+  --sy-leading-tight: 1.25;
+
+  --sy-space-1: 4px;
+  --sy-space-2: 8px;
+  --sy-space-3: 12px;
+  --sy-space-4: 16px;
+  --sy-space-5: 20px;
+  --sy-space-6: 24px;
+  --sy-space-7: 32px;
+  --sy-space-8: 40px;
+
+  --sy-radius-sm: 4px;
+  --sy-radius-md: 6px;
+  --sy-radius-lg: 10px;
+  --sy-radius-pill: 999px;
+
+  --sy-control-height: 28px;
+  --sy-control-height-lg: 34px;
+  --sy-sidebar-width: 232px;
+  --sy-statusbar-height: 26px;
+
+  --sy-dur-fast: 100ms;
+  --sy-dur: 160ms;
+  --sy-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --sy-dur-fast: 0ms;
+    --sy-dur: 0ms;
+  }
+}

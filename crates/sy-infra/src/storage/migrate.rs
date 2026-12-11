@@ -43,6 +43,56 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0003_run_process.sql"),
         rebuild: false,
     },
+    Migration {
+        name: "0004_workspace_board.sql",
+        sql: include_str!("../../migrations/0004_workspace_board.sql"),
+        rebuild: false,
+    },
+    Migration {
+        name: "0005_env_var.sql",
+        sql: include_str!("../../migrations/0005_env_var.sql"),
+        rebuild: false,
+    },
+    Migration {
+        name: "0006_agent.sql",
+        sql: include_str!("../../migrations/0006_agent.sql"),
+        rebuild: false,
+    },
+    Migration {
+        name: "0007_review_comment.sql",
+        sql: include_str!("../../migrations/0007_review_comment.sql"),
+        rebuild: false,
+    },
+    Migration {
+        name: "0008_run_usage.sql",
+        sql: include_str!("../../migrations/0008_run_usage.sql"),
+        rebuild: false,
+    },
+    Migration {
+        name: "0009_pull_request.sql",
+        sql: include_str!("../../migrations/0009_pull_request.sql"),
+        rebuild: false,
+    },
+    Migration {
+        name: "0010_search.sql",
+        sql: include_str!("../../migrations/0010_search.sql"),
+        rebuild: false,
+    },
+    Migration {
+        name: "0011_prompt_template.sql",
+        sql: include_str!("../../migrations/0011_prompt_template.sql"),
+        rebuild: false,
+    },
+    Migration {
+        name: "0012_extension.sql",
+        sql: include_str!("../../migrations/0012_extension.sql"),
+        rebuild: false,
+    },
+    Migration {
+        name: "0013_task_creator.sql",
+        sql: include_str!("../../migrations/0013_task_creator.sql"),
+        rebuild: false,
+    },
 ];
 
 /// The newest schema version a list of migrations reaches.

@@ -364,6 +364,12 @@ impl Store for FaultyStore {
         self.check()?;
         self.inner.expire_pending_approvals().await
     }
+    async fn diagnostics_counts(&self) -> Result<crate::ports::DiagnosticsCounts, StoreError> {
+        self.inner.diagnostics_counts().await
+    }
+    async fn list_settings(&self, limit: usize) -> Result<Vec<(String, JsonValue)>, StoreError> {
+        self.inner.list_settings(limit).await
+    }
     async fn log_total_ended(&self) -> Result<u64, StoreError> {
         self.inner.log_total_ended().await
     }

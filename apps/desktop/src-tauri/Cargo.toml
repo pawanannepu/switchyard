@@ -14,22 +14,29 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }
 
-# Rule (spec 0001): sy-protocol, sy-client, tauri and its plugins.
+# Rule (spec 0001, amended by spec 0005): sy-protocol, sy-client, sy-log, zip, tauri and its plugins.
 # Never sy-core, sy-infra, sy-daemon or an adapter.
 [dependencies]
 sy-protocol.workspace = true
 sy-client.workspace = true
+sy-log = { workspace = true, features = ["init"] }
 tauri = { version = "2.12.7", features = ["tray-icon"] }
 tauri-plugin-dialog = "2.8.4"
+tauri-plugin-notification = "2"
+tauri-plugin-updater = "2"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tracing-appender.workspace = true
-tracing-subscriber.workspace = true
+dirs.workspace = true
+getrandom.workspace = true
+zip.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix.workspace = true
+rustix = { workspace = true, features = ["fs", "system"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

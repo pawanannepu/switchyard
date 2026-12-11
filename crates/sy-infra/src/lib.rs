@@ -7,6 +7,17 @@
 #[cfg(unix)]
 pub mod agents;
 pub mod clock;
+#[cfg(unix)]
+pub mod forge;
+#[cfg(unix)]
+pub mod git;
+#[cfg(unix)]
+pub mod handoff;
 pub mod limits;
+#[cfg(unix)]
+pub mod sandbox;
+#[cfg(unix)]
+pub mod secrets;
 pub mod signals;
 pub mod storage;
+pub mod worktree_files;

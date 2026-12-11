@@ -144,9 +144,9 @@ pub fn write_backup(
     match prune_backups(paths, KEEP_BACKUPS) {
         Ok(0) => {}
         Ok(pruned) => tracing::info!(pruned, "old backups pruned"),
-        Err(err) => tracing::warn!(%err, "could not prune old backups"),
+        Err(err) => tracing::warn!(err = %sy_log::chain(&err), "could not prune old backups"),
     }
-    tracing::info!(backup = %file_name, version, "backup written");
+    tracing::info!(path = %file_name, version, "backup written");
     Ok(file_name)
 }
 
@@ -181,7 +181,7 @@ pub fn backup_due(
             .first()
             .is_none_or(|newest| now_ms.saturating_sub(newest.at_ms) > BACKUP_MAX_AGE_MS),
         Err(err) => {
-            tracing::warn!(%err, "could not list backups");
+            tracing::warn!(err = %sy_log::chain(&err), "could not list backups");
             false
         }
     }

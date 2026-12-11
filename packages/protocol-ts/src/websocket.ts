@@ -13,10 +13,10 @@ export function webSocketTransport(url: string): Transport {
   socket.addEventListener("open", () => {
     for (const frame of queue.splice(0)) socket.send(frame);
   });
-  socket.addEventListener("message", (event: MessageEvent<string>) => {
+  socket.addEventListener("message", (event) => {
     let message: unknown;
     try {
-      message = JSON.parse(event.data);
+      message = JSON.parse(String(event.data));
     } catch {
       return;
     }

@@ -35,6 +35,7 @@ mkdirSync(outDir, { recursive: true });
 const binaries = [
   { pkg: "sy-daemon", bin: "switchyardd", features: devtools ? ["--features", "devtools"] : [] },
   { pkg: "sy-signal", bin: "sy-signal", features: [] },
+  { pkg: "sy-mcp", bin: "sy-mcp", features: [] },
 ];
 
 const built = [];

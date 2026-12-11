@@ -73,6 +73,34 @@ error_codes! {
     /// The engine is shutting down.
     EngineShuttingDown = -32011,
 
+    // project
+    /// No project has that id.
+    ProjectNotFound = -32020,
+    /// The path is not inside a git work tree (or is a bare repository).
+    NotAGitRepo = -32021,
+    /// That repository is already a project; `data.project` is the existing one.
+    ProjectExists = -32022,
+    /// A git command failed; the message has git's own words.
+    GitFailed = -32023,
+
+    // task
+    /// No task has that id.
+    TaskNotFound = -32030,
+    /// No workspace has that id.
+    WorkspaceNotFound = -32031,
+    /// The workspace is merged or discarded.
+    WorkspaceClosed = -32032,
+    /// The merge would conflict; `data.paths` lists the files. Nothing changed.
+    MergeConflict = -32033,
+    /// The base branch is checked out with uncommitted changes, so merging there would risk them.
+    BaseDirty = -32034,
+    /// A destructive method was called without `confirm: true`.
+    ConfirmRequired = -32035,
+    /// The base branch moved while merging; try again.
+    BaseMoved = -32036,
+    /// The workspace is still being prepared.
+    WorkspaceNotReady = -32037,
+
     // run
     /// No run has that id.
     RunNotFound = -32040,

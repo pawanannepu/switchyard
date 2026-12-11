@@ -169,9 +169,9 @@ impl RunEntry {
             Ok(()) => f.log_len = offset + data.len() as u64,
             Err(err) => {
                 f.log_ok = false;
-                tracing::error!(run = %self.id, %err, "run log append failed; output now streams from memory only");
+                tracing::error!(run_id = %self.id, err = %sy_log::chain(&err), "run log append failed; output now streams from memory only");
                 if let Err(err) = log.truncate(&self.id, f.log_len) {
-                    tracing::error!(run = %self.id, %err, "could not cut the run log back to its last good byte");
+                    tracing::error!(run_id = %self.id, err = %sy_log::chain(&err), "could not cut the run log back to its last good byte");
                 }
                 if let Some(sink) = lock(failures).as_ref() {
                     let _ = sink.send((self.id.clone(), err));

@@ -33,6 +33,13 @@ impl RpcError {
             data: None,
         }
     }
+
+    /// The same error with extra detail for the caller.
+    #[must_use]
+    pub fn with_data(mut self, data: Value) -> Self {
+        self.data = Some(data);
+        self
+    }
 }
 
 impl std::fmt::Display for RpcError {
@@ -84,6 +91,17 @@ pub enum ParseFailure {
         reason: &'static str,
     },
 }
+
+impl std::fmt::Display for ParseFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ParseFailure::Json(msg) => write!(f, "not JSON: {msg}"),
+            ParseFailure::Shape { reason, .. } => write!(f, "not a JSON-RPC message: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for ParseFailure {}
 
 impl Message {
     /// Parses one line (without its newline).
@@ -195,6 +213,18 @@ pub fn response_line(id: &Value, outcome: &Result<Value, RpcError>) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn parse_failure_should_display_its_reason_as_an_error() {
+        let shape = Message::parse("[]").unwrap_err();
+        assert_eq!(
+            shape.to_string(),
+            "not a JSON-RPC message: message must be an object"
+        );
+        let json = Message::parse("{").unwrap_err();
+        assert!(json.to_string().starts_with("not JSON: "), "{json}");
+        let _: &dyn std::error::Error = &json;
+    }
 
     #[test]
     fn parse_should_read_null_result_as_success() {

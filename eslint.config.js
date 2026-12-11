@@ -55,6 +55,12 @@ export default defineConfig(
     files: ["apps/desktop/src/**/*.{ts,tsx}"],
     extends: [jsxA11y.flatConfigs.strict, reactHooks.configs.flat.recommended],
     languageOptions: { globals: globals.browser },
+    // log.ts is the only way the UI logs (spec 0005, AC-20).
+    rules: { "no-console": "error" },
+  },
+  {
+    files: ["apps/desktop/src/log.ts"],
+    rules: { "no-console": "off" },
   },
 
   // Node side TypeScript: configs and the Playwright suite.

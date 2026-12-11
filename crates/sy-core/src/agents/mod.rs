@@ -314,10 +314,14 @@ pub struct AgentRunsDeps {
     pub timings: Timings,
     /// Where approval changes go, for the engine to send to its clients.
     pub approvals: mpsc::UnboundedSender<ApprovalNotice>,
+    /// The process sandbox, where the OS has one (feature 11).
+    pub sandbox: Option<Arc<dyn Sandbox>>,
+    /// Where usage reports go (spec 0023).
+    pub usage: Option<mpsc::UnboundedSender<(RunId, sy_adapter_api::UsageReport)>>,
 }
 
 /// One run to launch.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct StartRun {
     /// Its workspace: agent id, options and worktree come from here.
     pub workspace: Workspace,
@@ -327,7 +331,57 @@ pub struct StartRun {
     pub size: PtySize,
     /// The highest limit source (`dev.agent_run.limits`); empty otherwise.
     pub limits: LimitOverride,
+    /// Follow up text, stored as `run.input` (spec 0007, AC-12).
+    pub input: Option<String>,
+    /// The run this one resumes and the agent session to resume (spec 0007, AC-12; feature 23).
+    pub resume: Option<(RunId, String)>,
+    /// The agent options for this run; `workspace.agent_options` when `None`
+    /// (the engine adds project defaults such as the permission mode).
+    pub options: Option<serde_json::Value>,
+    /// Variables set on top of the login environment, before the plan's own
+    /// (project variables and secrets, feature 14).
+    pub extra_env: Vec<(String, String)>,
+    /// Confine the process (feature 11): the sandbox wraps the spawn.
+    pub sandbox: Option<SandboxPolicy>,
+    /// What the run is: an agent (default), a setup script or a run script.
+    pub kind: RunKind,
+    /// The adapter to launch through instead of the workspace's agent (the
+    /// built in script adapter, spec 0012).
+    pub adapter: Option<Arc<dyn sy_adapter_api::AgentAdapter>>,
+    /// Launch this already `queued` run instead of creating one (spec 0022).
+    pub queued: Option<RunId>,
 }
+
+impl std::fmt::Debug for StartRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StartRun")
+            .field("workspace", &self.workspace.id)
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StartRun {
+    /// A plain launch of the workspace's agent with this prompt.
+    pub fn new(workspace: Workspace, prompt: String, size: PtySize) -> Self {
+        Self {
+            workspace,
+            prompt,
+            size,
+            limits: LimitOverride::default(),
+            input: None,
+            resume: None,
+            options: None,
+            extra_env: Vec::new(),
+            sandbox: None,
+            kind: RunKind::Agent,
+            adapter: None,
+            queued: None,
+        }
+    }
+}
+
+pub use ports::{Sandbox, SandboxPolicy};
 
 /// Why [`AgentRuns::start`] made no run (a run that fails to launch is a
 /// `failed` run, not an error).
@@ -437,11 +491,17 @@ pub struct AgentRuns {
     socket: String,
     timings: Timings,
     approvals: mpsc::UnboundedSender<ApprovalNotice>,
+    /// Confines agent processes when a run asks for it (feature 11).
+    sandbox: Option<Arc<dyn Sandbox>>,
+    /// Where usage reports go, for the engine to store (spec 0023).
+    usage: Option<mpsc::UnboundedSender<(RunId, sy_adapter_api::UsageReport)>>,
     /// Numbers each hook call, so a closed one can be named.
     next_call: AtomicU64,
     live: Mutex<HashMap<RunId, LiveRun>>,
     /// Signal token to its driver's control lane, while the run is live.
     signals: Mutex<HashMap<String, mpsc::UnboundedSender<Control>>>,
+    /// Signal token to its run, while the run is live (agent control, spec 0028).
+    token_runs: Mutex<HashMap<String, RunId>>,
     /// Runs still between their start and the end of their end sequence.
     drivers: watch::Sender<usize>,
     /// Invalid limit settings already warned about, once per (key, scope, value).
@@ -481,15 +541,45 @@ impl AgentRuns {
             socket: deps.socket,
             timings: deps.timings,
             approvals: deps.approvals,
+            sandbox: deps.sandbox,
+            usage: deps.usage,
             next_call: AtomicU64::new(1),
             live: Mutex::new(HashMap::new()),
             signals: Mutex::new(HashMap::new()),
+            token_runs: Mutex::new(HashMap::new()),
             drivers: watch::Sender::new(0),
             bad_settings: Mutex::new(HashSet::new()),
             tracking: Mutex::new(HashMap::new()),
             write_warn: WarnEvery::default(),
             scan_warn: WarnEvery::default(),
         })
+    }
+
+    /// Whether this engine can confine agent processes (feature 11).
+    pub fn has_sandbox(&self) -> bool {
+        self.sandbox.is_some()
+    }
+
+    /// The live run a signal token belongs to (agent control, spec 0028).
+    pub fn run_for_token(&self, token: &str) -> Option<RunId> {
+        lock(&self.token_runs).get(token).cloned()
+    }
+
+    /// Hand a run's usage report to the engine (spec 0023).
+    pub fn report_usage(&self, run: &RunId, usage: sy_adapter_api::UsageReport) {
+        if let Some(tx) = &self.usage {
+            let _ = tx.send((run.clone(), usage));
+        }
+    }
+
+    /// The sandbox mechanism's name, when there is one.
+    pub fn sandbox_kind(&self) -> Option<&'static str> {
+        self.sandbox.as_ref().map(|s| s.kind())
+    }
+
+    /// The run hub (output, input and control of live runs).
+    pub fn hub(&self) -> &Arc<RunHub> {
+        &self.hub
     }
 
     /// Every registered adapter.
@@ -607,23 +697,33 @@ impl AgentRuns {
         store: Arc<dyn RunWrites>,
         req: StartRun,
     ) -> Result<RunId, StartError> {
-        let adapter = self
-            .adapters
-            .get(&req.workspace.agent_id)
-            .ok_or_else(|| StartError::UnknownAgent(req.workspace.agent_id.clone()))?;
-        let id = RunId::new();
-        store
-            .create_run(
-                Actor::User,
-                NewRun {
-                    id: id.clone(),
-                    workspace_id: req.workspace.id.clone(),
-                    kind: RunKind::Agent,
-                    input: None,
-                    resumes_run_id: None,
-                },
-            )
-            .await?;
+        let adapter = match &req.adapter {
+            Some(adapter) => Arc::clone(adapter),
+            None => self
+                .adapters
+                .get(&req.workspace.agent_id)
+                .ok_or_else(|| StartError::UnknownAgent(req.workspace.agent_id.clone()))?,
+        };
+        let id = match &req.queued {
+            // A queued run's row already exists (the queue, spec 0022).
+            Some(id) => id.clone(),
+            None => {
+                let id = RunId::new();
+                store
+                    .create_run(
+                        Actor::User,
+                        NewRun {
+                            id: id.clone(),
+                            workspace_id: req.workspace.id.clone(),
+                            kind: req.kind,
+                            input: req.input.clone(),
+                            resumes_run_id: req.resume.as_ref().map(|(run, _)| run.clone()),
+                        },
+                    )
+                    .await?;
+                id
+            }
+        };
         let (writer, hub_control) = self.hub.create_run(id.clone())?;
         if let Err(err) = store
             .transition_run(Actor::Engine, &id, RunTransition::to(RunStatus::Starting))
@@ -641,6 +741,7 @@ impl AgentRuns {
             },
         );
         lock(&self.signals).insert(token.clone(), control_tx.clone());
+        lock(&self.token_runs).insert(token.clone(), id.clone());
         self.drivers.send_modify(|n| *n += 1);
 
         let span = tracing::info_span!("run", run_id = %id, agent_id = %adapter.id());
@@ -696,7 +797,7 @@ impl AgentRuns {
             Ok(values) => Some(values),
             Err(err) => {
                 self.warn_setting_once("*", SettingScope::Project, &err.to_string(), || {
-                    tracing::warn!(%err, "could not read the project's limit settings; skipped them");
+                    tracing::warn!(err = %sy_log::chain(&err), "could not read the project's limit settings; skipped them");
                 });
                 None
             }
@@ -710,7 +811,7 @@ impl AgentRuns {
                 Ok(None) => {}
                 Err(err) => {
                     self.warn_setting_once(key, SettingScope::Global, &err.to_string(), || {
-                        tracing::warn!(key, %err, "could not read a global limit setting; skipped it");
+                        tracing::warn!(key, err = %sy_log::chain(&err), "could not read a global limit setting; skipped it");
                     });
                 }
             }
@@ -757,8 +858,11 @@ impl AgentRuns {
         let launch_dir = blocking(move || runtime.create(&run))
             .await
             .map_err(|e| format!("could not create the launch dir: {e}"))?;
-        let options: serde_json::Value = serde_json::from_str(&req.workspace.agent_options)
-            .map_err(|e| format!("agent options are not valid JSON: {e}"))?;
+        let options: serde_json::Value = match &req.options {
+            Some(options) => options.clone(),
+            None => serde_json::from_str(&req.workspace.agent_options)
+                .map_err(|e| format!("agent options are not valid JSON: {e}"))?,
+        };
         let login = self.login.snapshot().await;
         let launch = adapter
             .launch(&LaunchRequest {
@@ -766,7 +870,7 @@ impl AgentRuns {
                 prompt: req.prompt.clone(),
                 cwd: req.workspace.worktree_path.clone(),
                 options,
-                resume: None,
+                resume: req.resume.as_ref().map(|(_, session)| session.clone()),
                 launch_dir,
                 signal: SignalEndpoint {
                     helper: self.signal_helper.clone(),
@@ -812,7 +916,9 @@ impl AgentRuns {
                     .ok_or_else(|| format!("{name:?} was not found on the login PATH"))?
             }
         };
-        let env = agent_env(&login.vars, &plan, &self.socket, token);
+        let mut base_env = login.exposed();
+        base_env.extend(req.extra_env.iter().cloned());
+        let env = agent_env(&base_env, &plan, &self.socket, token);
         let pty = Arc::clone(&self.pty);
         tracing::info!(
             program = program.rsplit('/').next().unwrap_or_default(),
@@ -826,6 +932,10 @@ impl AgentRuns {
             cwd: req.workspace.worktree_path.clone(),
             env,
             size: req.size,
+        };
+        let spawn = match (&req.sandbox, &self.sandbox) {
+            (Some(policy), Some(sandbox)) => sandbox.wrap(spawn, policy),
+            _ => spawn,
         };
         let child = blocking(move || pty.spawn(spawn).map_err(|e| std::io::Error::other(e.0)))
             .await
@@ -869,7 +979,7 @@ impl AgentRuns {
             pid_started_at: started,
         };
         if let Err(err) = store.set_run_process(id, process).await {
-            tracing::warn!(%err, "could not record the run's process");
+            tracing::warn!(err = %sy_log::chain(&err), "could not record the run's process");
         }
         if let Some(started_at) = started {
             let row = TrackedProcess {
@@ -879,7 +989,7 @@ impl AgentRuns {
                 first_seen_at: self.clock.now_ms(),
             };
             if let Err(err) = store.track_processes(id, &[row], true).await {
-                tracing::warn!(%err, "could not record the run's main process");
+                tracing::warn!(err = %sy_log::chain(&err), "could not record the run's main process");
             }
         }
         Tracker::new(pid, started, name)
@@ -961,7 +1071,7 @@ impl AgentRuns {
             process.signal_group(GroupSignal::Kill);
             return Err(format!("could not start the run's threads: {err}"));
         }
-        tokio::spawn(pump(hub_control, input_rx, write_tx));
+        tokio::spawn(pump(hub_control, input_rx, write_tx).instrument(span.clone()));
         let driver = Driver::new(
             Arc::clone(self),
             Arc::clone(&store),
@@ -1036,7 +1146,7 @@ impl AgentRuns {
             },
         );
         if let Err(err) = store.transition_run(Actor::Engine, id, end).await {
-            tracing::warn!(%err, "could not record the failed launch");
+            tracing::warn!(err = %sy_log::chain(&err), "could not record the failed launch");
         }
         self.remove_launch_dir(id).await;
         self.finish(id);
@@ -1057,13 +1167,14 @@ impl AgentRuns {
         let runtime = Arc::clone(&self.runtime);
         let run = id.clone();
         if let Err(err) = blocking(move || runtime.remove(&run)).await {
-            tracing::warn!(%err, "could not remove the launch dir");
+            tracing::warn!(err = %sy_log::chain(&err), "could not remove the launch dir");
         }
     }
 
     /// New hook calls with this token are refused from now on.
     fn revoke(&self, token: &str) {
         lock(&self.signals).remove(token);
+        lock(&self.token_runs).remove(token);
     }
 
     /// The run reached its terminal transition: its control lane goes, and
@@ -1235,7 +1346,7 @@ fn spawn_writer(
                 PtyCommand::Resize(size) => io.resize(size),
             };
             if let Err(err) = result {
-                tracing::debug!(%err, "terminal write failed");
+                tracing::debug!(err = %sy_log::chain(&err), "terminal write failed");
             }
         }
         // Dropping `io` closes the PTY master's write side.
@@ -1298,7 +1409,7 @@ fn spawn_waiter(
     let control = guard.control.clone();
     guard.spawn(move || {
         let exit = process.wait().unwrap_or_else(|err| {
-            tracing::warn!(%err, "could not wait for the agent");
+            tracing::warn!(err = %sy_log::chain(&err), "could not wait for the agent");
             sy_adapter_api::ExitInfo {
                 code: None,
                 signal: None,

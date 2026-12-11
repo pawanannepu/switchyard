@@ -1,0 +1,127 @@
+/* Base element styles on top of the tokens (spec 0006). */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--sy-bg);
+  color: var(--sy-text);
+  font-family: var(--sy-font);
+  font-size: var(--sy-text-md);
+  line-height: var(--sy-leading);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  line-height: var(--sy-leading-tight);
+  font-weight: var(--sy-weight-bold);
+}
+
+h1 {
+  font-size: var(--sy-text-xl);
+}
+
+h2 {
+  font-size: var(--sy-text-lg);
+}
+
+h3 {
+  font-size: var(--sy-text-md);
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--sy-accent-text);
+}
+
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--sy-font-mono);
+  font-size: 0.95em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--sy-focus);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--sy-surface-selected);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.sy-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.sy-muted {
+  color: var(--sy-text-muted);
+}
+
+.sy-faint {
+  color: var(--sy-text-faint);
+}
+
+.sy-mono {
+  font-family: var(--sy-font-mono);
+}
+
+.sy-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.sy-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sy-space-3);
+}
+
+.sy-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-2);
+}
+
+.sy-spacer {
+  flex: 1;
+}
+
+.sy-scroll {
+  overflow: auto;
+  min-height: 0;
+}

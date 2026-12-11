@@ -1,0 +1,28 @@
+[package]
+name = "sy-log"
+description = "One logging convention for every switchyard process: redaction, error chains, the scrubber and (feature `init`) the rotating, scrubbing log pipeline"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# The pipeline for binaries: `init`, `RotatingFile`, the UTC timer, the reload
+# handle and the `testing` helpers. Library crates use the default features only.
+init = ["dep:tracing-subscriber", "dep:tracing-appender", "dep:time"]
+
+# Rule (spec 0005): no workspace crate.
+[dependencies]
+aho-corasick.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, optional = true }
+tracing-appender = { workspace = true, optional = true }
+time = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

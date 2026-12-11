@@ -37,10 +37,6 @@ impl Lifecycle {
         self.clients.send_modify(|n| *n = n.saturating_sub(1));
     }
 
-    #[cfg_attr(
-        not(feature = "devtools"),
-        expect(dead_code, reason = "only dev.agent_run starts runs until feature 8")
-    )]
     pub fn is_draining(&self) -> bool {
         self.draining.load(Ordering::Relaxed)
     }

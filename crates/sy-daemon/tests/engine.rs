@@ -1,4 +1,5 @@
 #![allow(
+    clippy::disallowed_macros,
     clippy::unwrap_used,
     clippy::expect_used,
     reason = "test helpers panic on setup failure"
@@ -241,16 +242,30 @@ async fn second_engine_should_exit_zero_and_leave_the_socket_untouched() {
     let engine = Engine::start().await;
     let conn = engine.client().await;
     let before = inode(&engine.paths.socket);
+    let log_before = engine.log();
 
-    let status = spawn_in(&engine.paths.data_dir, &[]).wait().unwrap();
+    let second = Command::new(env!("CARGO_BIN_EXE_switchyardd"))
+        .env("SWITCHYARD_LOGIN_ENV", "inherit")
+        .env("SWITCHYARD_DATA_DIR", &engine.paths.data_dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
 
     let info: EngineInfo = conn.call(methods::ENGINE_INFO, &json!({})).await.unwrap();
-    assert!(status.success(), "second engine exit: {status}");
+    assert!(
+        second.status.success(),
+        "second engine exit: {}",
+        second.status
+    );
     assert_eq!(
         (inode(&engine.paths.socket), info.pid),
         (before, engine.child.id())
     );
-    assert!(engine.log().contains("already running"));
+    // It logs to stderr only, and never opens (or rotates) the first one's log (spec 0005, AC-2).
+    assert!(String::from_utf8_lossy(&second.stderr).contains("already running"));
+    assert!(!engine.log().contains("already running"));
+    assert!(engine.log().starts_with(&log_before));
+    assert!(!engine.paths.logs_dir.join("engine.log.1").exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -806,6 +821,74 @@ async fn the_login_shell_should_be_asked_and_a_hanging_one_should_fall_back_afte
         fallback.0
     );
     assert!(fallback.1 < Duration::from_secs(8), "{:?}", fallback.1);
+}
+
+/// The engine log once it contains `needle` (lines are written by a
+/// background thread), or whatever it holds after 5 s.
+async fn wait_log(engine: &Engine, needle: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let log = engine.log();
+        if log.contains(needle) || Instant::now() > deadline {
+            return log;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+// ---- log format and files (spec 0005) ----
+
+#[tokio::test(flavor = "multi_thread")]
+async fn engine_log_lines_should_be_utc_millis_with_no_ansi_and_the_file_0600() {
+    let dir = data_dir();
+    let paths = EnginePaths::for_data_dir(dir.path().to_path_buf());
+    paths.ensure_dirs().unwrap();
+    let log_path = paths.logs_dir.join("engine.log");
+    std::fs::write(&log_path, "old line\n").unwrap();
+    std::fs::set_permissions(
+        &log_path,
+        std::os::unix::fs::PermissionsExt::from_mode(0o644),
+    )
+    .unwrap();
+    let child = spawn_in(dir.path(), &[]);
+    let engine = Engine {
+        _dir: dir,
+        paths,
+        child,
+    };
+    engine.wait_for_socket().await;
+    let log = wait_log(&engine, "engine started").await;
+    let line = log.lines().find(|l| l.contains("engine started")).unwrap();
+    let (time, rest) = line.split_once(' ').unwrap();
+    let b = time.as_bytes();
+    assert_eq!(time.len(), 24, "{line}");
+    assert!(
+        b[4] == b'-' && b[10] == b'T' && b[19] == b'.' && b[23] == b'Z',
+        "{line}"
+    );
+    assert!(rest.starts_with(" INFO "), "{line}");
+    assert!(!log.contains('\u{1b}'));
+    assert_eq!(std::fs::metadata(&log_path).unwrap().mode() & 0o777, 0o600);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn engine_failing_after_the_lock_should_log_engine_failed_with_its_chain() {
+    let dir = data_dir();
+    let paths = EnginePaths::for_data_dir(dir.path().to_path_buf());
+    paths.ensure_dirs().unwrap();
+    // `runs` as a file: storage can't prepare its dirs, after the lock is taken.
+    std::fs::write(paths.data_dir.join("runs"), "not a dir").unwrap();
+    let status = spawn_in(dir.path(), &[]).wait().unwrap();
+    assert!(!status.success());
+    let log = std::fs::read_to_string(paths.logs_dir.join("engine.log")).unwrap();
+    let line = log
+        .lines()
+        .find(|l| l.contains("engine failed"))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(
+        line.contains("ERROR") && line.contains("err=preparing ") && line.contains(": "),
+        "{line}"
+    );
 }
 
 #[cfg(feature = "devtools")]
@@ -3936,5 +4019,130 @@ mod devtools {
             .filter(|l| l.contains(MARK) || l.contains("--child"))
             .collect();
         assert!(leaks.is_empty(), "engine.log leaks: {leaks:#?}");
+    }
+
+    // ---- logging and diagnostics (spec 0005) ----
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn diagnostics_snapshot_should_report_versions_storage_agents_counts_and_settings() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let run = one_run(&mut raw, json!([{ "print": "hi\r\n" }])).await;
+        ended_status(&mut raw, &run).await;
+        let snap = raw.call(methods::DIAGNOSTICS_SNAPSHOT, json!({})).await["result"].clone();
+        assert_eq!(snap["engine_version"], json!(env!("CARGO_PKG_VERSION")));
+        assert_eq!(snap["pid"], json!(engine.child.id()));
+        assert_eq!(snap["storage"]["status"], json!("ok"));
+        assert_eq!(snap["log_detailed"], json!(false));
+        assert!(snap["uptime_ms"].as_u64().is_some() && snap["started_at"].as_i64().unwrap() > 0);
+        assert!(
+            snap["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a["id"] == json!("fake"))
+        );
+        let counts = &snap["counts"];
+        assert_eq!(
+            (counts["tasks"].as_u64(), counts["workspaces"].as_u64()),
+            (Some(1), Some(1))
+        );
+        let runs = counts["runs"].as_object().unwrap();
+        assert_eq!(runs.len(), 8, "every run status: {runs:?}");
+        assert_eq!(runs.values().filter_map(Value::as_u64).sum::<u64>(), 1);
+        assert!(snap["settings"].is_array());
+        assert!(
+            snap["open_file_limit"].is_u64() || snap["open_file_limit"] == json!("unlimited"),
+            "{}",
+            snap["open_file_limit"]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dev_log_should_reach_engine_log_scrubbed() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let token = format!("ghp_{}", "Q7".repeat(18));
+        let message = format!("using {token} and https://u:p@host end-0005");
+        raw.call(
+            methods::DEV_LOG,
+            json!({ "level": "warn", "message": message }),
+        )
+        .await;
+        let log = wait_log(&engine, "end-0005").await;
+        let line = log.lines().find(|l| l.contains("end-0005")).unwrap();
+        assert!(line.contains(" WARN "), "{line}");
+        // The real `rpc` span, in the AC-1 shape: `method` quoted.
+        assert!(line.contains(" WARN rpc{connection_id="), "{line}");
+        assert!(line.contains(r#" method="dev.log"}: "#), "{line}");
+        assert!(
+            line.contains("using [redacted:github_token] and https://[redacted:url_userinfo]@host"),
+            "{line}"
+        );
+        assert!(!log.contains(&token));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn login_env_secret_prompt_and_output_should_never_reach_any_log_file() {
+        const MARKER_A: &str = "marker-a-login-secret-0005";
+        const MARKER_B: &str = "marker-b-prompt-output-0005";
+        let mut engine =
+            Engine::start_with(&[("SWITCHYARD_LOG", "trace"), ("SY_TEST_TOKEN", MARKER_A)]).await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let result = raw
+            .call(
+                methods::DEV_AGENT_RUN,
+                json!({ "agent_id": "fake", "prompt": MARKER_B,
+                        "options": { "script": [{ "print": format!("{MARKER_B}\r\n") }, { "expect_input": NEVER }] } }),
+            )
+            .await;
+        let run = result["result"]["run_ids"][0].as_str().unwrap().to_owned();
+        // A line that carries the registered login env value is masked too.
+        raw.call(
+            methods::DEV_LOG,
+            json!({ "level": "error", "message": format!("oops {MARKER_A}") }),
+        )
+        .await;
+        stop_runs(&mut raw, std::slice::from_ref(&run)).await;
+        drop(raw);
+        stop(&mut engine).await;
+        assert!(engine.log().contains("oops [redacted:secret]"));
+        sy_log::testing::assert_no_marker(&engine.paths.logs_dir, MARKER_A);
+        sy_log::testing::assert_no_marker(&engine.paths.logs_dir, MARKER_B);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn detailed_logging_should_apply_at_once_and_be_off_after_a_restart() {
+        let mut engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let on = raw
+            .call(methods::LOG_SET_DETAILED, json!({ "on": true }))
+            .await;
+        assert_eq!(on["result"], json!({ "detailed": true }));
+        let info = raw.call(methods::ENGINE_INFO, json!({})).await;
+        assert_eq!(info["result"]["log_detailed"], json!(true));
+        let _second = engine.raw().await;
+        let log = wait_log(&engine, "client connected").await;
+        assert!(log.contains("detailed logging on"));
+        assert!(
+            log.lines()
+                .any(|l| l.contains("DEBUG") && l.contains("client connected"))
+        );
+        drop(raw);
+        drop(_second);
+        stop(&mut engine).await;
+        let before = engine.log().len();
+        restart(&mut engine).await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let info = raw.call(methods::ENGINE_INFO, json!({})).await;
+        assert_eq!(info["result"]["log_detailed"], json!(false));
+        let _third = engine.raw().await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!engine.log()[before..].contains("DEBUG"));
     }
 }

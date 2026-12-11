@@ -112,7 +112,7 @@ impl Storage {
         match SqliteStore::open(&self.paths, Arc::clone(&self.clock), self.committed.clone()) {
             Ok(opened) => Mode::Open(self.wrap(opened)),
             Err(err) => {
-                tracing::error!(%err, "storage did not open; running in degraded storage mode");
+                tracing::error!(err = %sy_log::chain(&err), "storage did not open; running in degraded storage mode");
                 Mode::Failed(Failure::from(&err))
             }
         }
@@ -148,6 +148,15 @@ impl Storage {
     /// The store, when storage is open (`ok` or `degraded_writes`).
     pub fn store(&self) -> Option<Arc<dyn Store>> {
         self.queued().map(|q| q as Arc<dyn Store>)
+    }
+
+    /// The product store (spec 0007), when storage is open. It shares the
+    /// database thread but not the degraded write queue.
+    pub fn app_store(&self) -> Option<Arc<dyn sy_core::app_store::AppStore>> {
+        match self.mode() {
+            Mode::Open(open) => Some(open.sqlite as Arc<dyn sy_core::app_store::AppStore>),
+            Mode::Failed(_) => None,
+        }
     }
 
     /// The degraded write queue, when storage is open.
@@ -194,7 +203,7 @@ impl Storage {
         if let Mode::Open(open) = self.mode()
             && let Err(err) = open.sqlite.checkpoint().await
         {
-            tracing::warn!(%err, "WAL checkpoint at shutdown failed");
+            tracing::warn!(err = %sy_log::chain(&err), "WAL checkpoint at shutdown failed");
         }
     }
 
@@ -263,12 +272,14 @@ impl Storage {
                         deleted_logs = done.deleted_logs,
                         "recovered storage reconciled"
                     ),
-                    Err(err) => tracing::warn!(%err, "reconciling recovered storage failed"),
+                    Err(err) => {
+                        tracing::warn!(err = %sy_log::chain(&err), "reconciling recovered storage failed")
+                    }
                 }
                 self.set(Mode::Open(open));
             }
             Err(err) => {
-                tracing::error!(%err, "storage still did not open after recover");
+                tracing::error!(err = %sy_log::chain(&err), "storage still did not open after recover");
                 self.set(Mode::Failed(Failure::from(&err)));
             }
         }

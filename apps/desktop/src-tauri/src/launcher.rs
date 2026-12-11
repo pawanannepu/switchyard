@@ -2,7 +2,7 @@
 
 use std::fs::OpenOptions;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use sy_client::EnginePaths;
@@ -34,22 +34,41 @@ pub fn engine_binary() -> io::Result<PathBuf> {
 /// one exits 0 and the caller simply connects to the winner.
 pub fn spawn(paths: &EnginePaths) -> io::Result<()> {
     let bin = engine_binary()?;
-    let log = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(paths.logs_dir.join("engine.stderr.log"))?;
+    let stderr_log = paths.logs_dir.join(STDERR_LOG);
+    rotate_stderr_log(&stderr_log);
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let log = options.open(&stderr_log)?;
     let mut cmd = Command::new(&bin);
     cmd.stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
     detach(&mut cmd);
     let mut child = cmd.spawn()?;
-    tracing::info!(bin = %bin.display(), pid = child.id(), "spawned engine");
+    tracing::info!(path = %bin.display(), pid = child.id(), "spawned engine");
     // Reap it whenever it exits; its exit code doesn't matter here.
     std::thread::spawn(move || {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// The engine's raw early output: the one log not written through `sy-log`.
+pub const STDERR_LOG: &str = "engine.stderr.log";
+/// `engine.stderr.log` is capped only here, at each spawn (spec 0005, AC-2).
+const STDERR_LOG_LIMIT: u64 = 1024 * 1024;
+
+/// Rename `engine.stderr.log` to `.1` (replacing it) when it's over 1 MiB.
+fn rotate_stderr_log(path: &Path) {
+    let over = std::fs::metadata(path).is_ok_and(|m| m.len() > STDERR_LOG_LIMIT);
+    if over {
+        let rotated = PathBuf::from(format!("{}.1", path.display()));
+        if let Err(err) = std::fs::rename(path, &rotated) {
+            tracing::warn!(err = %sy_log::chain(&err), "could not rotate engine.stderr.log");
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -72,3 +91,27 @@ fn detach(cmd: &mut Command) {
 
 #[cfg(not(unix))]
 fn detach(_cmd: &mut Command) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stderr_log_over_1_mib_should_move_to_dot_1_and_a_small_one_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(STDERR_LOG);
+        std::fs::write(&path, vec![b'x'; 10]).unwrap();
+        rotate_stderr_log(&path);
+        assert!(path.exists());
+        std::fs::write(&path, vec![b'x'; 1024 * 1024 + 1]).unwrap();
+        std::fs::write(dir.path().join("engine.stderr.log.1"), b"old").unwrap();
+        rotate_stderr_log(&path);
+        assert!(!path.exists());
+        assert_eq!(
+            std::fs::metadata(dir.path().join("engine.stderr.log.1"))
+                .unwrap()
+                .len(),
+            1024 * 1024 + 1
+        );
+    }
+}

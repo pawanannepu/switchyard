@@ -1,0 +1,238 @@
+/* The workspace screen: header, tabs, terminal, changes (spec 0007). */
+
+.sy-ws-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sy-space-1);
+  padding: var(--sy-space-3) var(--sy-space-4) 0;
+  background: var(--sy-surface);
+}
+
+.sy-ws-head-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-2);
+  min-width: 0;
+}
+
+.sy-ws-head h1 {
+  font-size: var(--sy-text-lg);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sy-ws-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sy-space-1) var(--sy-space-4);
+  color: var(--sy-text-muted);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-ws-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sy-ws-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sy-tabpanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sy-term-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--sy-terminal-bg);
+}
+
+.sy-term-host {
+  flex: 1;
+  min-height: 0;
+  padding: var(--sy-space-2) 0 0 var(--sy-space-2);
+}
+
+.sy-followup {
+  display: flex;
+  gap: var(--sy-space-2);
+  align-items: flex-end;
+  padding: var(--sy-space-2) var(--sy-space-3);
+  border-top: 1px solid var(--sy-border);
+  background: var(--sy-surface);
+}
+
+.sy-followup .sy-field {
+  flex: 1;
+}
+
+.sy-followup textarea {
+  min-height: 34px;
+  max-height: 160px;
+}
+
+.sy-ws-closed {
+  padding: var(--sy-space-4);
+}
+
+/* ---- diff ---- */
+.sy-diff {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sy-diff-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-3);
+  padding: var(--sy-space-2) var(--sy-space-3);
+  border-bottom: 1px solid var(--sy-border);
+  background: var(--sy-surface);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-diff-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.sy-diff-files {
+  flex: none;
+  width: 280px;
+  overflow: auto;
+  border-right: 1px solid var(--sy-border);
+  background: var(--sy-surface);
+}
+
+.sy-diff-files .sy-option {
+  font-size: var(--sy-text-sm);
+}
+
+.sy-diff-main {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+
+.sy-diff-stat {
+  font-size: var(--sy-text-sm);
+  white-space: nowrap;
+}
+
+.sy-add {
+  color: var(--sy-diff-add-text);
+}
+
+.sy-del {
+  color: var(--sy-diff-del-text);
+}
+
+.sy-file-diff-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-3);
+  padding: var(--sy-space-2) var(--sy-space-3);
+  border-bottom: 1px solid var(--sy-border);
+  background: var(--sy-surface-raised);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--sy-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.sy-hunk-head td {
+  padding: var(--sy-space-1) var(--sy-space-3);
+  background: var(--sy-surface-sunken);
+  border-top: 1px solid var(--sy-border);
+  border-bottom: 1px solid var(--sy-border);
+  font-family: var(--sy-font);
+}
+
+.sy-line-no {
+  width: 1%;
+  min-width: 44px;
+  padding: 0 var(--sy-space-2);
+  text-align: right;
+  color: var(--sy-text-faint);
+  user-select: none;
+  -webkit-user-select: none;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.sy-line-text {
+  position: relative;
+  padding: 0 var(--sy-space-3) 0 var(--sy-space-1);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.sy-line-marker {
+  display: inline-block;
+  width: 1.2em;
+  color: var(--sy-text-faint);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sy-line[data-kind="add"] {
+  background: var(--sy-diff-add-bg);
+}
+
+.sy-line[data-kind="add"] .sy-line-text {
+  color: var(--sy-diff-add-text);
+}
+
+.sy-line[data-kind="del"] {
+  background: var(--sy-diff-del-bg);
+}
+
+.sy-line[data-kind="del"] .sy-line-text {
+  color: var(--sy-diff-del-text);
+}
+
+.sy-line-gutter {
+  position: absolute;
+  left: -22px;
+  top: 0;
+  opacity: 0;
+}
+
+.sy-line:hover .sy-line-gutter,
+.sy-line-gutter:focus-within {
+  opacity: 1;
+}
+
+.sy-line-after td {
+  padding: var(--sy-space-2) var(--sy-space-3) var(--sy-space-2) 100px;
+  background: var(--sy-surface);
+  border-top: 1px solid var(--sy-border);
+  border-bottom: 1px solid var(--sy-border);
+  font-family: var(--sy-font);
+  font-size: var(--sy-text-md);
+}

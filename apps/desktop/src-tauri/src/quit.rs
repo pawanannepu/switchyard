@@ -25,7 +25,7 @@ pub fn request(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let running = match app.try_state::<Arc<EngineLink>>() {
-            Some(link) => link.refresh_running_agents().await,
+            Some(link) => link.refresh_running_agents(&app).await,
             None => 0,
         };
         if running == 0 {

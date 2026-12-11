@@ -13,6 +13,8 @@ sy-core.workspace = true
 sy-adapter-api.workspace = true
 async-trait.workspace = true
 getrandom.workspace = true
+keyring.workspace = true
+uuid.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -21,6 +23,7 @@ portable-pty.workspace = true
 rustix = { workspace = true, features = ["process"] }
 sysinfo.workspace = true
 tracing.workspace = true
+sy-log.workspace = true
 
 [dev-dependencies]
 sy-core = { workspace = true, features = ["faults"] }

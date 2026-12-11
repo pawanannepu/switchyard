@@ -30,6 +30,17 @@ use crate::wire;
 /// At most one `run.resync_needed` per run per client in this window.
 pub const RESYNC_THROTTLE: Duration = Duration::from_secs(2);
 
+/// Facts fixed at engine start, for `diagnostics.snapshot` (spec 0005, AC-19).
+#[derive(Debug, Clone, Copy)]
+pub struct StartFacts {
+    /// Unix ms, the same value restart reconcile ends lost runs at.
+    pub at_ms: i64,
+    /// Taken at the same moment, for the uptime.
+    pub instant: Instant,
+    /// What `raise_nofile_limit` returned, or `None` when it failed.
+    pub open_file_limit: Option<u64>,
+}
+
 pub struct Engine {
     pub hub: Arc<RunHub>,
     /// The database: open (maybe with degraded writes), or failed to open.
@@ -44,12 +55,22 @@ pub struct Engine {
     /// The environment agents and probes run with (AC-16).
     pub login: Arc<dyn LoginEnv>,
     pub pid: u32,
+    /// When it started, and the open file limit it got.
+    pub start: StartFacts,
     /// The data dir (the dev fixture's paths hang off it).
     #[cfg_attr(
         not(feature = "devtools"),
-        expect(dead_code, reason = "only the dev fixture reads it until feature 8")
+        expect(dead_code, reason = "only the dev fixture reads it")
     )]
     pub data_dir: PathBuf,
+    /// The task loop (spec 0007).
+    pub tasks: Arc<sy_core::tasks::Tasks>,
+    /// Launch steps: scripts, environment, sandbox (specs 0010 to 0013).
+    pub launch: Arc<crate::launch::EngineHooks>,
+    /// Project variables and the secret store (spec 0013).
+    pub env: Arc<crate::envvars::StoreEnv>,
+    /// `gh` and headless agent runs (spec 0024).
+    pub forge: Arc<sy_infra::forge::Forge>,
     /// Wakes the log cap task (AC-10); permits coalesce, so a burst is one check.
     log_cap: Arc<Notify>,
     connections: Mutex<HashMap<u64, Connection>>,
@@ -67,6 +88,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Engine {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the composition root hands each part over once"
+    )]
     pub fn new(
         hub: Arc<RunHub>,
         agents: Arc<AgentRuns>,
@@ -75,6 +100,11 @@ impl Engine {
         storage: Arc<Storage>,
         run_log: Arc<dyn RunLog>,
         data_dir: PathBuf,
+        start: StartFacts,
+        tasks: Arc<sy_core::tasks::Tasks>,
+        launch: Arc<crate::launch::EngineHooks>,
+        env: Arc<crate::envvars::StoreEnv>,
+        forge: Arc<sy_infra::forge::Forge>,
     ) -> Arc<Self> {
         Arc::new(Self {
             hub,
@@ -85,10 +115,23 @@ impl Engine {
             detector,
             login,
             pid: std::process::id(),
+            start,
             data_dir,
+            tasks,
+            launch,
+            env,
+            forge,
             log_cap: Arc::new(Notify::new()),
             connections: Mutex::new(HashMap::new()),
             next_connection: AtomicU64::new(1),
+        })
+    }
+
+    /// Both stores, when storage is open (spec 0007).
+    pub fn stores(&self) -> Option<sy_core::tasks::Stores> {
+        Some(sy_core::tasks::Stores {
+            store: self.storage.store()?,
+            app: self.storage.app_store()?,
         })
     }
 
@@ -255,6 +298,7 @@ pub fn spawn_broadcaster(
                     if event.kind.triggers_log_cap() {
                         engine.log_cap.notify_one();
                     }
+                    crate::api::observe(&engine, &event.kind);
                 }
                 Some(notice) = notices.recv() => {
                     let Some(engine) = engine.upgrade() else { break };
@@ -278,6 +322,7 @@ pub fn spawn_broadcaster(
                 Some(notice) = approvals.recv() => {
                     let Some(engine) = engine.upgrade() else { break };
                     engine.broadcast(&approval_line(&notice));
+                    crate::api::attention::observe_approval(&engine, &notice);
                 }
                 else => break,
             }
@@ -358,7 +403,7 @@ pub fn spawn_log_cap(engine: &Arc<Engine>) {
                     "log cap check trimmed run logs"
                 ),
                 Ok(_) => {}
-                Err(err) => tracing::warn!(%err, "log cap check failed"),
+                Err(err) => tracing::warn!(err = %sy_log::chain(&err), "log cap check failed"),
             }
         }
     });
@@ -456,7 +501,7 @@ impl RunSink for ClientSinkHandle {
         {
             Delivery::Accepted
         } else {
-            tracing::debug!(%run, "client fell behind, dropping its live stream");
+            tracing::debug!(run_id = %run, "client fell behind, dropping its live stream");
             self.0.request_resync(run);
             Delivery::Dropped
         }

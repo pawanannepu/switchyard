@@ -264,7 +264,7 @@ impl QueuedStore {
         let mut st = self.state.lock().await;
         self.degrade(&mut st, "a run log append", err);
         if let Err(err) = self.log_state_in(&mut st, run, LogState::Incomplete).await {
-            tracing::warn!(%run, %err, "could not mark the run log incomplete");
+            tracing::warn!(run_id = %run, err = %sy_log::chain(&err), "could not mark the run log incomplete");
         }
     }
 
@@ -282,7 +282,7 @@ impl QueuedStore {
                 Err(err) if is_storage_failure(&err) => return false,
                 Err(err) => tracing::error!(
                     command = command.name(),
-                    %err,
+                    err = %sy_log::chain(&err),
                     "a queued change was refused when replayed, dropping it"
                 ),
             }
@@ -294,7 +294,7 @@ impl QueuedStore {
             .set_setting(Actor::Engine, STORAGE_PROBE_KEY, now)
             .await
         {
-            tracing::debug!(%err, "storage probe failed");
+            tracing::debug!(err = %sy_log::chain(&err), "storage probe failed");
             return false;
         }
         tracing::info!(dropped_events = st.dropped, "storage writes recovered");
@@ -1177,6 +1177,12 @@ impl Store for QueuedStore {
         })
     }
 
+    async fn diagnostics_counts(&self) -> Result<crate::ports::DiagnosticsCounts, StoreError> {
+        self.inner.diagnostics_counts().await
+    }
+    async fn list_settings(&self, limit: usize) -> Result<Vec<(String, JsonValue)>, StoreError> {
+        self.inner.list_settings(limit).await
+    }
     async fn log_total_ended(&self) -> Result<u64, StoreError> {
         self.inner.log_total_ended().await
     }

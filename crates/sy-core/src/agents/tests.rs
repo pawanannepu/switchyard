@@ -850,6 +850,8 @@ fn harness_on(adapter: Scripted, mut pty: FakePty, table: MemTable) -> Harness {
     let (approvals, notices) = mpsc::unbounded_channel();
     let runs = AgentRuns::new(AgentRunsDeps {
         approvals,
+        sandbox: None,
+        usage: None,
         adapters,
         hub: Arc::clone(&hub),
         pty: pty.clone(),
@@ -925,13 +927,15 @@ impl Harness {
             .start(
                 self.store.clone(),
                 StartRun {
-                    workspace: workspace(options),
-                    prompt: "do it".into(),
-                    size: PtySize {
-                        cols: 120,
-                        rows: 40,
-                    },
                     limits,
+                    ..StartRun::new(
+                        workspace(options),
+                        "do it".into(),
+                        PtySize {
+                            cols: 120,
+                            rows: 40,
+                        },
+                    )
                 },
             )
             .await
@@ -1428,12 +1432,7 @@ async fn an_unknown_agent_should_create_no_run() {
         .runs
         .start(
             h.store.clone(),
-            StartRun {
-                workspace: ws,
-                prompt: String::new(),
-                size: PtySize { cols: 1, rows: 1 },
-                limits: supervise::LimitOverride::default(),
-            },
+            StartRun::new(ws, String::new(), PtySize { cols: 1, rows: 1 }),
         )
         .await
         .unwrap_err();

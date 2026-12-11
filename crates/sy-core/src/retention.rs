@@ -62,7 +62,7 @@ async fn remove_logs(run_log: Arc<dyn RunLog>, runs: Vec<RunId>) -> Result<(), R
     tokio::task::spawn_blocking(move || {
         for run in &runs {
             if let Err(err) = run_log.delete(run) {
-                tracing::warn!(%run, %err, "could not remove a deleted run's log; the next start sweeps it");
+                tracing::warn!(run_id = %run, err = %sy_log::chain(&err), "could not remove a deleted run's log; the next start sweeps it");
             }
         }
     })
@@ -145,9 +145,9 @@ pub async fn enforce_log_cap(
             .await
             .map_err(|_| RetentionError::Stopped)?;
         if let Err(err) = unlinked {
-            tracing::warn!(run = %candidate.run_id, %err, "could not unlink a trimmed run log; the next start sweeps it");
+            tracing::warn!(run_id = %candidate.run_id, err = %sy_log::chain(&err), "could not unlink a trimmed run log; the next start sweeps it");
         }
-        tracing::info!(run = %candidate.run_id, bytes = committed.value, "trimmed a run log");
+        tracing::info!(run_id = %candidate.run_id, bytes = committed.value, "trimmed a run log");
         check.after = check.after.saturating_sub(committed.value);
         check.trimmed += 1;
     }

@@ -1,0 +1,164 @@
+/* The board and workspace cards (specs 0007, 0008). */
+
+.sy-board {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sy-space-5);
+}
+
+.sy-board-group h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-2);
+  margin-bottom: var(--sy-space-2);
+  font-size: var(--sy-text-sm);
+  color: var(--sy-text-muted);
+}
+
+.sy-board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--sy-space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sy-ws-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  padding: var(--sy-space-3);
+  border: 1px solid var(--sy-border);
+  border-radius: var(--sy-radius-lg);
+  background: var(--sy-surface);
+  color: var(--sy-text);
+  text-decoration: none;
+  transition:
+    border-color var(--sy-dur-fast) var(--sy-ease),
+    box-shadow var(--sy-dur-fast) var(--sy-ease);
+}
+
+.sy-ws-card:hover {
+  border-color: var(--sy-border-strong);
+}
+
+.sy-ws-card[data-active="true"] {
+  border-color: var(--sy-accent);
+  box-shadow: 0 0 0 1px var(--sy-accent);
+}
+
+.sy-ws-card[data-attention="true"] {
+  border-left: 3px solid var(--sy-status-waiting);
+}
+
+.sy-ws-card-top {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-2);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-ws-card-title {
+  font-weight: var(--sy-weight-bold);
+  line-height: var(--sy-leading-tight);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sy-ws-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--sy-text-sm);
+}
+
+.sy-ws-card-meta svg {
+  flex: none;
+  color: var(--sy-text-faint);
+}
+
+.sy-ws-card-error {
+  font-size: var(--sy-text-sm);
+  color: var(--sy-status-failed);
+  overflow-wrap: anywhere;
+}
+
+.sy-ws-attention {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sy-status-waiting);
+}
+
+.sy-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* ---- Terminals view (spec 0008, AC-4) ---- */
+.sy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: var(--sy-space-3);
+}
+
+.sy-grid-cell {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--sy-border);
+  border-radius: var(--sy-radius-md);
+  overflow: hidden;
+  background: var(--sy-terminal-bg);
+}
+
+.sy-grid-cell-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-2);
+  padding: var(--sy-space-1) var(--sy-space-2);
+  background: var(--sy-surface);
+  border-bottom: 1px solid var(--sy-border);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-grid-cell-head a {
+  color: var(--sy-text);
+  font-weight: var(--sy-weight-medium);
+}
+
+.sy-grid-cell-term {
+  height: 240px;
+  padding: 2px 0 0 4px;
+}
+
+/* CI summary (spec 0024): shape differs by state, never color alone. */
+.sy-ci {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--sy-status-queued);
+}
+
+.sy-ci[data-ci="pass"] {
+  border-radius: 50%;
+  background: var(--sy-status-finished);
+}
+
+.sy-ci[data-ci="fail"] {
+  transform: rotate(45deg);
+  background: var(--sy-status-failed);
+}
+
+.sy-ci[data-ci="pending"] {
+  border-radius: 50%;
+  background: transparent;
+  border: 2px solid var(--sy-status-running);
+}

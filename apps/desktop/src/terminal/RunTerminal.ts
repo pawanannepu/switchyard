@@ -9,6 +9,23 @@ const RESYNC_WINDOW_MS = 10_000;
 
 export type StreamState = "attaching" | "live" | "paused";
 
+/** xterm colors from the design tokens. */
+export function terminalTheme(): {
+  background: string;
+  foreground: string;
+  cursor: string;
+  selectionBackground: string;
+} {
+  const css = getComputedStyle(document.documentElement);
+  const read = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+  return {
+    background: read("--sy-terminal-bg", "#111110"),
+    foreground: read("--sy-terminal-text", "#e8e8e5"),
+    cursor: read("--sy-terminal-text", "#e8e8e5"),
+    selectionBackground: "rgba(143, 176, 255, 0.35)",
+  };
+}
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -38,13 +55,16 @@ export class RunTerminal {
     private readonly client: EngineClient,
     readonly runId: string,
     host: HTMLElement,
+    options: { fontSize?: number; scrollback?: number; label?: string } = {},
   ) {
     this.term = new Terminal({
-      fontSize: 11,
-      scrollback: 2000,
+      fontSize: options.fontSize ?? 11,
+      scrollback: options.scrollback ?? 2000,
       cursorBlink: false,
-      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+      fontFamily: "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace",
       screenReaderMode: false,
+      theme: terminalTheme(),
+      allowProposedApi: false,
     });
     this.term.loadAddon(this.fit);
     this.term.open(host);
@@ -154,6 +174,15 @@ export class RunTerminal {
       }
     }
     return hits;
+  }
+
+  /** Fit the terminal to its host (after a layout change). */
+  fitNow(): void {
+    try {
+      this.fit.fit();
+    } catch {
+      // Hidden hosts have no size; the next fit catches up.
+    }
   }
 
   dispose(): void {

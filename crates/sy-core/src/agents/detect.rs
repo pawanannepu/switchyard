@@ -201,10 +201,9 @@ impl Detector {
         env: &LoginEnvSnapshot,
     ) -> ProbeResult {
         let mut vars: Vec<(String, String)> = env
-            .vars
-            .iter()
+            .exposed()
+            .into_iter()
             .filter(|(k, _)| k != "NO_COLOR" && k != "TERM")
-            .cloned()
             .collect();
         vars.push(("NO_COLOR".into(), "1".into()));
         vars.push(("TERM".into(), "dumb".into()));

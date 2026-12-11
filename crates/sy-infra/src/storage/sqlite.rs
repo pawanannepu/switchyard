@@ -35,6 +35,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::{OpenError, StoragePaths, backup, migrate, open_private_file};
 
+mod app;
+
 /// Commands that may wait for the database thread at once.
 const COMMAND_QUEUE: usize = 1024;
 
@@ -254,8 +256,10 @@ impl SqliteStore {
     ) -> Result<Opened, OpenError> {
         let mut written = None;
         let now = clock.now_ms();
-        let (conn, schema_version) =
-            open_checked(&paths.db, migrations, |conn, version, pending| {
+        let (conn, schema_version) = open_checked(
+            &paths.db,
+            migrations,
+            |conn, version, pending| {
                 if !backup::backup_due(paths, version, pending, now) {
                     return Ok(());
                 }
@@ -269,11 +273,12 @@ impl SqliteStore {
                         "no backup could be written before migrating: {err}"
                     ))),
                     Err(err) => {
-                        tracing::warn!(%err, "the daily backup could not be written");
+                        tracing::warn!(err = %sy_log::chain(&err), "the daily backup could not be written");
                         Ok(())
                     }
                 }
-            })?;
+            },
+        )?;
         Ok(Opened {
             store: Self::start(conn, clock, events)?,
             schema_version,
@@ -330,7 +335,7 @@ impl SqliteStore {
             let duration_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
             match &result {
                 Err(err) if matches!(err, StoreError::Io(_) | StoreError::Full) => {
-                    tracing::error!(command = name, duration_ms, %err, "store command failed");
+                    tracing::error!(command = name, duration_ms, err = %sy_log::chain(err), "store command failed");
                 }
                 _ if elapsed > SLOW_COMMAND => {
                     tracing::warn!(command = name, duration_ms, "slow store command")
@@ -2145,6 +2150,62 @@ impl Store for SqliteStore {
     }
 
     // ---- log cap ----
+
+    async fn diagnostics_counts(&self) -> Result<sy_core::ports::DiagnosticsCounts, StoreError> {
+        self.call("diagnostics_counts", |db| {
+            let count = |sql: &str| -> Result<u64, StoreError> {
+                let n: i64 = db
+                    .conn
+                    .prepare_cached(sql)
+                    .and_then(|mut st| st.query_row([], |r| r.get(0)))
+                    .map_err(map_err)?;
+                Ok(u64::try_from(n).unwrap_or(0))
+            };
+            let mut by_status: HashMap<String, u64> = HashMap::new();
+            db.conn
+                .prepare_cached("SELECT status, COUNT(*) FROM run GROUP BY status")
+                .and_then(|mut st| {
+                    st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .map_err(map_err)?
+                .into_iter()
+                .for_each(|(status, n)| {
+                    by_status.insert(status, u64::try_from(n).unwrap_or(0));
+                });
+            Ok(sy_core::ports::DiagnosticsCounts {
+                projects: count("SELECT COUNT(*) FROM project WHERE archived_at IS NULL")?,
+                archived_projects: count(
+                    "SELECT COUNT(*) FROM project WHERE archived_at IS NOT NULL",
+                )?,
+                tasks: count("SELECT COUNT(*) FROM task WHERE archived_at IS NULL")?,
+                archived_tasks: count("SELECT COUNT(*) FROM task WHERE archived_at IS NOT NULL")?,
+                workspaces: count("SELECT COUNT(*) FROM workspace")?,
+                runs: RunStatus::ALL
+                    .iter()
+                    .map(|s| (*s, by_status.get(s.as_str()).copied().unwrap_or(0)))
+                    .collect(),
+                pending_approvals: count("SELECT COUNT(*) FROM approval WHERE status = 'pending'")?,
+            })
+        })
+        .await
+    }
+
+    async fn list_settings(&self, limit: usize) -> Result<Vec<(String, JsonValue)>, StoreError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        self.call("list_settings", move |db| {
+            db.conn
+                .prepare_cached("SELECT key, value FROM setting ORDER BY key LIMIT ?1")
+                .and_then(|mut st| {
+                    st.query_map([limit], |r| {
+                        Ok((r.get::<_, String>(0)?, json_value(&r.get::<_, String>(1)?)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .map_err(map_err)
+        })
+        .await
+    }
 
     async fn log_total_ended(&self) -> Result<u64, StoreError> {
         self.call("log_total_ended", |db| {

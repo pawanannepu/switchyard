@@ -20,36 +20,36 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 | 3 | Data model | Foundation | done |
 | 4 | Agent adapter contract & fake agent | Foundation | done |
 | 5 | Agent process supervisor | Foundation | done |
-| 6 | Logging & diagnostics | Foundation | planned |
-| 7 | Design system & UI foundation | Foundation | planned |
-| 8 | Core task loop | Slice 1 | planned |
-| 9 | Parallel workspace board | Slice 2 | planned |
-| 10 | Attention notifications | Slice 2 | planned |
-| 11 | Worktree sandbox & destructive action guard | Slice 2 | planned |
-| 12 | Approvals inbox | Slice 2 | planned |
-| 13 | Setup & run scripts | Slice 3 | planned |
-| 14 | Environment variables & secrets | Slice 3 | planned |
-| 15 | Codex adapter | Slice 4 | planned |
-| 16 | Gemini CLI adapter | Slice 4 | planned |
-| 17 | OpenCode adapter | Slice 4 | planned |
-| 18 | Generic CLI adapter | Slice 4 | planned |
-| 19 | Agent detection & onboarding | Slice 4 | planned |
-| 20 | Line level diff review | Slice 5 | planned |
-| 21 | Editor & terminal handoff | Slice 5 | planned |
-| 22 | Compare agents & pick a winner | Slice 5 | planned |
-| 23 | Crash safe resume | Slice 6 | planned |
-| 24 | Signed macOS release | Slice 6 | planned |
-| 25 | User & contributor docs | Slice 6 | planned |
-| 26 | Concurrency limits & queue | Slice 7 | planned |
-| 27 | Usage, cost & time tracking | Slice 7 | planned |
-| 28 | Commit & pull request creation | Slice 8 | planned |
-| 29 | CI status | Slice 8 | planned |
-| 30 | Task history & lifecycle controls | Slice 9 | planned |
-| 31 | Prompt templates | Slice 10 | planned |
-| 32 | MCP servers & agent plugins | Slice 11 | planned |
-| 33 | Agent managed workspaces | Slice 11 | planned |
-| 34 | Safe auto update | Slice 12 | planned |
-| 35 | Linux & Windows support | Slice 12 | planned |
+| 6 | Logging & diagnostics | Foundation | in-progress |
+| 7 | Design system & UI foundation | Foundation | in-progress |
+| 8 | Core task loop | Slice 1 | in-progress |
+| 9 | Parallel workspace board | Slice 2 | in-progress |
+| 10 | Attention notifications | Slice 2 | in-progress |
+| 11 | Worktree sandbox & destructive action guard | Slice 2 | in-progress |
+| 12 | Approvals inbox | Slice 2 | in-progress |
+| 13 | Setup & run scripts | Slice 3 | in-progress |
+| 14 | Environment variables & secrets | Slice 3 | in-progress |
+| 15 | Codex adapter | Slice 4 | in-progress |
+| 16 | Gemini CLI adapter | Slice 4 | in-progress |
+| 17 | OpenCode adapter | Slice 4 | in-progress |
+| 18 | Generic CLI adapter | Slice 4 | in-progress |
+| 19 | Agent detection & onboarding | Slice 4 | in-progress |
+| 20 | Line level diff review | Slice 5 | in-progress |
+| 21 | Editor & terminal handoff | Slice 5 | in-progress |
+| 22 | Compare agents & pick a winner | Slice 5 | in-progress |
+| 23 | Crash safe resume | Slice 6 | in-progress |
+| 24 | Signed macOS release | Slice 6 | in-progress |
+| 25 | User & contributor docs | Slice 6 | in-progress |
+| 26 | Concurrency limits & queue | Slice 7 | in-progress |
+| 27 | Usage, cost & time tracking | Slice 7 | in-progress |
+| 28 | Commit & pull request creation | Slice 8 | in-progress |
+| 29 | CI status | Slice 8 | in-progress |
+| 30 | Task history & lifecycle controls | Slice 9 | in-progress |
+| 31 | Prompt templates | Slice 10 | in-progress |
+| 32 | MCP servers & agent plugins | Slice 11 | in-progress |
+| 33 | Agent managed workspaces | Slice 11 | in-progress |
+| 34 | Safe auto update | Slice 12 | in-progress |
+| 35 | Linux & Windows support | Slice 12 | in-progress |
 
 ## Epics
 

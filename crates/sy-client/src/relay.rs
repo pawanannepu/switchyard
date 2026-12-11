@@ -156,16 +156,37 @@ impl Relay {
     pub fn start(
         conn: Connection,
         hello: HelloResult,
+        notifications: Notifications,
+        slot: Arc<FrontendSlot>,
+    ) -> Self {
+        Self::start_with_tap(conn, hello, notifications, slot, None)
+    }
+
+    /// [`Relay::start`], also showing each engine notification line to
+    /// `tap` before it is forwarded unchanged (the app host posts OS
+    /// notifications from them, spec 0009).
+    pub fn start_with_tap(
+        conn: Connection,
+        hello: HelloResult,
         mut notifications: Notifications,
         slot: Arc<FrontendSlot>,
+        tap: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     ) -> Self {
         let forward_slot = Arc::clone(&slot);
         tokio::spawn(async move {
             while let Some(line) = notifications.recv().await {
+                if let Some(tap) = &tap {
+                    tap(&line);
+                }
                 forward_slot.send(line);
             }
         });
         Self { conn, hello, slot }
+    }
+
+    /// Send a host notification line straight to the UI.
+    pub fn send_to_ui(&self, line: String) {
+        self.slot.send(line);
     }
 
     /// The engine connection this relay forwards to.
@@ -210,7 +231,7 @@ impl Relay {
             }
             Ok(Message::Notification { method, params }) => {
                 if let Err(err) = self.conn.notify(&method, &params) {
-                    tracing::debug!(%method, %err, "dropping UI notification");
+                    tracing::debug!(%method, err = %sy_log::chain(&err), "dropping UI notification");
                 }
             }
             Ok(Message::Response { .. }) => tracing::debug!("ignoring response frame from UI"),

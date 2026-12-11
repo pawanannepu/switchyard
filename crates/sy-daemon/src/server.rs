@@ -41,10 +41,11 @@ pub async fn run(
     paths: EnginePaths,
     config: Config,
     adapters: AdapterRegistry,
+    open_file_limit: Option<u64>,
 ) -> anyhow::Result<()> {
     // We hold the lock, so we are the only process allowed to replace the socket.
     match std::fs::remove_file(&paths.socket) {
-        Ok(()) => tracing::info!(socket = %paths.socket.display(), "removed stale socket"),
+        Ok(()) => tracing::info!(path = %paths.socket.display(), "removed stale socket"),
         Err(err) if err.kind() == ErrorKind::NotFound => {}
         Err(err) => {
             return Err(err).with_context(|| format!("removing {}", paths.socket.display()));
@@ -62,10 +63,17 @@ pub async fn run(
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     // Taken once: every run a restart turns `lost` ends at this time (AC-6).
     let started_at = clock.now_ms();
+    let start = engine::StartFacts {
+        at_ms: started_at,
+        instant: std::time::Instant::now(),
+        open_file_limit,
+    };
     match sweep_backup_temps(&storage_paths) {
         Ok(0) => {}
         Ok(removed) => tracing::info!(removed, "removed unfinished backups"),
-        Err(err) => tracing::warn!(%err, "could not sweep unfinished backups"),
+        Err(err) => {
+            tracing::warn!(err = %sy_log::chain(&err), "could not sweep unfinished backups")
+        }
     }
     let (committed_tx, committed_rx) = mpsc::unbounded_channel();
     let (notices_tx, notices_rx) = mpsc::unbounded_channel();
@@ -98,13 +106,15 @@ pub async fn run(
                 tracing::info!(expired = expired.value.len(), "expired pending approvals");
             }
             Ok(_) => {}
-            Err(err) => tracing::warn!(%err, "could not expire pending approvals"),
+            Err(err) => {
+                tracing::warn!(err = %sy_log::chain(&err), "could not expire pending approvals")
+            }
         }
         // Before any connection: no run of this engine is in it (spec 0004, AC-10).
         match recovery::snapshot_leftovers(store.as_ref()).await {
             Ok(snapshot) => leftovers = Some((Arc::clone(&store), snapshot)),
             Err(err) => {
-                tracing::warn!(%err, "could not read leftover processes; they wait for the next start")
+                tracing::warn!(err = %sy_log::chain(&err), "could not read leftover processes; they wait for the next start")
             }
         }
     }
@@ -114,11 +124,13 @@ pub async fn run(
     match runtime.sweep() {
         Ok(0) => {}
         Ok(removed) => tracing::info!(removed, "removed leftover launch dirs"),
-        Err(err) => tracing::warn!(%err, "could not sweep leftover launch dirs"),
+        Err(err) => {
+            tracing::warn!(err = %sy_log::chain(&err), "could not sweep leftover launch dirs")
+        }
     }
     // Detection probes run in `agent-runtime/` itself.
     if let Err(err) = runtime.ensure_root() {
-        tracing::warn!(%err, "could not create the agent runtime dir");
+        tracing::warn!(err = %sy_log::chain(&err), "could not create the agent runtime dir");
     }
     let login: Arc<dyn LoginEnv> = if config.inherit_login_env {
         tracing::info!("using the engine's own environment as the login environment");
@@ -146,7 +158,15 @@ pub async fn run(
         ));
     }
     let (approvals_tx, approvals_rx) = mpsc::unbounded_channel();
+    let sandbox = crate::launch::sandbox();
+    match &sandbox {
+        Some(s) => tracing::info!(kind = s.kind(), "agents run sandboxed"),
+        None => tracing::warn!("no OS sandbox here; agents run unconfined"),
+    }
+    let git: Arc<dyn sy_core::git::Git> = Arc::new(sy_infra::git::GitCli::new(Arc::clone(&login)));
+    let (usage_tx, usage_rx) = mpsc::unbounded_channel();
     let agents = AgentRuns::new(AgentRunsDeps {
+        usage: Some(usage_tx),
         approvals: approvals_tx,
         adapters,
         hub: Arc::clone(&hub),
@@ -159,6 +179,7 @@ pub async fn run(
         signal_helper: config.helper(crate::config::SIGNAL_HELPER),
         socket: paths.socket.to_string_lossy().into_owned(),
         timings: Timings::default(),
+        sandbox: sandbox.clone(),
     });
     // One shared process tree scan for every live run (spec 0004, AC-7).
     tokio::spawn(AgentRuns::scan_loop(Arc::downgrade(&agents)));
@@ -169,11 +190,32 @@ pub async fn run(
         tokio::spawn(async move {
             let captured = login.refresh().await;
             if let Some(why) = &captured.fallback {
-                tracing::warn!(%why, "login environment fell back");
+                tracing::warn!(reason = %why, "login environment fell back");
             }
             detector.detect().await;
         });
     }
+    let (task_notices_tx, task_notices_rx) = mpsc::unbounded_channel();
+    let worktrees_root = crate::config::worktrees_root(&paths.data_dir);
+    tracing::info!(root = %worktrees_root.display(), "worktrees root");
+    let env = crate::envvars::StoreEnv::new(crate::envvars::secret_store(&paths.data_dir));
+    let launch = crate::launch::EngineHooks::new(
+        Arc::clone(&git),
+        sandbox.is_some(),
+        Arc::clone(&agents),
+        Arc::clone(&login),
+        Arc::clone(&env) as Arc<dyn crate::envvars::EnvSource>,
+        config.helper("sy-mcp"),
+    );
+    let tasks = sy_core::tasks::Tasks::new(sy_core::tasks::TasksDeps {
+        git: Arc::clone(&git),
+        agents: Arc::clone(&agents),
+        clock: Arc::clone(&clock),
+        worktrees_root: worktrees_root.to_string_lossy().into_owned(),
+        notices: task_notices_tx,
+        hooks: Arc::clone(&launch) as Arc<dyn sy_core::tasks::LaunchHooks>,
+    });
+    let forge = Arc::new(sy_infra::forge::Forge::new(Arc::clone(&login)));
     let engine = Engine::new(
         hub,
         agents,
@@ -182,7 +224,20 @@ pub async fn run(
         Arc::clone(&storage),
         run_log,
         paths.data_dir.clone(),
+        start,
+        tasks,
+        launch,
+        env,
+        forge,
     );
+    crate::api::spawn_task_notices(&engine, task_notices_rx);
+    // Generic agents register before any client can start a task (spec 0015).
+    crate::api::agents::load(&engine).await;
+    crate::repair::spawn(&engine, started_at);
+    crate::api::usage::spawn_recorder(&engine, usage_rx);
+    crate::queue::restore(&engine).await;
+    crate::queue::spawn_ticker(&engine);
+    crate::api::spawn_pr_poller(&engine);
     engine::spawn_broadcaster(&engine, committed_rx, notices_rx, approvals_rx);
     engine::spawn_log_cap(&engine);
     engine::spawn_write_retry(&engine);
@@ -200,8 +255,8 @@ pub async fn run(
     tracing::info!(
         version = crate::ENGINE_VERSION,
         pid = engine.pid,
-        socket = %paths.socket.display(),
-        adapters = ?engine.agents.adapters().ids().collect::<Vec<_>>(),
+        path = %paths.socket.display(),
+        adapters = ?engine.agents.adapters().ids(),
         devtools = cfg!(feature = "devtools"),
         "engine started"
     );
@@ -210,7 +265,7 @@ pub async fn run(
     tokio::spawn(async move {
         match sy_infra::signals::terminate().await {
             Ok(name) => signal_lifecycle.request_exit(ExitReason::Signal(name)),
-            Err(err) => tracing::warn!(%err, "cannot listen for signals"),
+            Err(err) => tracing::warn!(err = %sy_log::chain(&err), "cannot listen for signals"),
         }
     });
 
@@ -220,11 +275,11 @@ pub async fn run(
                 Ok((stream, _)) => {
                     match transport::peer_uid(&stream).map(|peer| transport::check_peer(peer, own_uid)) {
                         Ok(Ok(())) => { connections.spawn(serve(Arc::clone(&engine), stream)); }
-                        Ok(Err(rejected)) => tracing::warn!(%rejected, "refused connection"),
-                        Err(err) => tracing::warn!(%err, "refused connection: cannot read peer credentials"),
+                        Ok(Err(rejected)) => tracing::warn!(reason = %rejected, "refused connection"),
+                        Err(err) => tracing::warn!(err = %sy_log::chain(&err), "refused connection: cannot read peer credentials"),
                     }
                 }
-                Err(err) => tracing::warn!(%err, "accept failed"),
+                Err(err) => tracing::warn!(err = %sy_log::chain(&err), "accept failed"),
             },
             Some(()) = async { connections.join_next().await.map(|_| ()) } => {}
             changed = exit.wait_for(Option::is_some) => {
@@ -252,7 +307,7 @@ pub async fn run(
     if let Err(err) = std::fs::remove_file(&paths.socket)
         && err.kind() != ErrorKind::NotFound
     {
-        tracing::warn!(%err, "could not remove socket");
+        tracing::warn!(err = %sy_log::chain(&err), "could not remove socket");
     }
     storage.checkpoint().await;
     tracing::info!(stopped_runs = stopped, "engine stopped");
@@ -263,7 +318,7 @@ async fn serve(engine: Arc<Engine>, stream: Stream) {
     let outbox = Arc::new(Outbox::new(CLIENT_QUEUE_BYTES));
     let id = engine.register_connection(Arc::clone(&outbox));
     engine.lifecycle.client_connected();
-    tracing::debug!(connection = id, "client connected");
+    tracing::debug!(connection_id = id, "client connected");
 
     let (read, mut write) = stream.into_split();
     let writer_outbox = Arc::clone(&outbox);
@@ -283,6 +338,7 @@ async fn serve(engine: Arc<Engine>, stream: Stream) {
         id,
         session: Session::NoHello,
         signal: false,
+        agent: false,
         sink: ClientSink::new(Arc::clone(&outbox)),
         outbox: Arc::clone(&outbox),
         hook: None,
@@ -305,13 +361,13 @@ async fn serve(engine: Arc<Engine>, stream: Stream) {
             }
             Some(Err(LinesCodecError::MaxLineLengthExceeded)) => {
                 tracing::error!(
-                    connection = id,
+                    connection_id = id,
                     "message over 1 MiB, closing this connection"
                 );
                 break;
             }
             Some(Err(err)) => {
-                tracing::warn!(connection = id, %err, "read failed, closing this connection");
+                tracing::warn!(connection_id = id, err = %sy_log::chain(&err), "read failed, closing this connection");
                 break;
             }
             None => break,
@@ -326,5 +382,5 @@ async fn serve(engine: Arc<Engine>, stream: Stream) {
     engine.unregister_connection(id);
     let _ = writer.await;
     engine.lifecycle.client_disconnected();
-    tracing::debug!(connection = id, "client disconnected");
+    tracing::debug!(connection_id = id, "client disconnected");
 }

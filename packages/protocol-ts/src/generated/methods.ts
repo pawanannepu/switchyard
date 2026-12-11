@@ -3,7 +3,7 @@
 import type * as T from "./types.ts";
 
 /** The protocol version this build speaks. Majors must match; minors only add things. */
-export const PROTOCOL = {"major":1,"minor":1} as const;
+export const PROTOCOL = {"major":1,"minor":2} as const;
 
 /** Size limits the engine enforces, in bytes. */
 export const LIMITS = {
@@ -21,9 +21,13 @@ export const ErrorCode = {
   "ApprovalNotFound": -32070,
   "ApprovalNotPending": -32071,
   "BackupMissing": -32052,
+  "BaseDirty": -32034,
+  "BaseMoved": -32036,
+  "ConfirmRequired": -32035,
   "EngineDraining": -32010,
   "EngineShuttingDown": -32011,
   "EngineUnavailable": -32090,
+  "GitFailed": -32023,
   "HelloRequired": -32000,
   "IncompatibleProtocol": -32001,
   "InputBusy": -32042,
@@ -31,9 +35,13 @@ export const ErrorCode = {
   "InternalError": -32603,
   "InvalidParams": -32602,
   "InvalidRequest": -32600,
+  "MergeConflict": -32033,
   "MethodNotFound": -32601,
+  "NotAGitRepo": -32021,
   "NotAllowedForClient": -32002,
   "ParseError": -32700,
+  "ProjectExists": -32022,
+  "ProjectNotFound": -32020,
   "RequestAbandoned": -32091,
   "RunLogUnavailable": -32043,
   "RunNotFound": -32040,
@@ -42,7 +50,11 @@ export const ErrorCode = {
   "SignalRateLimited": -32082,
   "SignalTokenUnknown": -32080,
   "StorageRecoverNotNeeded": -32051,
-  "StorageUnavailable": -32050
+  "StorageUnavailable": -32050,
+  "TaskNotFound": -32030,
+  "WorkspaceClosed": -32032,
+  "WorkspaceNotFound": -32031,
+  "WorkspaceNotReady": -32037
 } as const;
 /** The name of an error code, such as `RunNotFound`. */
 export type ErrorCodeName = keyof typeof ErrorCode;
@@ -67,6 +79,76 @@ export interface Requests {
   "approval.respond": { params: T.ApprovalRespondParams; result: T.ApprovalRespondResult };
   "signal.hook": { params: T.SignalHookParams; result: T.SignalHookResult };
   "dev.agent_run": { params: T.AgentRunParams; result: T.AgentRunResult };
+  "diagnostics.snapshot": { params: T.Empty; result: T.DiagnosticsSnapshot };
+  "log.set_detailed": { params: T.LogSetDetailedParams; result: T.LogSetDetailedResult };
+  "dev.log": { params: T.DevLogParams; result: T.Empty };
+  "setting.get": { params: T.SettingGetParams; result: T.SettingValue };
+  "setting.set": { params: T.SettingSetParams; result: T.SettingValue };
+  "project.add": { params: T.ProjectAddParams; result: T.ProjectResult };
+  "project.list": { params: T.ProjectListParams; result: T.ProjectListResult };
+  "project.archive": { params: T.ProjectRef; result: T.ProjectResult };
+  "project.branches": { params: T.ProjectRef; result: T.ProjectBranchesResult };
+  "task.create": { params: T.TaskCreateParams; result: T.TaskCreateResult };
+  "workspace.list": { params: T.WorkspaceListParams; result: T.WorkspaceListResult };
+  "workspace.get": { params: T.WorkspaceRef; result: T.WorkspaceDetail };
+  "workspace.diff": { params: T.WorkspaceRef; result: T.WorkspaceDiff };
+  "workspace.merge": { params: T.WorkspaceMergeParams; result: T.WorkspaceMergeResult };
+  "workspace.discard": { params: T.WorkspaceDiscardParams; result: T.WorkspaceResult };
+  "workspace.follow_up": { params: T.WorkspaceFollowUpParams; result: T.WorkspaceFollowUpResult };
+  "workspace.mark_seen": { params: T.WorkspaceRef; result: T.WorkspaceResult };
+  "project.settings": { params: T.ProjectRef; result: T.ProjectSettingsResult };
+  "project.setting_set": { params: T.ProjectSettingSetParams; result: T.ProjectSettingsResult };
+  "workspace.scripts": { params: T.WorkspaceRef; result: T.ScriptsResult };
+  "workspace.run_script": { params: T.WorkspaceRunScriptParams; result: T.RunStarted };
+  "project.scripts": { params: T.ProjectRef; result: T.ScriptsResult };
+  "env.list": { params: T.ProjectRef; result: T.EnvListResult };
+  "env.set": { params: T.EnvSetParams; result: T.EnvListResult };
+  "env.delete": { params: T.EnvDeleteParams; result: T.EnvListResult };
+  "agent.add": { params: T.AgentAddParams; result: T.AgentConfigResult };
+  "agent.update": { params: T.AgentUpdateParams; result: T.AgentConfigResult };
+  "agent.remove": { params: T.AgentRef; result: T.Empty };
+  "agent.config": { params: T.AgentRef; result: T.AgentConfigResult };
+  "system.check": { params: T.Empty; result: T.SystemCheck };
+  "workspace.hunk": { params: T.WorkspaceHunkParams; result: T.Empty };
+  "workspace.file_read": { params: T.WorkspaceFileParams; result: T.WorkspaceFile };
+  "workspace.file_write": { params: T.WorkspaceFileWriteParams; result: T.WorkspaceFile };
+  "review.comments": { params: T.WorkspaceRef; result: T.ReviewCommentsResult };
+  "review.comment_add": { params: T.ReviewCommentAddParams; result: T.ReviewComment };
+  "review.comment_update": { params: T.ReviewCommentUpdateParams; result: T.ReviewComment };
+  "review.comment_delete": { params: T.ReviewCommentRef; result: T.Empty };
+  "review.send": { params: T.WorkspaceRef; result: T.WorkspaceFollowUpResult };
+  "handoff.apps": { params: T.Empty; result: T.HandoffApps };
+  "workspace.open": { params: T.WorkspaceOpenParams; result: T.Empty };
+  "workspace.pick_winner": { params: T.WorkspacePickWinnerParams; result: T.WorkspacePickWinnerResult };
+  "workspace.resume": { params: T.WorkspaceRef; result: T.RunStarted };
+  "workspace.restart": { params: T.WorkspaceRef; result: T.RunStarted };
+  "workspace.resume_all": { params: T.Empty; result: T.ResumeAllResult };
+  "queue.list": { params: T.Empty; result: T.QueueListResult };
+  "usage.summary": { params: T.UsageParams; result: T.UsageResult };
+  "workspace.commit": { params: T.WorkspaceCommitParams; result: T.WorkspaceCommitResult };
+  "pr.get": { params: T.WorkspaceRef; result: T.PrStatus };
+  "pr.draft": { params: T.WorkspaceRef; result: T.PrDraft };
+  "pr.push": { params: T.PrPushParams; result: T.Empty };
+  "pr.create": { params: T.PrCreateParams; result: T.PrStatus };
+  "pr.refresh": { params: T.WorkspaceRef; result: T.PrStatus };
+  "pr.fix_check": { params: T.PrFixCheckParams; result: T.WorkspaceFollowUpResult };
+  "history.search": { params: T.HistorySearchParams; result: T.HistorySearchResult };
+  "task.archive": { params: T.TaskRef; result: T.Empty };
+  "task.unarchive": { params: T.TaskRef; result: T.Empty };
+  "task.delete": { params: T.TaskDeleteParams; result: T.Empty };
+  "workspace.pause": { params: T.WorkspaceRef; result: T.WorkspaceResult };
+  "workspace.unpause": { params: T.WorkspaceRef; result: T.WorkspaceResult };
+  "template.list": { params: T.TemplateListParams; result: T.TemplateListResult };
+  "template.save": { params: T.TemplateSaveParams; result: T.PromptTemplate };
+  "template.delete": { params: T.TemplateRef; result: T.Empty };
+  "extension.list": { params: T.ProjectRef; result: T.ExtensionListResult };
+  "extension.save": { params: T.ExtensionSaveParams; result: T.ExtensionInfo };
+  "extension.delete": { params: T.ExtensionRef; result: T.Empty };
+  "agentctl.create": { params: T.AgentCtlCreateParams; result: T.AgentCtlWorkspaceInfo };
+  "agentctl.list": { params: T.AgentCtlToken; result: T.AgentCtlList };
+  "agentctl.status": { params: T.AgentCtlWorkspace; result: T.AgentCtlWorkspaceInfo };
+  "agentctl.follow_up": { params: T.AgentCtlFollowUp; result: T.WorkspaceFollowUpResult };
+  "agentctl.close": { params: T.AgentCtlWorkspace; result: T.AgentCtlWorkspaceInfo };
 }
 
 /** Every notification: its params type. */
@@ -78,10 +160,16 @@ export interface Notifications {
   "approval.requested": T.ApprovalNotification;
   "approval.decided": T.ApprovalNotification;
   "host.connection": T.HostConnection;
+  "setting.changed": T.SettingValue;
+  "project.changed": T.ProjectChanged;
+  "workspace.changed": T.WorkspaceResult;
+  "workspace.attention": T.WorkspaceAttention;
+  "host.navigate": T.HostNavigate;
+  "pr.changed": T.PrChanged;
 }
 
 /** Work before `session.hello` and after an incompatible one. */
 export const STABLE_METHODS = ["session.hello", "engine.info", "engine.drain", "engine.shutdown"] as const;
 
 /** Answered only by engines built with the `devtools` feature. */
-export const DEV_METHODS = ["dev.agent_run"] as const;
+export const DEV_METHODS = ["dev.agent_run", "dev.log"] as const;

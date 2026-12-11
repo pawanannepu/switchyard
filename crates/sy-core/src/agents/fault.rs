@@ -120,7 +120,9 @@ impl AgentRuns {
                             });
                         }
                     }
-                    Err(err) => tracing::warn!(%err, "could not cancel the run's approvals"),
+                    Err(err) => {
+                        tracing::warn!(err = %sy_log::chain(&err), "could not cancel the run's approvals")
+                    }
                 }
                 // (5) The PTY drain and the hub's final flush.
                 wait_flag(&kit.reader_finished, timings.drain).await;
@@ -136,11 +138,11 @@ impl AgentRuns {
                     },
                 );
                 if let Err(err) = store.transition_run(Actor::Engine, id, end).await {
-                    tracing::warn!(%err, "could not record the run's end; the next start marks it lost");
+                    tracing::warn!(err = %sy_log::chain(&err), "could not record the run's end; the next start marks it lost");
                 }
             }
             Err(err) => {
-                tracing::warn!(%err, "could not read the run; the next start marks it lost");
+                tracing::warn!(err = %sy_log::chain(&err), "could not read the run; the next start marks it lost");
                 kit.cut.store(true, Ordering::SeqCst);
                 self.remove_from_hub(id).await;
             }

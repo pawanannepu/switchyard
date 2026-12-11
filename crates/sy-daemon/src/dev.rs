@@ -175,10 +175,12 @@ pub async fn agent_run(
             .start(
                 writes.clone(),
                 StartRun {
-                    workspace: workspace.clone(),
-                    prompt: p.prompt.clone().unwrap_or_default(),
-                    size,
                     limits,
+                    ..StartRun::new(
+                        workspace.clone(),
+                        p.prompt.clone().unwrap_or_default(),
+                        size,
+                    )
                 },
             )
             .await
@@ -191,7 +193,7 @@ pub async fn agent_run(
             })?;
         run_ids.push(wire::run_id(&run));
     }
-    tracing::info!(count, agent_id = %p.agent_id, task = %task.id, "dev agent runs started");
+    tracing::info!(count, agent_id = %p.agent_id, task_id = %task.id, "dev agent runs started");
     Ok(AgentRunResult {
         task_id: TaskId(task.id.to_string()),
         workspace_ids: workspaces

@@ -16,6 +16,11 @@ vi.mock("../engine/client.ts", () => ({
   restartEngine: host.restart,
 }));
 
+const diag = vi.hoisted(() => ({ available: false }));
+vi.mock("../features/diagnostics/host.ts", () => ({
+  diagnosticsHost: () => (diag.available ? {} : null),
+}));
+
 const s = strings.connection;
 const hello = { engine_version: "0.1.0", pid: 4242, protocol: { major: 1, minor: 0 } };
 
@@ -27,6 +32,7 @@ describe("Home", () => {
   beforeEach(() => {
     host.canRestart = true;
     host.restart.mockClear();
+    diag.available = false;
   });
   afterEach(cleanup);
 
@@ -70,5 +76,22 @@ describe("Home", () => {
     render(<Home />);
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByText(s.restartUnavailable)).toBeDefined();
+  });
+
+  it("should offer Export diagnostics when the engine stopped and a host can build one", async () => {
+    diag.available = true;
+    showConnection({ state: "stopped" });
+    render(<Home />);
+    const button = screen.getByRole("button", { name: s.exportDiagnostics });
+    await userEvent.setup().click(button);
+    const { useDiagnosticsStore } = await import("../features/diagnostics/store.ts");
+    expect(useDiagnosticsStore.getState()).toMatchObject({ open: true, opener: button });
+  });
+
+  it("should not offer Export diagnostics while connected", () => {
+    diag.available = true;
+    showConnection({ state: "connected", hello });
+    render(<Home />);
+    expect(screen.queryByRole("button", { name: s.exportDiagnostics })).toBeNull();
   });
 });

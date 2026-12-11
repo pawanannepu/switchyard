@@ -4,7 +4,7 @@
 
 mod login_env;
 mod proc_table;
-mod process;
+pub(crate) mod process;
 mod pty;
 mod runtime_dir;
 mod tokens;

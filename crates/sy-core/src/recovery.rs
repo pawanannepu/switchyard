@@ -85,7 +85,7 @@ pub async fn recover_at_startup(
                 Ok(()) => true,
                 Err(err) => {
                     // The next start tries again; one stuck file never blocks the engine.
-                    tracing::warn!(%run, %err, "could not remove a stale run log");
+                    tracing::warn!(run_id = %run, err = %sy_log::chain(&err), "could not remove a stale run log");
                     false
                 }
             })
@@ -203,7 +203,7 @@ fn stop_leftovers(
         if matches(table, *main) {
             group_send(table, *pgid, &[ProcSignal::Kill]);
         } else {
-            tracing::debug!(%run, "main process gone; no group SIGKILL");
+            tracing::debug!(run_id = %run, "main process gone; no group SIGKILL");
         }
     }
     let mut killed = 0;
@@ -245,7 +245,7 @@ pub async fn cleanup_leftovers(
         tokio::task::spawn_blocking(move || stop_leftovers(table.as_ref(), &shared, term_wait))
             .await
             .unwrap_or_else(|err| {
-                tracing::error!(%err, "restart cleanup panicked; its rows wait for the next start");
+                tracing::error!(err = %sy_log::chain(&err), "restart cleanup panicked; its rows wait for the next start");
                 (
                     0,
                     0,
@@ -266,11 +266,13 @@ pub async fn cleanup_leftovers(
     for (run, keys) in gone {
         match store.untrack_processes(&run, &keys).await {
             Ok(()) => deleted += keys.len(),
-            Err(err) => tracing::warn!(%run, %err, "could not delete leftover process rows"),
+            Err(err) => {
+                tracing::warn!(run_id = %run, err = %sy_log::chain(&err), "could not delete leftover process rows")
+            }
         }
     }
     for (run, (pid, _)) in &left {
-        tracing::warn!(%run, pid, "a leftover process could not be confirmed gone; retried at the next start");
+        tracing::warn!(run_id = %run, pid, "a leftover process could not be confirmed gone; retried at the next start");
     }
     let cleaned = Cleaned {
         rows,

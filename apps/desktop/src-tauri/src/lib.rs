@@ -5,11 +5,17 @@
 //! frames between the webview and the engine. Closing the window only hides
 //! it; the engine and its agents keep running.
 
+mod clock;
+mod diagnostics;
 mod engine;
 mod launcher;
 mod logging;
+mod menu;
+mod notify;
+mod pick;
 mod quit;
 mod tray;
+mod update;
 
 use std::sync::Arc;
 
@@ -48,6 +54,26 @@ pub fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+/// After a recent notification, activating the app opens its workspace (spec 0009, AC-4).
+fn open_notified_workspace(app: &tauri::AppHandle) {
+    let (Some(notifier), Some(link)) = (
+        app.try_state::<Arc<notify::Notifier>>(),
+        app.try_state::<Arc<engine::EngineLink>>(),
+    ) else {
+        return;
+    };
+    if let Some(id) = notifier.take_navigation() {
+        link.send_to_ui(notify::Notifier::navigate_line(id));
+    }
+}
+
+/// The generated app context. Tauri's macro expands to an `eprintln!`, which
+/// the workspace bans elsewhere (spec 0005, AC-20).
+#[allow(clippy::disallowed_macros, reason = "inside tauri::generate_context!")]
+fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 /// Start the app and block until it quits.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> Result<(), RunError> {
@@ -55,34 +81,79 @@ pub fn run() -> Result<(), RunError> {
     paths.ensure_dirs().map_err(RunError::Paths)?;
     let _log_guard = logging::init(&paths.logs_dir);
     let link = Arc::new(engine::EngineLink::new(paths));
+    let clock: Arc<dyn clock::Clock> = Arc::new(clock::SystemClock);
+    let diag = Arc::new(diagnostics::Diagnostics::new(Arc::clone(&clock)));
+    let ui_log = Arc::new(logging::UiLog::new(clock));
+    let notifier = notify::Notifier::new();
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Arc::clone(&link))
+        .manage(Arc::clone(&notifier))
+        .manage(Arc::clone(&diag))
+        .manage(ui_log)
+        .menu(menu::build)
+        .on_menu_event(menu::on_event)
         .invoke_handler(tauri::generate_handler![
             engine::engine_subscribe,
             engine::engine_send,
-            engine::engine_restart
+            engine::engine_restart,
+            logging::log_ui,
+            logging::log_set_detailed,
+            diagnostics::diagnostics_take_request,
+            diagnostics::diagnostics_prepare,
+            diagnostics::diagnostics_read,
+            diagnostics::diagnostics_save,
+            diagnostics::diagnostics_reveal,
+            diagnostics::diagnostics_discard,
+            pick::pick_folder,
+            pick::open_external,
+            notify::focus_workspace,
+            update::update_check,
+            update::update_install,
+            update::update_restart
         ])
         .setup(move |app| {
+            update::on_start(&link);
             tray::create(app)?;
+            notify::request_permission(app.handle());
+            {
+                let (notifier, handle) = (Arc::clone(&notifier), app.handle().clone());
+                link.set_tap(Arc::new(move |line: &str| notifier.on_line(&handle, line)));
+            }
+            diagnostics::spawn_expiry(diag);
             link.connect(app.handle().clone());
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 // Closing the window never stops the engine or its agents.
                 api.prevent_close();
                 let _ = window.hide();
             }
+            WindowEvent::Focused(focused) => {
+                let app = window.app_handle();
+                if let Some(notifier) = app.try_state::<Arc<notify::Notifier>>() {
+                    notifier.set_window_focused(*focused);
+                    if *focused {
+                        open_notified_workspace(app);
+                    }
+                }
+            }
+            _ => {}
         })
-        .build(tauri::generate_context!())
+        .build(context())
         .map_err(RunError::Tauri)?;
 
     app.run(|app, event| match event {
         RunEvent::ExitRequested { api, .. } => quit::on_exit_requested(app, &api),
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen { .. } => show_main_window(app),
+        RunEvent::Reopen { .. } => {
+            show_main_window(app);
+            open_notified_workspace(app);
+        }
         _ => {}
     });
     Ok(())

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-diagnostics-reveal"
+description = "Enables the diagnostics_reveal command without any pre-configured scope."
+commands.allow = ["diagnostics_reveal"]
+
+[[permission]]
+identifier = "deny-diagnostics-reveal"
+description = "Denies the diagnostics_reveal command without any pre-configured scope."
+commands.deny = ["diagnostics_reveal"]

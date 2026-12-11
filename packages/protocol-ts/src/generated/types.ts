@@ -57,12 +57,88 @@ export type ApprovalStatus = "pending" | "approved" | "denied" | "expired" | "ca
  */
 export type ApprovalVerdict = "approve" | "deny";
 /**
+ * Why a workspace wants your attention.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AttentionReason".
+ */
+export type AttentionReason = "waiting_input" | "approval" | "finished" | "failed";
+/**
  * Which kind of client is connecting.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
  * via the `definition` "ClientKind".
  */
-export type ClientKind = "desktop" | "cli" | "test" | "signal";
+export type ClientKind = "desktop" | "cli" | "test" | "signal" | "agent";
+/**
+ * Which side of the diff a comment is on.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "CommentSide".
+ */
+export type CommentSide = "old" | "new";
+/**
+ * A review comment's state.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "CommentState".
+ */
+export type CommentState = "draft" | "sent" | "resolved";
+/**
+ * A log level `dev.log` may write at.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "DevLogLevel".
+ */
+export type DevLogLevel = "error" | "warn" | "info";
+/**
+ * The engine's open file limit: a count, or `"unlimited"`.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "OpenFileLimit".
+ */
+export type OpenFileLimit = number | "unlimited";
+/**
+ * How a file changed in a diff.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "DiffChange".
+ */
+export type DiffChange = "added" | "modified" | "deleted" | "renamed";
+/**
+ * One line of a hunk.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "DiffLineKind".
+ */
+export type DiffLineKind = "context" | "add" | "del";
+/**
+ * A workspace's derived status (spec 0002's display status).
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "DisplayStatus".
+ */
+export type DisplayStatus =
+  | "queued"
+  | "preparing"
+  | "starting"
+  | "running"
+  | "waiting_input"
+  | "finished"
+  | "failed"
+  | "stopped"
+  | "lost"
+  | "idle"
+  | "merged"
+  | "discarded"
+  | "paused";
+/**
+ * Which runs a variable reaches.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "EnvTargets".
+ */
+export type EnvTargets = "scripts" | "agents" | "all";
 /**
  * One journal event, as `event.since` returns it.
  *
@@ -694,6 +770,13 @@ export type EventPayload =
  */
 export type FileChange = "added" | "modified" | "deleted" | "renamed";
 /**
+ * Where to open a workspace.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "HandoffTarget".
+ */
+export type HandoffTarget = "editor" | "terminal";
+/**
  * State of the host's engine connection.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
@@ -707,6 +790,13 @@ export type HostConnectionState = "connecting" | "connected" | "stopped" | "fail
  * via the `definition` "LoginEnvStatus".
  */
 export type LoginEnvStatus = "ok" | "fallback";
+/**
+ * How a workspace merges.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "MergeStrategy".
+ */
+export type MergeStrategy = "merge" | "squash";
 /**
  * Who wrote a `message` event.
  *
@@ -744,6 +834,13 @@ export type RunLimit = "idle" | "time" | "output";
 export type RunStatus =
   "queued" | "starting" | "running" | "waiting_input" | "finished" | "failed" | "stopped" | "lost";
 /**
+ * Where a script is defined.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ScriptSource".
+ */
+export type ScriptSource = "settings" | "repo";
+/**
  * Whether an agent's CLI is signed in.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
@@ -772,6 +869,20 @@ export type StorageStatus = "ok" | "degraded_writes" | "newer_schema" | "corrupt
  */
 export type WorkspaceOutcome = "winner" | "not_chosen";
 /**
+ * `"unlimited"`, for an open file limit with no ceiling.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "Unlimited".
+ */
+export type Unlimited = "unlimited";
+/**
+ * How usage totals are grouped.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "UsageGroupBy".
+ */
+export type UsageGroupBy = "task" | "agent" | "project" | "workspace";
+/**
  * A workspace's lifecycle state.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
@@ -779,6 +890,20 @@ export type WorkspaceOutcome = "winner" | "not_chosen";
  */
 export type WorkspaceState = "preparing" | "ready" | "merged" | "discarded";
 
+/**
+ * `agent.add` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentAddParams".
+ */
+export interface AgentAddParams {
+  /**
+   * The generic agent config (spec 0015).
+   */
+  config: {
+    [k: string]: unknown | undefined;
+  };
+}
 /**
  * What an adapter can do.
  *
@@ -806,6 +931,161 @@ export interface AgentCapabilities {
    * Where its live status comes from.
    */
   status_source: "hooks" | "patterns" | "exit_only";
+}
+/**
+ * `agent.config` result, and `agent.add` and `agent.update` results.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentConfigResult".
+ */
+export interface AgentConfigResult {
+  /**
+   * The agent id.
+   */
+  agent_id: string;
+  /**
+   * Its config.
+   */
+  config: {
+    [k: string]: unknown | undefined;
+  };
+}
+/**
+ * `agentctl.create` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentCtlCreateParams".
+ */
+export interface AgentCtlCreateParams {
+  /**
+   * The agent to run it; the caller's agent when absent.
+   */
+  agent_id?: string | null;
+  /**
+   * The ref to branch from; the project's base branch when absent.
+   */
+  base_ref?: string | null;
+  /**
+   * The new task's prompt.
+   */
+  prompt: string;
+  /**
+   * Its title.
+   */
+  title?: string | null;
+  /**
+   * The calling run's signal token.
+   */
+  token: string;
+}
+/**
+ * `agentctl.follow_up` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentCtlFollowUp".
+ */
+export interface AgentCtlFollowUp {
+  /**
+   * What to tell its agent.
+   */
+  text: string;
+  /**
+   * The calling run's signal token.
+   */
+  token: string;
+  /**
+   * A workspace the caller created.
+   */
+  workspace_id: string;
+}
+/**
+ * `agentctl.list` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentCtlList".
+ */
+export interface AgentCtlList {
+  /**
+   * Workspaces the caller created.
+   */
+  workspaces: AgentCtlWorkspaceInfo[];
+}
+/**
+ * A workspace as an agent sees it.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentCtlWorkspaceInfo".
+ */
+export interface AgentCtlWorkspaceInfo {
+  /**
+   * Its agent.
+   */
+  agent_id: string;
+  /**
+   * Its branch.
+   */
+  branch: string;
+  /**
+   * Files changed against its base, when it is open.
+   */
+  files_changed?: number | null;
+  /**
+   * The agent's last message, when it reported one.
+   */
+  last_message?: string | null;
+  /**
+   * Its status.
+   */
+  status:
+    | "queued"
+    | "preparing"
+    | "starting"
+    | "running"
+    | "waiting_input"
+    | "finished"
+    | "failed"
+    | "stopped"
+    | "lost"
+    | "idle"
+    | "merged"
+    | "discarded"
+    | "paused";
+  /**
+   * Its task's title.
+   */
+  title: string;
+  /**
+   * The workspace.
+   */
+  workspace_id: string;
+}
+/**
+ * `agentctl.list` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentCtlToken".
+ */
+export interface AgentCtlToken {
+  /**
+   * The calling run's signal token.
+   */
+  token: string;
+}
+/**
+ * `agentctl.status` and `agentctl.close` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentCtlWorkspace".
+ */
+export interface AgentCtlWorkspace {
+  /**
+   * The calling run's signal token.
+   */
+  token: string;
+  /**
+   * A workspace the caller created.
+   */
+  workspace_id: string;
 }
 /**
  * `agent.detect` params. Runs a detection pass (or joins the one running)
@@ -869,6 +1149,10 @@ export interface AgentInfo {
    */
   display_name: string;
   /**
+   * A generic CLI agent from a config (spec 0015). Optional, absent for built in ones.
+   */
+  generic?: boolean;
+  /**
    * Its id (`claude`, ...).
    */
   id: string;
@@ -909,6 +1193,18 @@ export interface AgentListResult {
    * The adapters.
    */
   agents: AgentInfo[];
+}
+/**
+ * Params naming one agent.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentRef".
+ */
+export interface AgentRef {
+  /**
+   * The agent id.
+   */
+  agent_id: string;
 }
 /**
  * `dev.agent_run` limits: each an integer from 0 to 2^53, `0` meaning off.
@@ -989,6 +1285,24 @@ export interface AgentRunResult {
    * One workspace per run, in the same order as `run_ids`.
    */
   workspace_ids: WorkspaceId[];
+}
+/**
+ * `agent.update` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentUpdateParams".
+ */
+export interface AgentUpdateParams {
+  /**
+   * The generic agent (`gen_…`).
+   */
+  agent_id: string;
+  /**
+   * Its new config.
+   */
+  config: {
+    [k: string]: unknown | undefined;
+  };
 }
 /**
  * A permission request from a run.
@@ -1272,42 +1586,156 @@ export interface Approval2 {
   workspace_id: string;
 }
 /**
- * Params with no fields. Accepts `{}` or an absent `params`.
+ * One CI check.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
- * via the `definition` "Empty".
+ * via the `definition` "CiCheck".
  */
-export interface Empty {}
+export interface CiCheck {
+  /**
+   * The raw state, when done.
+   */
+  conclusion?: string | null;
+  /**
+   * Its name.
+   */
+  name: string;
+  /**
+   * `pending`, `pass`, `fail`, `skipping` or `cancel`.
+   */
+  status: string;
+  /**
+   * Its log or details page.
+   */
+  url?: string | null;
+}
 /**
- * `engine.info` result.
+ * `dev.log` params (devtools only): write one line to `engine.log`, through
+ * the scrubber, so tests can check redaction end to end.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
- * via the `definition` "EngineInfo".
+ * via the `definition` "DevLogParams".
  */
-export interface EngineInfo {
+export interface DevLogParams {
+  /**
+   * The level to write at.
+   */
+  level: "error" | "warn" | "info";
+  /**
+   * The message.
+   */
+  message: string;
+}
+/**
+ * Row counts from the database, for a diagnostics bundle. Never contents.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "DiagnosticsCounts".
+ */
+export interface DiagnosticsCounts {
+  /**
+   * Archived projects.
+   */
+  archived_projects: number;
+  /**
+   * Archived tasks.
+   */
+  archived_tasks: number;
+  /**
+   * Approvals still pending.
+   */
+  pending_approvals: number;
+  /**
+   * Projects not archived.
+   */
+  projects: number;
+  /**
+   * Runs per status: every run status, 0 when there are none.
+   */
+  runs: {
+    [k: string]: number | undefined;
+  };
+  /**
+   * Tasks not archived.
+   */
+  tasks: number;
+  /**
+   * Workspaces.
+   */
+  workspaces: number;
+}
+/**
+ * One global setting row, its value cut to 1024 bytes.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "DiagnosticsSetting".
+ */
+export interface DiagnosticsSetting {
+  /**
+   * The setting key.
+   */
+  key: string;
+  /**
+   * The JSON value (a string with a cut marker when it was over 1024 bytes).
+   */
+  value: {
+    [k: string]: unknown | undefined;
+  };
+}
+/**
+ * `diagnostics.snapshot` result: facts about the engine for a diagnostics
+ * bundle. Holds no secret, environment value, prompt or output by construction.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "DiagnosticsSnapshot".
+ */
+export interface DiagnosticsSnapshot {
+  /**
+   * What `agent.list` returns (cached detection, no new probe).
+   */
+  agents: AgentInfo[];
+  /**
+   * Row counts; `null` when storage isn't `ok`.
+   */
+  counts?: DiagnosticsCounts | null;
   /**
    * The engine's build version.
    */
   engine_version: string;
   /**
-   * How the login environment (what agents run with) was found. Absent
-   * until the first capture finishes. Optional, like `storage`.
+   * Live runs (as `engine.info.running_agents`).
+   */
+  live_runs: number;
+  /**
+   * Whether Detailed logging is on in the engine.
+   */
+  log_detailed: boolean;
+  /**
+   * How the login environment was found (no values). Absent before the first capture.
    */
   login_env?: LoginEnvInfo | null;
+  /**
+   * The open file limit, or `null` when raising it failed.
+   */
+  open_file_limit?: OpenFileLimit | null;
   /**
    * The engine's process id.
    */
   pid: number;
   protocol: ProtocolVersion;
   /**
-   * Agents (runs) currently running in this engine.
+   * Every global setting (at most 500); `null` when storage isn't `ok`.
    */
-  running_agents: number;
+  settings?: DiagnosticsSetting[] | null;
   /**
-   * Local storage health. Optional, so the frozen stable shape still holds
-   * for clients that predate it.
+   * When the engine started, Unix ms.
    */
-  storage?: StorageInfo | null;
+  started_at: number;
+  storage: StorageInfo;
+  /**
+   * How long it has run, in ms.
+   */
+  uptime_ms: number;
 }
 /**
  * The login environment's state, for `engine.info` and `env.refresh`.
@@ -1339,10 +1767,7 @@ export interface ProtocolVersion {
   minor: number;
 }
 /**
- * Local storage health, in `engine.info` and the `storage.status` notification.
- *
- * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
- * via the `definition` "StorageInfo".
+ * Local storage health.
  */
 export interface StorageInfo {
   /**
@@ -1361,6 +1786,262 @@ export interface StorageInfo {
    * Where storage stands.
    */
   status: "ok" | "degraded_writes" | "newer_schema" | "corrupt" | "unavailable";
+}
+/**
+ * One changed file.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "DiffFile".
+ */
+export interface DiffFile {
+  /**
+   * Lines added.
+   */
+  additions: number;
+  /**
+   * Binary: no hunks.
+   */
+  binary: boolean;
+  /**
+   * How it changed.
+   */
+  change: "added" | "modified" | "deleted" | "renamed";
+  /**
+   * Lines removed.
+   */
+  deletions: number;
+  /**
+   * The hunks.
+   */
+  hunks: DiffHunk[];
+  /**
+   * Its old path, for a rename.
+   */
+  old_path?: string | null;
+  /**
+   * Its path now (the old path for a deleted file).
+   */
+  path: string;
+  /**
+   * Not yet tracked by git (a new file the agent made).
+   */
+  untracked: boolean;
+}
+/**
+ * One hunk.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "DiffHunk".
+ */
+export interface DiffHunk {
+  /**
+   * The `@@ … @@` header line.
+   */
+  header: string;
+  /**
+   * The lines.
+   */
+  lines: DiffLine[];
+  /**
+   * New line count.
+   */
+  new_lines: number;
+  /**
+   * First new line.
+   */
+  new_start: number;
+  /**
+   * Old line count.
+   */
+  old_lines: number;
+  /**
+   * First old line.
+   */
+  old_start: number;
+}
+/**
+ * One diff line.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "DiffLine".
+ */
+export interface DiffLine {
+  /**
+   * Added, removed or context.
+   */
+  kind: "context" | "add" | "del";
+  /**
+   * Line number in the new file.
+   */
+  new_no?: number | null;
+  /**
+   * The file has no newline after this line.
+   */
+  no_newline?: boolean;
+  /**
+   * Line number in the old file.
+   */
+  old_no?: number | null;
+  /**
+   * The text, without the leading marker or the newline.
+   */
+  text: string;
+}
+/**
+ * Params with no fields. Accepts `{}` or an absent `params`.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "Empty".
+ */
+export interface Empty {}
+/**
+ * `engine.info` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "EngineInfo".
+ */
+export interface EngineInfo {
+  /**
+   * The engine's build version.
+   */
+  engine_version: string;
+  /**
+   * Whether Detailed logging is on in this engine (spec 0005, AC-4). It is
+   * always off when an engine starts, and never stored. Optional, like `storage`.
+   */
+  log_detailed?: boolean | null;
+  /**
+   * How the login environment (what agents run with) was found. Absent
+   * until the first capture finishes. Optional, like `storage`.
+   */
+  login_env?: LoginEnvInfo | null;
+  /**
+   * The engine's process id.
+   */
+  pid: number;
+  protocol: ProtocolVersion1;
+  /**
+   * Agents (runs) currently running in this engine.
+   */
+  running_agents: number;
+  /**
+   * The agent sandbox (spec 0010). Optional, like `storage`.
+   */
+  sandbox?: SandboxInfo | null;
+  /**
+   * Local storage health. Optional, so the frozen stable shape still holds
+   * for clients that predate it.
+   */
+  storage?: StorageInfo1 | null;
+}
+/**
+ * The protocol version the engine speaks.
+ */
+export interface ProtocolVersion1 {
+  /**
+   * Breaking changes bump this.
+   */
+  major: number;
+  /**
+   * Additions only.
+   */
+  minor: number;
+}
+/**
+ * Whether agents run in an OS sandbox here (spec 0010).
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "SandboxInfo".
+ */
+export interface SandboxInfo {
+  /**
+   * The engine can confine agent processes.
+   */
+  available: boolean;
+  /**
+   * The mechanism, such as `sandbox-exec`.
+   */
+  kind?: string | null;
+}
+/**
+ * Local storage health, in `engine.info` and the `storage.status` notification.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "StorageInfo".
+ */
+export interface StorageInfo1 {
+  /**
+   * The newest backup's file name in `backups/`.
+   */
+  latest_backup?: string | null;
+  /**
+   * A human readable explanation (empty when `ok`).
+   */
+  message: string;
+  /**
+   * The database's schema version (`PRAGMA user_version`); `null` when the file couldn't be opened.
+   */
+  schema_version?: number | null;
+  /**
+   * Where storage stands.
+   */
+  status: "ok" | "degraded_writes" | "newer_schema" | "corrupt" | "unavailable";
+}
+/**
+ * `env.delete` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "EnvDeleteParams".
+ */
+export interface EnvDeleteParams {
+  /**
+   * The variable name.
+   */
+  name: string;
+  /**
+   * The project.
+   */
+  project_id: string;
+}
+/**
+ * `env.list` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "EnvListResult".
+ */
+export interface EnvListResult {
+  /**
+   * Variables, by name.
+   */
+  vars: EnvVarInfo[];
+}
+/**
+ * One project variable. A secret's value is never sent.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "EnvVarInfo".
+ */
+export interface EnvVarInfo {
+  /**
+   * The name.
+   */
+  name: string;
+  /**
+   * The value lives in the OS keychain.
+   */
+  secret: boolean;
+  /**
+   * Which runs get it.
+   */
+  targets: "scripts" | "agents" | "all";
+  /**
+   * Last changed, Unix ms.
+   */
+  updated_at: number;
+  /**
+   * The value, for a plain variable only.
+   */
+  value?: string | null;
 }
 /**
  * `env.refresh` result. Detection reruns in the background after it.
@@ -1383,6 +2064,34 @@ export interface LoginEnvInfo1 {
    * Whether the login shell answered.
    */
   status: "ok" | "fallback";
+}
+/**
+ * `env.set` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "EnvSetParams".
+ */
+export interface EnvSetParams {
+  /**
+   * The variable name.
+   */
+  name: string;
+  /**
+   * The project.
+   */
+  project_id: string;
+  /**
+   * Keep the value in the OS keychain.
+   */
+  secret?: boolean;
+  /**
+   * Which runs get it. Default `all`.
+   */
+  targets?: EnvTargets | null;
+  /**
+   * The value. For a secret that already exists, `null` keeps its value.
+   */
+  value?: string | null;
 }
 /**
  * `event.since` params: journal events after a cursor. Set filters combine with AND.
@@ -1438,6 +2147,162 @@ export interface EventSinceResult {
   next_cursor: number;
 }
 /**
+ * An MCP server or plugin.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ExtensionInfo".
+ */
+export interface ExtensionInfo {
+  /**
+   * Its config.
+   */
+  config: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * Given to agents.
+   */
+  enabled: boolean;
+  /**
+   * Its id.
+   */
+  id: string;
+  /**
+   * `mcp_server` or `plugin`.
+   */
+  kind: string;
+  /**
+   * Its name.
+   */
+  name: string;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+}
+/**
+ * `extension.list` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ExtensionListResult".
+ */
+export interface ExtensionListResult {
+  /**
+   * Extensions, by kind and name.
+   */
+  extensions: ExtensionInfo[];
+}
+/**
+ * Params naming one extension.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ExtensionRef".
+ */
+export interface ExtensionRef {
+  /**
+   * The extension.
+   */
+  extension_id: string;
+}
+/**
+ * `extension.save` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ExtensionSaveParams".
+ */
+export interface ExtensionSaveParams {
+  /**
+   * Its config.
+   */
+  config: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * Given to agents.
+   */
+  enabled: boolean;
+  /**
+   * The extension to update; a new one when absent.
+   */
+  extension_id?: string | null;
+  /**
+   * `mcp_server` or `plugin`.
+   */
+  kind: string;
+  /**
+   * Its name.
+   */
+  name: string;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+}
+/**
+ * Whether git is usable.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "GitCheck".
+ */
+export interface GitCheck {
+  /**
+   * What's wrong and how to fix it.
+   */
+  message?: string | null;
+  /**
+   * git runs and is new enough.
+   */
+  ok: boolean;
+  /**
+   * Its version.
+   */
+  version?: string | null;
+}
+/**
+ * A detected app.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "HandoffApp".
+ */
+export interface HandoffApp {
+  /**
+   * Its id, such as `vscode`.
+   */
+  id: string;
+  /**
+   * Its name.
+   */
+  name: string;
+  /**
+   * Its bundle path.
+   */
+  path: string;
+}
+/**
+ * `handoff.apps` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "HandoffApps".
+ */
+export interface HandoffApps {
+  /**
+   * The chosen editor's id.
+   */
+  editor?: string | null;
+  /**
+   * Detected editors.
+   */
+  editors: HandoffApp[];
+  /**
+   * The chosen terminal's id.
+   */
+  terminal?: string | null;
+  /**
+   * Detected terminals.
+   */
+  terminals: HandoffApp[];
+}
+/**
  * `session.hello` params. Always the first call on a connection.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
@@ -1447,17 +2312,17 @@ export interface HelloParams {
   /**
    * Which kind of client this is.
    */
-  client: "desktop" | "cli" | "test" | "signal";
+  client: "desktop" | "cli" | "test" | "signal" | "agent";
   /**
    * The client's own version, for logs.
    */
   client_version: string;
-  protocol: ProtocolVersion1;
+  protocol: ProtocolVersion2;
 }
 /**
  * The protocol version the client speaks.
  */
-export interface ProtocolVersion1 {
+export interface ProtocolVersion2 {
   /**
    * Breaking changes bump this.
    */
@@ -1482,12 +2347,12 @@ export interface HelloResult {
    * The engine's process id.
    */
   pid: number;
-  protocol: ProtocolVersion2;
+  protocol: ProtocolVersion3;
 }
 /**
  * The protocol version the engine speaks.
  */
-export interface ProtocolVersion2 {
+export interface ProtocolVersion3 {
   /**
    * Breaking changes bump this.
    */
@@ -1496,6 +2361,108 @@ export interface ProtocolVersion2 {
    * Additions only.
    */
   minor: number;
+}
+/**
+ * `history.search` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "HistorySearchParams".
+ */
+export interface HistorySearchParams {
+  /**
+   * Include archived tasks.
+   */
+  include_archived?: boolean;
+  /**
+   * Most results (default 50, at most 200).
+   */
+  limit?: number | null;
+  /**
+   * Only this project.
+   */
+  project_id?: ProjectId | null;
+  /**
+   * Words to find; newest tasks when absent or empty.
+   */
+  query?: string | null;
+}
+/**
+ * `history.search` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "HistorySearchResult".
+ */
+export interface HistorySearchResult {
+  /**
+   * Tasks found.
+   */
+  hits: TaskHitInfo[];
+}
+/**
+ * One task found.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "TaskHitInfo".
+ */
+export interface TaskHitInfo {
+  /**
+   * Those still open.
+   */
+  open_workspaces: number;
+  /**
+   * Its project's name.
+   */
+  project_name: string;
+  /**
+   * Text around the match, with `[` and `]` around matched words.
+   */
+  snippet?: string | null;
+  task: Task;
+  /**
+   * Its workspaces.
+   */
+  workspaces: number;
+}
+/**
+ * The task.
+ */
+export interface Task {
+  /**
+   * Archive time, when archived.
+   */
+  archived_at?: number | null;
+  /**
+   * The git ref its workspaces branched from.
+   */
+  base_ref: string;
+  /**
+   * Creation time, Unix ms.
+   */
+  created_at: number;
+  /**
+   * Identifies a task (the intent: a prompt worked on in one or more workspaces).
+   */
+  id: string;
+  /**
+   * The task this one continues, if any.
+   */
+  parent_task_id?: TaskId | null;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * The prompt.
+   */
+  prompt: string;
+  /**
+   * The prompt template it was started from, if any.
+   */
+  template_id?: string | null;
+  /**
+   * Short title.
+   */
+  title: string;
 }
 /**
  * `host.connection` notification, sent by the app host (or dev bridge) to the UI
@@ -1523,12 +2490,539 @@ export interface HostConnection {
   state: "connecting" | "connected" | "stopped" | "failed" | "incompatible";
 }
 /**
+ * `host.navigate` notification: the app host asks the UI to open a workspace.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "HostNavigate".
+ */
+export interface HostNavigate {
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `log.set_detailed` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "LogSetDetailedParams".
+ */
+export interface LogSetDetailedParams {
+  /**
+   * Turn Detailed logging on (`debug` for switchyard's own targets) or off
+   * (back to the start filter).
+   */
+  on: boolean;
+}
+/**
+ * `log.set_detailed` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "LogSetDetailedResult".
+ */
+export interface LogSetDetailedResult {
+  /**
+   * Whether Detailed logging is on now.
+   */
+  detailed: boolean;
+}
+/**
+ * `MergeConflict` error data.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "MergeConflictData".
+ */
+export interface MergeConflictData {
+  /**
+   * The paths that conflict.
+   */
+  paths: string[];
+}
+/**
+ * `pr.changed` notification.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "PrChanged".
+ */
+export interface PrChanged {
+  pull_request: PullRequest;
+}
+/**
+ * The pull request as it is now.
+ */
+export interface PullRequest {
+  /**
+   * Its checks.
+   */
+  checks: CiCheck[];
+  /**
+   * The forge's number.
+   */
+  number: number;
+  /**
+   * The remote.
+   */
+  remote: string;
+  /**
+   * `open`, `merged` or `closed`.
+   */
+  state: string;
+  /**
+   * Title.
+   */
+  title: string;
+  /**
+   * Last change, Unix ms.
+   */
+  updated_at: number;
+  /**
+   * Its web address.
+   */
+  url: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `pr.create` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "PrCreateParams".
+ */
+export interface PrCreateParams {
+  /**
+   * Description.
+   */
+  body: string;
+  /**
+   * Open it as a draft.
+   */
+  draft?: boolean;
+  /**
+   * The remote it was pushed to; `origin` when absent.
+   */
+  remote?: string | null;
+  /**
+   * Title.
+   */
+  title: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `pr.draft` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "PrDraft".
+ */
+export interface PrDraft {
+  /**
+   * A description, Markdown.
+   */
+  body: string;
+  /**
+   * `agent` or `template`.
+   */
+  source: string;
+  /**
+   * A title.
+   */
+  title: string;
+}
+/**
+ * `pr.fix_check` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "PrFixCheckParams".
+ */
+export interface PrFixCheckParams {
+  /**
+   * The failing check's name.
+   */
+  check: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `pr.push` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "PrPushParams".
+ */
+export interface PrPushParams {
+  /**
+   * Must be true.
+   */
+  confirm?: boolean;
+  /**
+   * The remote; `origin` when absent.
+   */
+  remote?: string | null;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `pr.get` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "PrStatus".
+ */
+export interface PrStatus {
+  /**
+   * Commits on the branch since the base.
+   */
+  commits_ahead: number;
+  /**
+   * The forge's page to open a pull request by hand, when the remote is known.
+   */
+  compare_url?: string | null;
+  /**
+   * Uncommitted changes in the worktree.
+   */
+  dirty: boolean;
+  /**
+   * `gh` is installed.
+   */
+  gh_installed: boolean;
+  /**
+   * `gh` is signed in.
+   */
+  gh_signed_in: boolean;
+  /**
+   * The pull request, once created.
+   */
+  pull_request?: PullRequest1 | null;
+  /**
+   * The repository's remotes.
+   */
+  remotes: RemoteInfo[];
+}
+/**
+ * A workspace's pull request.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "PullRequest".
+ */
+export interface PullRequest1 {
+  /**
+   * Its checks.
+   */
+  checks: CiCheck[];
+  /**
+   * The forge's number.
+   */
+  number: number;
+  /**
+   * The remote.
+   */
+  remote: string;
+  /**
+   * `open`, `merged` or `closed`.
+   */
+  state: string;
+  /**
+   * Title.
+   */
+  title: string;
+  /**
+   * Last change, Unix ms.
+   */
+  updated_at: number;
+  /**
+   * Its web address.
+   */
+  url: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * A git remote.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "RemoteInfo".
+ */
+export interface RemoteInfo {
+  /**
+   * Its name, such as `origin`.
+   */
+  name: string;
+  /**
+   * Its fetch URL.
+   */
+  url: string;
+}
+/**
+ * A project: one local git repository.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "Project".
+ */
+export interface Project {
+  /**
+   * Archive time, when archived.
+   */
+  archived_at?: number | null;
+  /**
+   * The branch tasks start from and merge into.
+   */
+  base_branch: string;
+  /**
+   * Creation time, Unix ms.
+   */
+  created_at: number;
+  /**
+   * Identifies a project (one git repository).
+   */
+  id: string;
+  /**
+   * Display name.
+   */
+  name: string;
+  /**
+   * The repository's canonical top level path.
+   */
+  repo_path: string;
+}
+/**
+ * `project.add` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectAddParams".
+ */
+export interface ProjectAddParams {
+  /**
+   * The base branch; detected when absent.
+   */
+  base_branch?: string | null;
+  /**
+   * Display name; the folder name when absent.
+   */
+  name?: string | null;
+  /**
+   * Any folder inside the repository's work tree.
+   */
+  path: string;
+}
+/**
+ * `project.branches` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectBranchesResult".
+ */
+export interface ProjectBranchesResult {
+  /**
+   * Local branch names, sorted.
+   */
+  branches: string[];
+  /**
+   * The main checkout's current branch, when on one.
+   */
+  current?: string | null;
+}
+/**
+ * `project.changed` notification: a project was added, changed or archived.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectChanged".
+ */
+export interface ProjectChanged {
+  project: Project1;
+}
+/**
+ * The project as it is now.
+ */
+export interface Project1 {
+  /**
+   * Archive time, when archived.
+   */
+  archived_at?: number | null;
+  /**
+   * The branch tasks start from and merge into.
+   */
+  base_branch: string;
+  /**
+   * Creation time, Unix ms.
+   */
+  created_at: number;
+  /**
+   * Identifies a project (one git repository).
+   */
+  id: string;
+  /**
+   * Display name.
+   */
+  name: string;
+  /**
+   * The repository's canonical top level path.
+   */
+  repo_path: string;
+}
+/**
+ * `project.list` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectListParams".
+ */
+export interface ProjectListParams {
+  /**
+   * Include archived projects. Default false.
+   */
+  include_archived?: boolean;
+}
+/**
+ * `project.list` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectListResult".
+ */
+export interface ProjectListResult {
+  /**
+   * Projects, oldest first.
+   */
+  projects: Project[];
+}
+/**
+ * Params naming one project.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectRef".
+ */
+export interface ProjectRef {
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+}
+/**
+ * One project, as a result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectResult".
+ */
+export interface ProjectResult {
+  project: Project2;
+}
+/**
+ * A project: one local git repository.
+ */
+export interface Project2 {
+  /**
+   * Archive time, when archived.
+   */
+  archived_at?: number | null;
+  /**
+   * The branch tasks start from and merge into.
+   */
+  base_branch: string;
+  /**
+   * Creation time, Unix ms.
+   */
+  created_at: number;
+  /**
+   * Identifies a project (one git repository).
+   */
+  id: string;
+  /**
+   * Display name.
+   */
+  name: string;
+  /**
+   * The repository's canonical top level path.
+   */
+  repo_path: string;
+}
+/**
+ * `project.setting_set` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectSettingSetParams".
+ */
+export interface ProjectSettingSetParams {
+  /**
+   * An allowed key, such as `notifications.muted`.
+   */
+  key: string;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * The new value; `null` clears it.
+   */
+  value: {
+    [k: string]: unknown | undefined;
+  };
+}
+/**
+ * `project.settings` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectSettingsResult".
+ */
+export interface ProjectSettingsResult {
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * Bumped on every change.
+   */
+  revision: number;
+  /**
+   * Every setting, by key.
+   */
+  values: {
+    [k: string]: unknown | undefined;
+  };
+}
+/**
+ * A saved prompt.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "PromptTemplate".
+ */
+export interface PromptTemplate {
+  /**
+   * The prompt with `{{variables}}`.
+   */
+  body: string;
+  /**
+   * Its id.
+   */
+  id: string;
+  /**
+   * Its name.
+   */
+  name: string;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * Changed, Unix ms.
+   */
+  updated_at: number;
+  /**
+   * Variable names, in order of first use.
+   */
+  variables: string[];
+}
+/**
  * Protocol version. Compatible when the majors match.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
  * via the `definition` "ProtocolVersion".
  */
-export interface ProtocolVersion3 {
+export interface ProtocolVersion4 {
   /**
    * Breaking changes bump this.
    */
@@ -1537,6 +3031,186 @@ export interface ProtocolVersion3 {
    * Additions only.
    */
   minor: number;
+}
+/**
+ * `queue.list` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "QueueListResult".
+ */
+export interface QueueListResult {
+  /**
+   * Queued runs, next first.
+   */
+  queued: QueuedRun[];
+}
+/**
+ * One queued run.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "QueuedRun".
+ */
+export interface QueuedRun {
+  /**
+   * 1 is next.
+   */
+  position: number;
+  /**
+   * Identifies one run (one agent process and its terminal).
+   */
+  run_id: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `workspace.resume_all` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ResumeAllResult".
+ */
+export interface ResumeAllResult {
+  /**
+   * Workspaces that failed, with why.
+   */
+  failed: string[];
+  /**
+   * Workspaces restarted fresh (no session to resume).
+   */
+  restarted: number;
+  /**
+   * Workspaces resumed from their session.
+   */
+  resumed: number;
+}
+/**
+ * A review comment.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ReviewComment".
+ */
+export interface ReviewComment {
+  /**
+   * The text.
+   */
+  body: string;
+  /**
+   * Created, Unix ms.
+   */
+  created_at: number;
+  /**
+   * Its id.
+   */
+  id: string;
+  /**
+   * Last line.
+   */
+  line_end: number;
+  /**
+   * First line.
+   */
+  line_start: number;
+  /**
+   * The file.
+   */
+  path: string;
+  /**
+   * The run it was sent in.
+   */
+  sent_in_run_id?: RunId | null;
+  /**
+   * The side.
+   */
+  side: "old" | "new";
+  /**
+   * Its state.
+   */
+  state: "draft" | "sent" | "resolved";
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `review.comment_add` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ReviewCommentAddParams".
+ */
+export interface ReviewCommentAddParams {
+  /**
+   * The text.
+   */
+  body: string;
+  /**
+   * Last line.
+   */
+  line_end: number;
+  /**
+   * First line.
+   */
+  line_start: number;
+  /**
+   * The file.
+   */
+  path: string;
+  /**
+   * The lines' text, quoted in the follow up.
+   */
+  quoted?: string[];
+  /**
+   * The side.
+   */
+  side: "old" | "new";
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * Params naming one comment.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ReviewCommentRef".
+ */
+export interface ReviewCommentRef {
+  /**
+   * The comment.
+   */
+  comment_id: string;
+}
+/**
+ * `review.comment_update` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ReviewCommentUpdateParams".
+ */
+export interface ReviewCommentUpdateParams {
+  /**
+   * New text.
+   */
+  body?: string | null;
+  /**
+   * The comment.
+   */
+  comment_id: string;
+  /**
+   * New state.
+   */
+  state?: CommentState | null;
+}
+/**
+ * `review.comments` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ReviewCommentsResult".
+ */
+export interface ReviewCommentsResult {
+  /**
+   * Comments, oldest first.
+   */
+  comments: ReviewComment[];
 }
 /**
  * A JSON-RPC error object. Named `RpcErrorObject` in the schema so the TS
@@ -1703,6 +3377,18 @@ export interface RunResyncNeeded {
   run_id: string;
 }
 /**
+ * A run that started (or was already running).
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "RunStarted".
+ */
+export interface RunStarted {
+  /**
+   * Identifies one run (one agent process and its terminal).
+   */
+  run_id: string;
+}
+/**
  * `run.status` notification, sent to every connection after a compatible
  * `session.hello`, attached or not, in `event_id` order. Sent only after the
  * change and its journal event committed, and after the run's last output.
@@ -1757,6 +3443,159 @@ export interface RunStopParams {
    * Identifies one run (one agent process and its terminal).
    */
   run_id: string;
+}
+/**
+ * A run, briefly.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "RunSummary".
+ */
+export interface RunSummary {
+  /**
+   * Why it ended.
+   */
+  end_reason?: string | null;
+  /**
+   * Ended, Unix ms.
+   */
+  ended_at?: number | null;
+  /**
+   * Exit code, when it exited.
+   */
+  exit_code?: number | null;
+  /**
+   * Identifies one run (one agent process and its terminal).
+   */
+  id: string;
+  /**
+   * Follow up text, if any.
+   */
+  input?: string | null;
+  /**
+   * What it is.
+   */
+  kind: "agent" | "setup" | "run_script";
+  /**
+   * Bytes of output saved.
+   */
+  log_bytes: number;
+  /**
+   * Whether the output is still on disk (`present`, `incomplete`, `trimmed`, `deleted`).
+   */
+  log_state: string;
+  /**
+   * Created, Unix ms.
+   */
+  queued_at: number;
+  /**
+   * Whether the agent reported a session it can resume.
+   */
+  resumable: boolean;
+  /**
+   * The run it resumes, if any.
+   */
+  resumes_run_id?: RunId | null;
+  /**
+   * The script it runs, for a script run.
+   */
+  script_id?: string | null;
+  /**
+   * Started, Unix ms.
+   */
+  started_at?: number | null;
+  /**
+   * Its status.
+   */
+  status: "queued" | "starting" | "running" | "waiting_input" | "finished" | "failed" | "stopped" | "lost";
+}
+/**
+ * One script.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ScriptInfo".
+ */
+export interface ScriptInfo {
+  /**
+   * The command line.
+   */
+  command: string;
+  /**
+   * Its name.
+   */
+  name: string;
+  /**
+   * Its live run in this workspace, if running.
+   */
+  run_id?: RunId | null;
+  /**
+   * Where it is defined.
+   */
+  source: "settings" | "repo";
+}
+/**
+ * `workspace.scripts` and `project.scripts` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ScriptsResult".
+ */
+export interface ScriptsResult {
+  /**
+   * Run scripts.
+   */
+  run: ScriptInfo[];
+  /**
+   * Setup scripts, in order.
+   */
+  setup: ScriptInfo[];
+}
+/**
+ * `setting.get` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "SettingGetParams".
+ */
+export interface SettingGetParams {
+  /**
+   * An allowed key, such as `ui.theme`.
+   */
+  key: string;
+}
+/**
+ * `setting.set` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "SettingSetParams".
+ */
+export interface SettingSetParams {
+  /**
+   * An allowed key, such as `ui.theme`.
+   */
+  key: string;
+  /**
+   * Its new JSON value. `null` clears it.
+   */
+  value: {
+    [k: string]: unknown | undefined;
+  };
+}
+/**
+ * A global setting: `setting.get` and `setting.set` results, and the
+ * `setting.changed` notification.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "SettingValue".
+ */
+export interface SettingValue {
+  /**
+   * The key.
+   */
+  key: string;
+  /**
+   * Its JSON value; `null` when unset.
+   */
+  value?: {
+    [k: string]: unknown | undefined;
+  };
 }
 /**
  * `signal.hook` params: one agent hook call, relayed by `sy-signal` on a
@@ -1825,12 +3664,12 @@ export interface StorageRecoverParams {
  * via the `definition` "StorageRecoverResult".
  */
 export interface StorageRecoverResult {
-  storage: StorageInfo1;
+  storage: StorageInfo2;
 }
 /**
  * Local storage health, in `engine.info` and the `storage.status` notification.
  */
-export interface StorageInfo1 {
+export interface StorageInfo2 {
   /**
    * The newest backup's file name in `backups/`.
    */
@@ -1847,4 +3686,1446 @@ export interface StorageInfo1 {
    * Where storage stands.
    */
   status: "ok" | "degraded_writes" | "newer_schema" | "corrupt" | "unavailable";
+}
+/**
+ * `system.check` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "SystemCheck".
+ */
+export interface SystemCheck {
+  git: GitCheck1;
+  /**
+   * The login environment, once captured.
+   */
+  login_env?: LoginEnvInfo | null;
+  sandbox: SandboxInfo1;
+}
+/**
+ * git.
+ */
+export interface GitCheck1 {
+  /**
+   * What's wrong and how to fix it.
+   */
+  message?: string | null;
+  /**
+   * git runs and is new enough.
+   */
+  ok: boolean;
+  /**
+   * Its version.
+   */
+  version?: string | null;
+}
+/**
+ * Whether agents run in an OS sandbox here (spec 0010).
+ */
+export interface SandboxInfo1 {
+  /**
+   * The engine can confine agent processes.
+   */
+  available: boolean;
+  /**
+   * The mechanism, such as `sandbox-exec`.
+   */
+  kind?: string | null;
+}
+/**
+ * A task: a prompt worked on in one or more workspaces.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "Task".
+ */
+export interface Task1 {
+  /**
+   * Archive time, when archived.
+   */
+  archived_at?: number | null;
+  /**
+   * The git ref its workspaces branched from.
+   */
+  base_ref: string;
+  /**
+   * Creation time, Unix ms.
+   */
+  created_at: number;
+  /**
+   * Identifies a task (the intent: a prompt worked on in one or more workspaces).
+   */
+  id: string;
+  /**
+   * The task this one continues, if any.
+   */
+  parent_task_id?: TaskId | null;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * The prompt.
+   */
+  prompt: string;
+  /**
+   * The prompt template it was started from, if any.
+   */
+  template_id?: string | null;
+  /**
+   * Short title.
+   */
+  title: string;
+}
+/**
+ * One agent for a new task.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "TaskAgent".
+ */
+export interface TaskAgent {
+  /**
+   * The agent adapter id, such as `claude`.
+   */
+  agent_id: string;
+  /**
+   * The agent's options, such as `{ "model": "opus" }`.
+   */
+  options?: {
+    [k: string]: unknown | undefined;
+  };
+}
+/**
+ * `task.create` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "TaskCreateParams".
+ */
+export interface TaskCreateParams {
+  /**
+   * One workspace per agent: 1 to 8.
+   */
+  agents: TaskAgent[];
+  /**
+   * The ref to branch from; the project's base branch when absent.
+   */
+  base_ref?: string | null;
+  /**
+   * The task this one continues (a CI failure handed back, for example).
+   */
+  parent_task_id?: TaskId | null;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * The prompt every agent gets.
+   */
+  prompt: string;
+  /**
+   * The prompt template used, if any.
+   */
+  template_id?: string | null;
+  /**
+   * Short title; the prompt's first line when absent.
+   */
+  title?: string | null;
+}
+/**
+ * `task.create` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "TaskCreateResult".
+ */
+export interface TaskCreateResult {
+  task: Task2;
+  /**
+   * Its workspaces, in `preparing`.
+   */
+  workspaces: Workspace[];
+}
+/**
+ * The new task.
+ */
+export interface Task2 {
+  /**
+   * Archive time, when archived.
+   */
+  archived_at?: number | null;
+  /**
+   * The git ref its workspaces branched from.
+   */
+  base_ref: string;
+  /**
+   * Creation time, Unix ms.
+   */
+  created_at: number;
+  /**
+   * Identifies a task (the intent: a prompt worked on in one or more workspaces).
+   */
+  id: string;
+  /**
+   * The task this one continues, if any.
+   */
+  parent_task_id?: TaskId | null;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * The prompt.
+   */
+  prompt: string;
+  /**
+   * The prompt template it was started from, if any.
+   */
+  template_id?: string | null;
+  /**
+   * Short title.
+   */
+  title: string;
+}
+/**
+ * A workspace with what the board shows about it.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "Workspace".
+ */
+export interface Workspace {
+  /**
+   * The agent adapter id.
+   */
+  agent_id: string;
+  /**
+   * The agent's options.
+   */
+  agent_options: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * When it last needed you and you haven't looked since (feature 10).
+   */
+  attention_at?: number | null;
+  /**
+   * The commit the branch started from (empty while preparing).
+   */
+  base_commit: string;
+  /**
+   * The git branch.
+   */
+  branch: string;
+  /**
+   * Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).
+   */
+  ci?: string | null;
+  /**
+   * Closed (merged or discarded), Unix ms.
+   */
+  closed_at?: number | null;
+  /**
+   * Created, Unix ms.
+   */
+  created_at: number;
+  /**
+   * The workspace whose agent created it, when an agent did (spec 0028).
+   */
+  created_by_workspace?: WorkspaceId | null;
+  /**
+   * Why preparation failed, when it did.
+   */
+  error?: string | null;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  id: string;
+  /**
+   * The newest agent run.
+   */
+  latest_run?: RunSummary | null;
+  /**
+   * The newest live run of any kind (agent or script), for attaching.
+   */
+  live_run_id?: RunId | null;
+  /**
+   * The merge commit, once merged.
+   */
+  merged_commit?: string | null;
+  /**
+   * Comparison result.
+   */
+  outcome?: WorkspaceOutcome | null;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * How many workspaces its task has (2 or more is a comparison).
+   */
+  siblings: number;
+  /**
+   * Lifecycle state.
+   */
+  state: "preparing" | "ready" | "merged" | "discarded";
+  /**
+   * The derived status.
+   */
+  status:
+    | "queued"
+    | "preparing"
+    | "starting"
+    | "running"
+    | "waiting_input"
+    | "finished"
+    | "failed"
+    | "stopped"
+    | "lost"
+    | "idle"
+    | "merged"
+    | "discarded"
+    | "paused";
+  /**
+   * Identifies a task (the intent: a prompt worked on in one or more workspaces).
+   */
+  task_id: string;
+  /**
+   * The task's title.
+   */
+  title: string;
+  /**
+   * The worktree's path.
+   */
+  worktree_path: string;
+}
+/**
+ * `task.delete` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "TaskDeleteParams".
+ */
+export interface TaskDeleteParams {
+  /**
+   * Must be true.
+   */
+  confirm?: boolean;
+  /**
+   * Identifies a task (the intent: a prompt worked on in one or more workspaces).
+   */
+  task_id: string;
+}
+/**
+ * Params naming one task.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "TaskRef".
+ */
+export interface TaskRef {
+  /**
+   * Identifies a task (the intent: a prompt worked on in one or more workspaces).
+   */
+  task_id: string;
+}
+/**
+ * `template.list` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "TemplateListParams".
+ */
+export interface TemplateListParams {
+  /**
+   * Only this project; every project when absent.
+   */
+  project_id?: ProjectId | null;
+}
+/**
+ * `template.list` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "TemplateListResult".
+ */
+export interface TemplateListResult {
+  /**
+   * Templates, by name.
+   */
+  templates: PromptTemplate[];
+}
+/**
+ * Params naming one template.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "TemplateRef".
+ */
+export interface TemplateRef {
+  /**
+   * The template.
+   */
+  template_id: string;
+}
+/**
+ * `template.save` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "TemplateSaveParams".
+ */
+export interface TemplateSaveParams {
+  /**
+   * The prompt.
+   */
+  body: string;
+  /**
+   * Its name.
+   */
+  name: string;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * The template to update; a new one when absent.
+   */
+  template_id?: string | null;
+}
+/**
+ * `usage.summary` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "UsageParams".
+ */
+export interface UsageParams {
+  /**
+   * How to group.
+   */
+  group_by: "task" | "agent" | "project" | "workspace";
+  /**
+   * Only this project.
+   */
+  project_id?: ProjectId | null;
+  /**
+   * Only runs queued at or after this time, Unix ms.
+   */
+  since?: number | null;
+  /**
+   * Only this workspace.
+   */
+  workspace_id?: WorkspaceId | null;
+}
+/**
+ * `usage.summary` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "UsageResult".
+ */
+export interface UsageResult {
+  /**
+   * Groups, costliest first.
+   */
+  rows: UsageRowInfo[];
+}
+/**
+ * One group's totals. A token or cost field is absent when no run in the
+ * group reported it: unknown, never guessed.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "UsageRowInfo".
+ */
+export interface UsageRowInfo {
+  /**
+   * Cache read tokens.
+   */
+  cache_read_tokens?: number | null;
+  /**
+   * Cache write tokens.
+   */
+  cache_write_tokens?: number | null;
+  /**
+   * Cost in millionths of `currency`.
+   */
+  cost_micros?: number | null;
+  /**
+   * ISO 4217 currency.
+   */
+  currency?: string | null;
+  /**
+   * Total running time, ms.
+   */
+  duration_ms: number;
+  /**
+   * Input tokens.
+   */
+  input_tokens?: number | null;
+  /**
+   * The group's id.
+   */
+  key: string;
+  /**
+   * Its name.
+   */
+  label: string;
+  /**
+   * Output tokens.
+   */
+  output_tokens?: number | null;
+  /**
+   * Runs whose agent reported usage.
+   */
+  reported_runs: number;
+  /**
+   * Agent runs counted.
+   */
+  runs: number;
+}
+/**
+ * `workspace.attention` notification: a workspace needs you (sent unless muted).
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceAttention".
+ */
+export interface WorkspaceAttention {
+  /**
+   * The agent adapter id.
+   */
+  agent_id: string;
+  /**
+   * One line of detail (an approval's summary, for example).
+   */
+  detail?: string | null;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * The project's name.
+   */
+  project_name: string;
+  /**
+   * Why.
+   */
+  reason: "waiting_input" | "approval" | "finished" | "failed";
+  /**
+   * The task title.
+   */
+  title: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `workspace.commit` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceCommitParams".
+ */
+export interface WorkspaceCommitParams {
+  /**
+   * The commit message.
+   */
+  message: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `workspace.commit` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceCommitResult".
+ */
+export interface WorkspaceCommitResult {
+  /**
+   * Anything was committed.
+   */
+  committed: boolean;
+  /**
+   * The branch head after.
+   */
+  head: string;
+}
+/**
+ * `workspace.get` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceDetail".
+ */
+export interface WorkspaceDetail {
+  project: Project3;
+  /**
+   * Every run, oldest first.
+   */
+  runs: RunSummary[];
+  task: Task3;
+  workspace: Workspace1;
+}
+/**
+ * A project: one local git repository.
+ */
+export interface Project3 {
+  /**
+   * Archive time, when archived.
+   */
+  archived_at?: number | null;
+  /**
+   * The branch tasks start from and merge into.
+   */
+  base_branch: string;
+  /**
+   * Creation time, Unix ms.
+   */
+  created_at: number;
+  /**
+   * Identifies a project (one git repository).
+   */
+  id: string;
+  /**
+   * Display name.
+   */
+  name: string;
+  /**
+   * The repository's canonical top level path.
+   */
+  repo_path: string;
+}
+/**
+ * Its task.
+ */
+export interface Task3 {
+  /**
+   * Archive time, when archived.
+   */
+  archived_at?: number | null;
+  /**
+   * The git ref its workspaces branched from.
+   */
+  base_ref: string;
+  /**
+   * Creation time, Unix ms.
+   */
+  created_at: number;
+  /**
+   * Identifies a task (the intent: a prompt worked on in one or more workspaces).
+   */
+  id: string;
+  /**
+   * The task this one continues, if any.
+   */
+  parent_task_id?: TaskId | null;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * The prompt.
+   */
+  prompt: string;
+  /**
+   * The prompt template it was started from, if any.
+   */
+  template_id?: string | null;
+  /**
+   * Short title.
+   */
+  title: string;
+}
+/**
+ * A workspace with what the board shows about it.
+ */
+export interface Workspace1 {
+  /**
+   * The agent adapter id.
+   */
+  agent_id: string;
+  /**
+   * The agent's options.
+   */
+  agent_options: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * When it last needed you and you haven't looked since (feature 10).
+   */
+  attention_at?: number | null;
+  /**
+   * The commit the branch started from (empty while preparing).
+   */
+  base_commit: string;
+  /**
+   * The git branch.
+   */
+  branch: string;
+  /**
+   * Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).
+   */
+  ci?: string | null;
+  /**
+   * Closed (merged or discarded), Unix ms.
+   */
+  closed_at?: number | null;
+  /**
+   * Created, Unix ms.
+   */
+  created_at: number;
+  /**
+   * The workspace whose agent created it, when an agent did (spec 0028).
+   */
+  created_by_workspace?: WorkspaceId | null;
+  /**
+   * Why preparation failed, when it did.
+   */
+  error?: string | null;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  id: string;
+  /**
+   * The newest agent run.
+   */
+  latest_run?: RunSummary | null;
+  /**
+   * The newest live run of any kind (agent or script), for attaching.
+   */
+  live_run_id?: RunId | null;
+  /**
+   * The merge commit, once merged.
+   */
+  merged_commit?: string | null;
+  /**
+   * Comparison result.
+   */
+  outcome?: WorkspaceOutcome | null;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * How many workspaces its task has (2 or more is a comparison).
+   */
+  siblings: number;
+  /**
+   * Lifecycle state.
+   */
+  state: "preparing" | "ready" | "merged" | "discarded";
+  /**
+   * The derived status.
+   */
+  status:
+    | "queued"
+    | "preparing"
+    | "starting"
+    | "running"
+    | "waiting_input"
+    | "finished"
+    | "failed"
+    | "stopped"
+    | "lost"
+    | "idle"
+    | "merged"
+    | "discarded"
+    | "paused";
+  /**
+   * Identifies a task (the intent: a prompt worked on in one or more workspaces).
+   */
+  task_id: string;
+  /**
+   * The task's title.
+   */
+  title: string;
+  /**
+   * The worktree's path.
+   */
+  worktree_path: string;
+}
+/**
+ * `workspace.diff` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceDiff".
+ */
+export interface WorkspaceDiff {
+  /**
+   * The commit compared against.
+   */
+  base_commit: string;
+  /**
+   * Commits on the branch since the base.
+   */
+  commits_ahead: number;
+  /**
+   * Changed files, by path.
+   */
+  files: DiffFile[];
+  /**
+   * The branch's newest commit.
+   */
+  head_commit?: string | null;
+  /**
+   * The diff was over the size or file cap and was cut.
+   */
+  truncated: boolean;
+}
+/**
+ * `workspace.discard` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceDiscardParams".
+ */
+export interface WorkspaceDiscardParams {
+  /**
+   * Must be true.
+   */
+  confirm?: boolean;
+  /**
+   * Delete the branch too. Default true.
+   */
+  delete_branch?: boolean | null;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `workspace.file_read` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceFile".
+ */
+export interface WorkspaceFile {
+  /**
+   * Its text.
+   */
+  content: string;
+  /**
+   * Its content hash; pass it back to `workspace.file_write`.
+   */
+  hash: string;
+  /**
+   * The path.
+   */
+  path: string;
+}
+/**
+ * `workspace.file_read` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceFileParams".
+ */
+export interface WorkspaceFileParams {
+  /**
+   * A path relative to the worktree.
+   */
+  path: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `workspace.file_write` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceFileWriteParams".
+ */
+export interface WorkspaceFileWriteParams {
+  /**
+   * The new text.
+   */
+  content: string;
+  /**
+   * The hash `workspace.file_read` gave (empty for a new file).
+   */
+  expected_hash: string;
+  /**
+   * A path relative to the worktree.
+   */
+  path: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `workspace.follow_up` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceFollowUpParams".
+ */
+export interface WorkspaceFollowUpParams {
+  /**
+   * What to tell the agent.
+   */
+  text: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `workspace.follow_up` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceFollowUpResult".
+ */
+export interface WorkspaceFollowUpResult {
+  /**
+   * Identifies one run (one agent process and its terminal).
+   */
+  run_id: string;
+  /**
+   * A new run was started.
+   */
+  started: boolean;
+}
+/**
+ * `workspace.hunk` params: reject a hunk, or some of its lines.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceHunkParams".
+ */
+export interface WorkspaceHunkParams {
+  /**
+   * How the file changed.
+   */
+  change: "added" | "modified" | "deleted" | "renamed";
+  /**
+   * Must be true.
+   */
+  confirm?: boolean;
+  hunk: DiffHunk1;
+  /**
+   * Only these line indexes; the whole hunk when absent.
+   */
+  lines?: number[] | null;
+  /**
+   * Its old path, for a rename.
+   */
+  old_path?: string | null;
+  /**
+   * The file's path now.
+   */
+  path: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * One hunk.
+ */
+export interface DiffHunk1 {
+  /**
+   * The `@@ … @@` header line.
+   */
+  header: string;
+  /**
+   * The lines.
+   */
+  lines: DiffLine[];
+  /**
+   * New line count.
+   */
+  new_lines: number;
+  /**
+   * First new line.
+   */
+  new_start: number;
+  /**
+   * Old line count.
+   */
+  old_lines: number;
+  /**
+   * First old line.
+   */
+  old_start: number;
+}
+/**
+ * `workspace.list` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceListParams".
+ */
+export interface WorkspaceListParams {
+  /**
+   * Include merged and discarded workspaces. Default false.
+   */
+  include_closed?: boolean;
+  /**
+   * Most rows (default and cap 500).
+   */
+  limit?: number | null;
+  /**
+   * Only this project.
+   */
+  project_id?: ProjectId | null;
+  /**
+   * Only this task.
+   */
+  task_id?: TaskId | null;
+}
+/**
+ * `workspace.list` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceListResult".
+ */
+export interface WorkspaceListResult {
+  /**
+   * Newest first.
+   */
+  workspaces: Workspace[];
+}
+/**
+ * `workspace.merge` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceMergeParams".
+ */
+export interface WorkspaceMergeParams {
+  /**
+   * Must be true.
+   */
+  confirm?: boolean;
+  /**
+   * Delete the branch after merging. Default true.
+   */
+  delete_branch?: boolean | null;
+  /**
+   * The commit message; generated when absent.
+   */
+  message?: string | null;
+  /**
+   * Merge commit or squash. Default merge.
+   */
+  strategy?: "merge" | "squash";
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `workspace.merge` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceMergeResult".
+ */
+export interface WorkspaceMergeResult {
+  /**
+   * The new commit on the base branch.
+   */
+  commit: string;
+  workspace: Workspace2;
+}
+/**
+ * A workspace with what the board shows about it.
+ */
+export interface Workspace2 {
+  /**
+   * The agent adapter id.
+   */
+  agent_id: string;
+  /**
+   * The agent's options.
+   */
+  agent_options: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * When it last needed you and you haven't looked since (feature 10).
+   */
+  attention_at?: number | null;
+  /**
+   * The commit the branch started from (empty while preparing).
+   */
+  base_commit: string;
+  /**
+   * The git branch.
+   */
+  branch: string;
+  /**
+   * Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).
+   */
+  ci?: string | null;
+  /**
+   * Closed (merged or discarded), Unix ms.
+   */
+  closed_at?: number | null;
+  /**
+   * Created, Unix ms.
+   */
+  created_at: number;
+  /**
+   * The workspace whose agent created it, when an agent did (spec 0028).
+   */
+  created_by_workspace?: WorkspaceId | null;
+  /**
+   * Why preparation failed, when it did.
+   */
+  error?: string | null;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  id: string;
+  /**
+   * The newest agent run.
+   */
+  latest_run?: RunSummary | null;
+  /**
+   * The newest live run of any kind (agent or script), for attaching.
+   */
+  live_run_id?: RunId | null;
+  /**
+   * The merge commit, once merged.
+   */
+  merged_commit?: string | null;
+  /**
+   * Comparison result.
+   */
+  outcome?: WorkspaceOutcome | null;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * How many workspaces its task has (2 or more is a comparison).
+   */
+  siblings: number;
+  /**
+   * Lifecycle state.
+   */
+  state: "preparing" | "ready" | "merged" | "discarded";
+  /**
+   * The derived status.
+   */
+  status:
+    | "queued"
+    | "preparing"
+    | "starting"
+    | "running"
+    | "waiting_input"
+    | "finished"
+    | "failed"
+    | "stopped"
+    | "lost"
+    | "idle"
+    | "merged"
+    | "discarded"
+    | "paused";
+  /**
+   * Identifies a task (the intent: a prompt worked on in one or more workspaces).
+   */
+  task_id: string;
+  /**
+   * The task's title.
+   */
+  title: string;
+  /**
+   * The worktree's path.
+   */
+  worktree_path: string;
+}
+/**
+ * `workspace.open` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceOpenParams".
+ */
+export interface WorkspaceOpenParams {
+  /**
+   * A detected app's id; the chosen one when absent.
+   */
+  app?: string | null;
+  /**
+   * Editor or terminal.
+   */
+  target: "editor" | "terminal";
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `workspace.pick_winner` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspacePickWinnerParams".
+ */
+export interface WorkspacePickWinnerParams {
+  /**
+   * Must be true.
+   */
+  confirm?: boolean;
+  /**
+   * Merge commit or squash. Default merge.
+   */
+  strategy?: "merge" | "squash";
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `workspace.pick_winner` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspacePickWinnerResult".
+ */
+export interface WorkspacePickWinnerResult {
+  /**
+   * The new commit on the base branch.
+   */
+  commit: string;
+  /**
+   * How many other workspaces were discarded.
+   */
+  discarded: number;
+  workspace: Workspace3;
+}
+/**
+ * A workspace with what the board shows about it.
+ */
+export interface Workspace3 {
+  /**
+   * The agent adapter id.
+   */
+  agent_id: string;
+  /**
+   * The agent's options.
+   */
+  agent_options: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * When it last needed you and you haven't looked since (feature 10).
+   */
+  attention_at?: number | null;
+  /**
+   * The commit the branch started from (empty while preparing).
+   */
+  base_commit: string;
+  /**
+   * The git branch.
+   */
+  branch: string;
+  /**
+   * Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).
+   */
+  ci?: string | null;
+  /**
+   * Closed (merged or discarded), Unix ms.
+   */
+  closed_at?: number | null;
+  /**
+   * Created, Unix ms.
+   */
+  created_at: number;
+  /**
+   * The workspace whose agent created it, when an agent did (spec 0028).
+   */
+  created_by_workspace?: WorkspaceId | null;
+  /**
+   * Why preparation failed, when it did.
+   */
+  error?: string | null;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  id: string;
+  /**
+   * The newest agent run.
+   */
+  latest_run?: RunSummary | null;
+  /**
+   * The newest live run of any kind (agent or script), for attaching.
+   */
+  live_run_id?: RunId | null;
+  /**
+   * The merge commit, once merged.
+   */
+  merged_commit?: string | null;
+  /**
+   * Comparison result.
+   */
+  outcome?: WorkspaceOutcome | null;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * How many workspaces its task has (2 or more is a comparison).
+   */
+  siblings: number;
+  /**
+   * Lifecycle state.
+   */
+  state: "preparing" | "ready" | "merged" | "discarded";
+  /**
+   * The derived status.
+   */
+  status:
+    | "queued"
+    | "preparing"
+    | "starting"
+    | "running"
+    | "waiting_input"
+    | "finished"
+    | "failed"
+    | "stopped"
+    | "lost"
+    | "idle"
+    | "merged"
+    | "discarded"
+    | "paused";
+  /**
+   * Identifies a task (the intent: a prompt worked on in one or more workspaces).
+   */
+  task_id: string;
+  /**
+   * The task's title.
+   */
+  title: string;
+  /**
+   * The worktree's path.
+   */
+  worktree_path: string;
+}
+/**
+ * Params naming one workspace.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceRef".
+ */
+export interface WorkspaceRef {
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
+}
+/**
+ * `workspace.changed` notification and single workspace results.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceResult".
+ */
+export interface WorkspaceResult {
+  workspace: Workspace4;
+}
+/**
+ * A workspace with what the board shows about it.
+ */
+export interface Workspace4 {
+  /**
+   * The agent adapter id.
+   */
+  agent_id: string;
+  /**
+   * The agent's options.
+   */
+  agent_options: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * When it last needed you and you haven't looked since (feature 10).
+   */
+  attention_at?: number | null;
+  /**
+   * The commit the branch started from (empty while preparing).
+   */
+  base_commit: string;
+  /**
+   * The git branch.
+   */
+  branch: string;
+  /**
+   * Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).
+   */
+  ci?: string | null;
+  /**
+   * Closed (merged or discarded), Unix ms.
+   */
+  closed_at?: number | null;
+  /**
+   * Created, Unix ms.
+   */
+  created_at: number;
+  /**
+   * The workspace whose agent created it, when an agent did (spec 0028).
+   */
+  created_by_workspace?: WorkspaceId | null;
+  /**
+   * Why preparation failed, when it did.
+   */
+  error?: string | null;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  id: string;
+  /**
+   * The newest agent run.
+   */
+  latest_run?: RunSummary | null;
+  /**
+   * The newest live run of any kind (agent or script), for attaching.
+   */
+  live_run_id?: RunId | null;
+  /**
+   * The merge commit, once merged.
+   */
+  merged_commit?: string | null;
+  /**
+   * Comparison result.
+   */
+  outcome?: WorkspaceOutcome | null;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * How many workspaces its task has (2 or more is a comparison).
+   */
+  siblings: number;
+  /**
+   * Lifecycle state.
+   */
+  state: "preparing" | "ready" | "merged" | "discarded";
+  /**
+   * The derived status.
+   */
+  status:
+    | "queued"
+    | "preparing"
+    | "starting"
+    | "running"
+    | "waiting_input"
+    | "finished"
+    | "failed"
+    | "stopped"
+    | "lost"
+    | "idle"
+    | "merged"
+    | "discarded"
+    | "paused";
+  /**
+   * Identifies a task (the intent: a prompt worked on in one or more workspaces).
+   */
+  task_id: string;
+  /**
+   * The task's title.
+   */
+  title: string;
+  /**
+   * The worktree's path.
+   */
+  worktree_path: string;
+}
+/**
+ * `workspace.run_script` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "WorkspaceRunScriptParams".
+ */
+export interface WorkspaceRunScriptParams {
+  /**
+   * The run script's name.
+   */
+  name: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
 }

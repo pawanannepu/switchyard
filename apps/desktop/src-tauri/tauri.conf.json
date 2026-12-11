@@ -28,14 +28,26 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app"],
+    "targets": ["app", "dmg"],
     "category": "DeveloperTool",
     "shortDescription": "Run and manage many AI coding agents at once",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "macOS": {
       "minimumSystemVersion": "13.0",
       "hardenedRuntime": true,
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "dmg": {
+        "windowSize": {
+          "width": 540,
+          "height": 380
+        }
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYxMjRBM0ZENzk2MTc5NTQKUldSVWVXRjUvYU1rOGR5TkxuRTRFK3ByTG9kNzVnSEx2YVZvb2dJTkR5MDJrNzZGbWJ0K2RDY2UK",
+      "endpoints": ["https://github.com/pawanannepu/switchyard/releases/latest/download/latest.json"]
     }
   }
 }

@@ -16,14 +16,17 @@ use sy_core::run_logs::{LogReadError, read_run_log};
 use sy_core::runs::{RunControl, RunError, RunId};
 use sy_protocol::{
     AgentDetectParams, AgentListResult, ApprovalListParams, ApprovalListResult,
-    ApprovalRespondParams, ApprovalRespondResult, ApprovalVerdict, ClientKind, Empty, EngineInfo,
-    EnvRefreshResult, ErrorCode, EventSinceParams, EventSinceResult, HelloParams, HelloResult,
-    MAX_INPUT_BYTES, MAX_LOG_READ_BYTES, MAX_SIGNAL_PAYLOAD_BYTES, Message, PROTOCOL, RpcError,
-    RunAttachParams, RunAttachResult, RunInputParams, RunLogReadParams, RunLogReadResult,
-    RunResizeParams, RunStopParams, SignalHookParams, SignalHookResult, StorageRecoverParams,
-    StorageRecoverResult, envelope::ParseFailure, methods, response_line,
+    ApprovalRespondParams, ApprovalRespondResult, ApprovalVerdict, ClientKind, DiagnosticsSetting,
+    DiagnosticsSnapshot, Empty, EngineInfo, EnvRefreshResult, ErrorCode, EventSinceParams,
+    EventSinceResult, HelloParams, HelloResult, LogSetDetailedParams, LogSetDetailedResult,
+    MAX_INPUT_BYTES, MAX_LOG_READ_BYTES, MAX_SIGNAL_PAYLOAD_BYTES, Message, OpenFileLimit,
+    PROTOCOL, RpcError, RunAttachParams, RunAttachResult, RunInputParams, RunLogReadParams,
+    RunLogReadResult, RunResizeParams, RunStopParams, SignalHookParams, SignalHookResult,
+    StorageRecoverParams, StorageRecoverResult, StorageStatus, envelope::ParseFailure, methods,
+    response_line,
 };
 use tokio::task::JoinHandle;
+use tracing::Instrument;
 
 use crate::ENGINE_VERSION;
 use crate::engine::{ClientSink, ClientSinkHandle, Engine};
@@ -46,6 +49,9 @@ pub struct ConnectionCtx {
     /// Said hello as a `signal` client (`sy-signal`): only the stable
     /// methods and `signal.hook`, and no notifications. Sticky.
     pub signal: bool,
+    /// Said hello as an `agent` client (`sy-mcp`, spec 0028): only the
+    /// stable methods and `agentctl.*`, and no notifications. Sticky.
+    pub agent: bool,
     pub sink: Arc<ClientSink>,
     /// Where responses answered later (`signal.hook`) are queued.
     pub outbox: Arc<Outbox>,
@@ -72,29 +78,51 @@ pub async fn line(engine: &Arc<Engine>, ctx: &mut ConnectionCtx, text: &str) -> 
             &Err(RpcError::new(ErrorCode::InvalidRequest, reason)),
         )),
         Ok(Message::Request { id, method, params }) if method == methods::SIGNAL_HOOK => {
+            let span = rpc_span(ctx.id, Some(&id), &method);
+            let _entered = span.enter();
             signal_hook(engine, ctx, &id, params)
                 .err()
                 .map(|err| response_line(&id, &Err(err)))
         }
-        Ok(Message::Request { id, method, params }) => Some(response_line(
-            &id,
-            &request(engine, ctx, &method, params).await,
-        )),
+        Ok(Message::Request { id, method, params }) => {
+            let span = rpc_span(ctx.id, Some(&id), &method);
+            let started = std::time::Instant::now();
+            let result = request(engine, ctx, &method, params)
+                .instrument(span.clone())
+                .await;
+            span.in_scope(|| {
+                let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                tracing::debug!(duration_ms, ok = result.is_ok(), "handled");
+            });
+            Some(response_line(&id, &result))
+        }
         Ok(Message::Notification { method, .. }) => {
-            tracing::debug!(%method, "ignoring client notification");
+            rpc_span(ctx.id, None, &method).in_scope(|| {
+                tracing::debug!("ignoring client notification");
+            });
             None
         }
         Ok(Message::Response { .. }) => None,
     }
 }
 
-fn params<T: DeserializeOwned>(params: Value) -> Result<T, RpcError> {
+/// The `rpc` span every request runs in (spec 0005, AC-8). `request_id` is
+/// absent for a notification.
+fn rpc_span(connection_id: u64, request_id: Option<&Value>, method: &str) -> tracing::Span {
+    match request_id {
+        // `method` as a plain `&str`, so it prints quoted as AC-1 shows.
+        Some(id) => tracing::info_span!("rpc", connection_id, request_id = %id, method),
+        None => tracing::info_span!("rpc", connection_id, method),
+    }
+}
+
+pub(crate) fn params<T: DeserializeOwned>(params: Value) -> Result<T, RpcError> {
     let params = if params.is_null() { json!({}) } else { params };
     serde_json::from_value(params)
         .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e.to_string()))
 }
 
-fn ok<T: Serialize>(value: &T) -> Result<Value, RpcError> {
+pub(crate) fn ok<T: Serialize>(value: &T) -> Result<Value, RpcError> {
     serde_json::to_value(value).map_err(|e| RpcError::new(ErrorCode::InternalError, e.to_string()))
 }
 
@@ -309,6 +337,76 @@ async fn approval_respond(
     })
 }
 
+/// Every global setting the snapshot carries, and the bytes each value keeps.
+const SNAPSHOT_SETTINGS: usize = 500;
+const SNAPSHOT_SETTING_BYTES: usize = 1024;
+
+/// `diagnostics.snapshot` (spec 0005, AC-19): facts for a bundle, in every
+/// storage state. No fresh detection: the agents are what `agent.list` returns.
+async fn diagnostics_snapshot(engine: &Arc<Engine>) -> DiagnosticsSnapshot {
+    let storage = engine.storage.info();
+    let store = (storage.status == StorageStatus::Ok)
+        .then(|| engine.store())
+        .flatten();
+    let (counts, settings) = match store {
+        Some(store) => {
+            let counts = match store.diagnostics_counts().await {
+                Ok(c) => Some(wire::diagnostics_counts(&c)),
+                Err(err) => {
+                    tracing::warn!(err = %sy_log::chain(&err), "diagnostics counts failed");
+                    None
+                }
+            };
+            let settings = match store.list_settings(SNAPSHOT_SETTINGS).await {
+                Ok(rows) => Some(
+                    rows.into_iter()
+                        .map(|(key, value)| DiagnosticsSetting {
+                            key,
+                            value: cut_setting(wire::json(&value)),
+                        })
+                        .collect(),
+                ),
+                Err(err) => {
+                    tracing::warn!(err = %sy_log::chain(&err), "diagnostics settings failed");
+                    None
+                }
+            };
+            (counts, settings)
+        }
+        None => (None, None),
+    };
+    DiagnosticsSnapshot {
+        engine_version: ENGINE_VERSION.into(),
+        pid: engine.pid,
+        protocol: PROTOCOL,
+        started_at: engine.start.at_ms,
+        uptime_ms: u64::try_from(engine.start.instant.elapsed().as_millis()).unwrap_or(u64::MAX),
+        storage,
+        login_env: engine.login.current().as_deref().map(wire::login_env),
+        log_detailed: sy_log::detailed(),
+        open_file_limit: engine.start.open_file_limit.map(|n| {
+            if n == u64::MAX {
+                OpenFileLimit::Unlimited(sy_protocol::Unlimited::Unlimited)
+            } else {
+                OpenFileLimit::Count(n)
+            }
+        }),
+        agents: engine.detector.list().iter().map(wire::agent).collect(),
+        counts,
+        live_runs: u32::try_from(engine.hub.len()).unwrap_or(u32::MAX),
+        settings,
+    }
+}
+
+/// A setting value over 1024 bytes (as JSON text) becomes that text, cut and marked.
+fn cut_setting(value: Value) -> Value {
+    let text = value.to_string();
+    if text.len() <= SNAPSHOT_SETTING_BYTES {
+        return value;
+    }
+    Value::String(sy_log::truncate_marked(&text, SNAPSHOT_SETTING_BYTES).into_owned())
+}
+
 /// A wire run id as a typed id. Text that isn't a run id names no run.
 fn core_run_id(id: &sy_protocol::RunId) -> Result<RunId, RpcError> {
     RunId::parse(&id.0)
@@ -366,21 +464,24 @@ fn signal_hook(
     let agents = Arc::clone(&engine.agents);
     let outbox = Arc::clone(&ctx.outbox);
     let id = id.clone();
-    ctx.hook = Some(tokio::spawn(async move {
-        let call = HookCall {
-            hook: p.hook,
-            args: p.args,
-            stdin,
-        };
-        let outcome = match agents.hook(&p.token, call).await {
-            Ok(reply) => ok(&SignalHookResult {
-                stdout_b64: base64::engine::general_purpose::STANDARD.encode(&reply.stdout),
-                exit_code: reply.exit_code,
-            }),
-            Err(err) => Err(hook_error(err)),
-        };
-        outbox.push(response_line(&id, &outcome));
-    }));
+    ctx.hook = Some(tokio::spawn(
+        async move {
+            let call = HookCall {
+                hook: p.hook,
+                args: p.args,
+                stdin,
+            };
+            let outcome = match agents.hook(&p.token, call).await {
+                Ok(reply) => ok(&SignalHookResult {
+                    stdout_b64: base64::engine::general_purpose::STANDARD.encode(&reply.stdout),
+                    exit_code: reply.exit_code,
+                }),
+                Err(err) => Err(hook_error(err)),
+            };
+            outbox.push(response_line(&id, &outcome));
+        }
+        .in_current_span(),
+    ));
     Ok(())
 }
 
@@ -416,8 +517,26 @@ fn gate(engine: &Engine, ctx: &ConnectionCtx, method: &str) -> Result<(), RpcErr
                 format!("a signal connection may not call {method}"),
             ));
         }
-        // Degraded storage mode (AC-3): only the stable methods and the way out.
-        if method != methods::STORAGE_RECOVER && engine.storage.is_failed() {
+        // An agent connection manages workspaces and nothing else (spec 0028).
+        let agentctl = method.starts_with("agentctl.");
+        if ctx.agent != agentctl {
+            return Err(RpcError::new(
+                ErrorCode::NotAllowedForClient,
+                if ctx.agent {
+                    format!("an agent connection may not call {method}")
+                } else {
+                    "agentctl methods are for agent connections (sy-mcp)".to_owned()
+                },
+            ));
+        }
+        // Degraded storage mode (AC-3): only the stable methods, the way out,
+        // and the diagnostics methods, which work in every storage state (spec 0005, AC-19).
+        let any_storage = [
+            methods::STORAGE_RECOVER,
+            methods::DIAGNOSTICS_SNAPSHOT,
+            methods::LOG_SET_DETAILED,
+        ];
+        if !any_storage.contains(&method) && engine.storage.is_failed() {
             return Err(storage_unavailable());
         }
     }
@@ -441,10 +560,11 @@ async fn request(
                 Session::Incompatible
             };
             ctx.signal |= hello.client == ClientKind::Signal;
-            // A signal connection gets no notifications.
-            engine.set_hello(ctx.id, compatible && !ctx.signal);
+            ctx.agent |= hello.client == ClientKind::Agent;
+            // Signal and agent connections get no notifications.
+            engine.set_hello(ctx.id, compatible && !ctx.signal && !ctx.agent);
             tracing::info!(
-                connection = ctx.id,
+                connection_id = ctx.id,
                 client = ?hello.client,
                 client_version = %hello.client_version,
                 protocol = ?hello.protocol,
@@ -466,7 +586,32 @@ async fn request(
                 running_agents: u32::try_from(engine.hub.len()).unwrap_or(u32::MAX),
                 storage: Some(engine.storage.info()),
                 login_env: engine.login.current().as_deref().map(wire::login_env),
+                log_detailed: Some(sy_log::detailed()),
+                sandbox: Some(sy_protocol::SandboxInfo {
+                    available: engine.agents.has_sandbox(),
+                    kind: engine.agents.sandbox_kind().map(str::to_owned),
+                }),
             })
+        }
+        methods::DIAGNOSTICS_SNAPSHOT => {
+            let _: Empty = params(raw)?;
+            ok(&diagnostics_snapshot(engine).await)
+        }
+        methods::LOG_SET_DETAILED => {
+            let p: LogSetDetailedParams = params(raw)?;
+            ok(&LogSetDetailedResult {
+                detailed: sy_log::set_detailed(p.on),
+            })
+        }
+        #[cfg(feature = "devtools")]
+        methods::DEV_LOG => {
+            let p: sy_protocol::DevLogParams = params(raw)?;
+            match p.level {
+                sy_protocol::DevLogLevel::Error => tracing::error!("{}", p.message),
+                sy_protocol::DevLogLevel::Warn => tracing::warn!("{}", p.message),
+                sy_protocol::DevLogLevel::Info => tracing::info!("{}", p.message),
+            }
+            ok(&Empty {})
         }
         methods::ENGINE_DRAIN => {
             let _: Empty = params(raw)?;
@@ -475,7 +620,7 @@ async fn request(
         }
         methods::ENGINE_SHUTDOWN => {
             let _: Empty = params(raw)?;
-            tracing::info!(connection = ctx.id, "shutdown requested");
+            tracing::info!(connection_id = ctx.id, "shutdown requested");
             engine.lifecycle.request_exit(ExitReason::Shutdown);
             ok(&Empty {})
         }
@@ -532,6 +677,9 @@ async fn request(
             let p: RunStopParams = params(raw)?;
             let run = core_run_id(&p.run_id)?;
             let writes = StoreWrites(store(engine)?);
+            // A paused run continues first, so its graceful stop works (spec 0025).
+            let pgid = writes.0.get_run(&run).await.ok().and_then(|r| r.pgid);
+            crate::pause::release(&run, pgid);
             engine
                 .agents
                 .stop(&writes, &run)
@@ -597,9 +745,6 @@ async fn request(
             }
             ok(&crate::dev::agent_run(engine, params(raw)?).await?)
         }
-        other => Err(RpcError::new(
-            ErrorCode::MethodNotFound,
-            format!("no method {other}"),
-        )),
+        other => crate::api::route(engine, ctx, other, raw).await,
     }
 }

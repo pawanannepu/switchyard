@@ -32,6 +32,9 @@ pub enum ClientKind {
     /// `sy-signal`, relaying one agent hook call. It may call only the stable
     /// methods and `signal.hook`, and it gets no notifications.
     Signal,
+    /// `sy-mcp`, an agent managing workspaces (spec 0028). It may call only
+    /// the stable methods and `agentctl.*`, and it gets no notifications.
+    Agent,
 }
 
 /// Params with no fields. Accepts `{}` or an absent `params`.
@@ -84,6 +87,23 @@ pub struct EngineInfo {
     /// until the first capture finishes. Optional, like `storage`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_env: Option<LoginEnvInfo>,
+    /// Whether Detailed logging is on in this engine (spec 0005, AC-4). It is
+    /// always off when an engine starts, and never stored. Optional, like `storage`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_detailed: Option<bool>,
+    /// The agent sandbox (spec 0010). Optional, like `storage`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<SandboxInfo>,
+}
+
+/// Whether agents run in an OS sandbox here (spec 0010).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxInfo {
+    /// The engine can confine agent processes.
+    pub available: bool,
+    /// The mechanism, such as `sandbox-exec`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 /// Whether the login shell gave the environment.
@@ -733,6 +753,9 @@ pub struct AgentInfo {
     /// Its last detection; absent until the first pass ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detection: Option<AgentDetection>,
+    /// A generic CLI agent from a config (spec 0015). Optional, absent for built in ones.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub generic: bool,
 }
 
 /// `agent.list` and `agent.detect` result, in registration order.
@@ -1003,6 +1026,123 @@ pub struct AgentRunResult {
     /// The new runs, ready for `run.attach`. A run that could not launch is
     /// already `failed`, with its reason as the first line of its log.
     pub run_ids: Vec<RunId>,
+}
+
+// ---- logging and diagnostics (spec 0005) ----
+
+/// `log.set_detailed` params.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LogSetDetailedParams {
+    /// Turn Detailed logging on (`debug` for switchyard's own targets) or off
+    /// (back to the start filter).
+    pub on: bool,
+}
+
+/// `log.set_detailed` result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LogSetDetailedResult {
+    /// Whether Detailed logging is on now.
+    pub detailed: bool,
+}
+
+/// A log level `dev.log` may write at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DevLogLevel {
+    /// `ERROR`.
+    Error,
+    /// `WARN`.
+    Warn,
+    /// `INFO`.
+    Info,
+}
+
+/// `dev.log` params (devtools only): write one line to `engine.log`, through
+/// the scrubber, so tests can check redaction end to end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DevLogParams {
+    /// The level to write at.
+    pub level: DevLogLevel,
+    /// The message.
+    pub message: String,
+}
+
+/// `"unlimited"`, for an open file limit with no ceiling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Unlimited {
+    /// No limit.
+    Unlimited,
+}
+
+/// The engine's open file limit: a count, or `"unlimited"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum OpenFileLimit {
+    /// The soft limit the engine raised itself to.
+    Count(u64),
+    /// No limit at all.
+    Unlimited(Unlimited),
+}
+
+/// Row counts from the database, for a diagnostics bundle. Never contents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiagnosticsCounts {
+    /// Projects not archived.
+    pub projects: u64,
+    /// Archived projects.
+    pub archived_projects: u64,
+    /// Tasks not archived.
+    pub tasks: u64,
+    /// Archived tasks.
+    pub archived_tasks: u64,
+    /// Workspaces.
+    pub workspaces: u64,
+    /// Runs per status: every run status, 0 when there are none.
+    pub runs: std::collections::BTreeMap<String, u64>,
+    /// Approvals still pending.
+    pub pending_approvals: u64,
+}
+
+/// One global setting row, its value cut to 1024 bytes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DiagnosticsSetting {
+    /// The setting key.
+    pub key: String,
+    /// The JSON value (a string with a cut marker when it was over 1024 bytes).
+    pub value: serde_json::Value,
+}
+
+/// `diagnostics.snapshot` result: facts about the engine for a diagnostics
+/// bundle. Holds no secret, environment value, prompt or output by construction.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DiagnosticsSnapshot {
+    /// The engine's build version.
+    pub engine_version: String,
+    /// The engine's process id.
+    pub pid: u32,
+    /// The protocol version the engine speaks.
+    pub protocol: ProtocolVersion,
+    /// When the engine started, Unix ms.
+    pub started_at: i64,
+    /// How long it has run, in ms.
+    pub uptime_ms: u64,
+    /// Local storage health.
+    pub storage: StorageInfo,
+    /// How the login environment was found (no values). Absent before the first capture.
+    pub login_env: Option<LoginEnvInfo>,
+    /// Whether Detailed logging is on in the engine.
+    pub log_detailed: bool,
+    /// The open file limit, or `null` when raising it failed.
+    pub open_file_limit: Option<OpenFileLimit>,
+    /// What `agent.list` returns (cached detection, no new probe).
+    pub agents: Vec<AgentInfo>,
+    /// Row counts; `null` when storage isn't `ok`.
+    pub counts: Option<DiagnosticsCounts>,
+    /// Live runs (as `engine.info.running_agents`).
+    pub live_runs: u32,
+    /// Every global setting (at most 500); `null` when storage isn't `ok`.
+    pub settings: Option<Vec<DiagnosticsSetting>>,
 }
 
 // ---- host (app host or dev bridge to UI; never sent by the engine) ----

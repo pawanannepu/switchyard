@@ -94,3 +94,65 @@ jobs:
           name: playwright-report
           path: apps/desktop/playwright-report/
           retention-days: 7
+
+  # Linux (spec 0030, AC-4): the same Rust and UI checks on Ubuntu.
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: System libraries (WebKitGTK, keyring, bubblewrap)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libdbus-1-dev pkg-config patchelf bubblewrap
+
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck and build the UI
+        run: |
+          pnpm typecheck
+          pnpm build
+
+      - name: Rust build and tests
+        run: |
+          cargo build --workspace
+          cargo test --workspace
+
+      - name: Vitest
+        run: pnpm test
+
+  # Windows (spec 0030, AC-4, AC-5): the portable crates build today; the
+  # engine's Windows transport and process model are the next pass.
+  windows:
+    name: Windows (portable crates)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check the portable crates
+        run: >
+          cargo check -p sy-protocol -p sy-adapter-api -p sy-core
+          -p sy-adapter-claude -p sy-adapter-codex -p sy-adapter-gemini
+          -p sy-adapter-opencode -p sy-adapter-generic

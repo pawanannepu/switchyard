@@ -28,4 +28,30 @@ pub use serde_json;
 
 /// The contract version this crate defines. Bumped on any breaking change to
 /// the traits or types below.
-pub const CONTRACT_VERSION: u32 = 1;
+pub const CONTRACT_VERSION: u32 = 2;
+
+/// Placeholder for the engine socket in agent options (spec 0028).
+pub const SIGNAL_SOCKET_PLACEHOLDER: &str = "{{switchyard.signal_socket}}";
+/// Placeholder for the run's signal token in agent options (spec 0028).
+pub const SIGNAL_TOKEN_PLACEHOLDER: &str = "{{switchyard.signal_token}}";
+
+/// The options with the signal placeholders filled in for this run, so an
+/// MCP server switchyard adds can reach the engine as this run.
+pub fn with_signal(options: &serde_json::Value, endpoint: &SignalEndpoint) -> serde_json::Value {
+    use serde_json::Value;
+    match options {
+        Value::String(s) if s == SIGNAL_SOCKET_PLACEHOLDER => {
+            Value::String(endpoint.socket.clone())
+        }
+        Value::String(s) if s == SIGNAL_TOKEN_PLACEHOLDER => Value::String(endpoint.token.clone()),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|v| with_signal(v, endpoint)).collect())
+        }
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), with_signal(v, endpoint)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}

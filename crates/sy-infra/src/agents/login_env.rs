@@ -123,19 +123,14 @@ impl Capture {
                 format!("your login shell ({}) could not start: {err}", self.shell)
             }
             _ => match parse(&captured.stdout) {
-                Some(vars) => {
-                    return LoginEnvSnapshot {
-                        vars,
-                        fallback: None,
-                    };
-                }
+                Some(vars) => return snapshot_of(vars, None),
                 None => format!(
                     "your login shell ({}) did not print its environment",
                     self.shell
                 ),
             },
         };
-        tracing::warn!(%why, "using the fallback login PATH");
+        tracing::warn!(reason = %why, "using the fallback login PATH");
         let mut vars: Vec<(String, String)> = self
             .base
             .iter()
@@ -143,10 +138,7 @@ impl Capture {
             .cloned()
             .collect();
         vars.push(("PATH".into(), FALLBACK_PATH.into()));
-        LoginEnvSnapshot {
-            vars,
-            fallback: Some(format!("{why}; using PATH={FALLBACK_PATH}")),
-        }
+        snapshot_of(vars, Some(format!("{why}; using PATH={FALLBACK_PATH}")))
     }
 }
 
@@ -196,10 +188,7 @@ impl InheritedEnv {
     /// A login environment of exactly these variables (for tests).
     pub fn from_vars(vars: Vec<(String, String)>) -> Self {
         Self {
-            snapshot: Arc::new(LoginEnvSnapshot {
-                vars,
-                fallback: None,
-            }),
+            snapshot: Arc::new(snapshot_of(vars, None)),
         }
     }
 }
@@ -220,6 +209,23 @@ impl LoginEnv for InheritedEnv {
 
     fn resolve(&self, env: &LoginEnvSnapshot, program: &str) -> Option<String> {
         resolve_on_path(env.get("PATH")?, program)
+    }
+}
+
+/// A capture of these variables. Every value whose name matches the secret
+/// name rule is registered with the scrubber first (spec 0005, AC-6).
+fn snapshot_of(vars: Vec<(String, String)>, fallback: Option<String>) -> LoginEnvSnapshot {
+    for (name, value) in &vars {
+        if sy_log::is_secret_name(name) {
+            sy_log::secrets().register(value);
+        }
+    }
+    LoginEnvSnapshot {
+        vars: vars
+            .into_iter()
+            .map(|(k, v)| (k, sy_log::Redacted::new(v)))
+            .collect(),
+        fallback,
     }
 }
 
@@ -256,5 +262,19 @@ mod tests {
         );
         assert_eq!(parse(b"__SWITCHYARD_ENV_BEGIN__A=1\0"), None);
         assert_eq!(parse(b"nothing here"), None);
+    }
+
+    #[test]
+    fn capture_should_register_secret_named_values_and_never_print_them() {
+        let env = InheritedEnv::from_vars(vec![
+            ("SY_TEST_TOKEN".into(), "marker-login-env-0005".into()),
+            ("EDITOR".into(), "plain-editor-value".into()),
+        ]);
+        let snapshot = env.current().unwrap();
+        assert!(!format!("{snapshot:?}").contains("marker-login-env-0005"));
+        assert_eq!(
+            sy_log::scrub("x marker-login-env-0005 plain-editor-value").text,
+            "x [redacted:secret] plain-editor-value"
+        );
     }
 }

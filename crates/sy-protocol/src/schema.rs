@@ -22,6 +22,7 @@ pub fn generate() -> Value {
     add::<HelloParams>(&mut generator);
     add::<HelloResult>(&mut generator);
     add::<EngineInfo>(&mut generator);
+    add::<SandboxInfo>(&mut generator);
     add::<RunId>(&mut generator);
     add::<TaskId>(&mut generator);
     add::<WorkspaceId>(&mut generator);
@@ -78,8 +79,18 @@ pub fn generate() -> Value {
     add::<SignalHookResult>(&mut generator);
     add::<AgentRunParams>(&mut generator);
     add::<AgentRunResult>(&mut generator);
+    add::<LogSetDetailedParams>(&mut generator);
+    add::<LogSetDetailedResult>(&mut generator);
+    add::<DevLogLevel>(&mut generator);
+    add::<DevLogParams>(&mut generator);
+    add::<Unlimited>(&mut generator);
+    add::<OpenFileLimit>(&mut generator);
+    add::<DiagnosticsCounts>(&mut generator);
+    add::<DiagnosticsSetting>(&mut generator);
+    add::<DiagnosticsSnapshot>(&mut generator);
     add::<HostConnectionState>(&mut generator);
     add::<HostConnection>(&mut generator);
+    crate::app::register(&mut generator);
     let defs = generator.take_definitions(true);
 
     let methods: Vec<Value> = methods::ALL

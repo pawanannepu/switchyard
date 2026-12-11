@@ -54,6 +54,7 @@ pub fn agent(a: &sy_core::agents::detect::AgentInfo) -> sy_protocol::AgentInfo {
             hint: d.detection.hint.clone(),
             checked_at: d.checked_at,
         }),
+        generic: a.id.starts_with("gen_"),
     }
 }
 
@@ -151,7 +152,7 @@ pub fn status(status: RunStatus) -> sy_protocol::RunStatus {
     }
 }
 
-fn actor(actor: Actor) -> sy_protocol::Actor {
+pub fn actor(actor: Actor) -> sy_protocol::Actor {
     match actor {
         Actor::User => sy_protocol::Actor::User,
         Actor::Engine => sy_protocol::Actor::Engine,
@@ -160,7 +161,7 @@ fn actor(actor: Actor) -> sy_protocol::Actor {
     }
 }
 
-fn run_kind(kind: RunKind) -> sy_protocol::RunKind {
+pub fn run_kind(kind: RunKind) -> sy_protocol::RunKind {
     match kind {
         RunKind::Agent => sy_protocol::RunKind::Agent,
         RunKind::Setup => sy_protocol::RunKind::Setup,
@@ -168,7 +169,7 @@ fn run_kind(kind: RunKind) -> sy_protocol::RunKind {
     }
 }
 
-fn workspace_state(state: WorkspaceState) -> sy_protocol::WorkspaceState {
+pub fn workspace_state(state: WorkspaceState) -> sy_protocol::WorkspaceState {
     match state {
         WorkspaceState::Preparing => sy_protocol::WorkspaceState::Preparing,
         WorkspaceState::Ready => sy_protocol::WorkspaceState::Ready,
@@ -177,14 +178,14 @@ fn workspace_state(state: WorkspaceState) -> sy_protocol::WorkspaceState {
     }
 }
 
-fn outcome(outcome: WorkspaceOutcome) -> sy_protocol::WorkspaceOutcome {
+pub fn outcome(outcome: WorkspaceOutcome) -> sy_protocol::WorkspaceOutcome {
     match outcome {
         WorkspaceOutcome::Winner => sy_protocol::WorkspaceOutcome::Winner,
         WorkspaceOutcome::NotChosen => sy_protocol::WorkspaceOutcome::NotChosen,
     }
 }
 
-fn role(role: MessageRole) -> sy_protocol::MessageRole {
+pub fn role(role: MessageRole) -> sy_protocol::MessageRole {
     match role {
         MessageRole::User => sy_protocol::MessageRole::User,
         MessageRole::Agent => sy_protocol::MessageRole::Agent,
@@ -192,7 +193,7 @@ fn role(role: MessageRole) -> sy_protocol::MessageRole {
     }
 }
 
-fn file_change(change: FileChange) -> sy_protocol::FileChange {
+pub fn file_change(change: FileChange) -> sy_protocol::FileChange {
     match change {
         FileChange::Added => sy_protocol::FileChange::Added,
         FileChange::Modified => sy_protocol::FileChange::Modified,
@@ -203,7 +204,7 @@ fn file_change(change: FileChange) -> sy_protocol::FileChange {
 
 /// A setting value in its wire form. `JsonValue` is plain serde data, so this
 /// can't fail; `null` stands in if it ever did.
-fn json(value: &JsonValue) -> serde_json::Value {
+pub fn json(value: &JsonValue) -> serde_json::Value {
     serde_json::to_value(value).unwrap_or(serde_json::Value::Null)
 }
 
@@ -392,6 +393,23 @@ pub fn event_filter(p: &EventSinceParams) -> Result<EventFilter, RpcError> {
         )?,
         run_id: parse("run_id", p.run_id.as_ref().map(|id| &id.0), RunId::parse)?,
     })
+}
+
+/// Store row counts as the wire shape.
+pub fn diagnostics_counts(c: &sy_core::ports::DiagnosticsCounts) -> sy_protocol::DiagnosticsCounts {
+    sy_protocol::DiagnosticsCounts {
+        projects: c.projects,
+        archived_projects: c.archived_projects,
+        tasks: c.tasks,
+        archived_tasks: c.archived_tasks,
+        workspaces: c.workspaces,
+        runs: c
+            .runs
+            .iter()
+            .map(|(status, n)| (status.as_str().to_owned(), *n))
+            .collect(),
+        pending_approvals: c.pending_approvals,
+    }
 }
 
 #[cfg(test)]

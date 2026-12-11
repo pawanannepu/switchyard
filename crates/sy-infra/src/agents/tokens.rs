@@ -21,7 +21,7 @@ impl TokenSource for RandomTokens {
         if let Err(err) = getrandom::fill(&mut bytes) {
             // Tokens are attribution within one user, not a security wall
             // (spec 0003, *Security model*), so a unique value still works.
-            tracing::error!(%err, "no OS randomness for a signal token; using a unique fallback");
+            tracing::error!(err = %sy_log::chain(&err), "no OS randomness for a signal token; using a unique fallback");
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos());

@@ -1,0 +1,13 @@
+{
+  "name": "Aider",
+  "program": "aider",
+  "args": ["--model", "{model}", "--message", "{prompt}", "--no-auto-commits"],
+  "prompt": "arg",
+  "status": {
+    "waiting": ["> "],
+    "approval": ["(Y)es/(N)o"],
+    "approve_keys": "y\r",
+    "deny_keys": "n\r",
+    "quiet_ms": 4000
+  }
+}

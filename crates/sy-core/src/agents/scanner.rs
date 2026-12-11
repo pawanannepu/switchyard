@@ -42,12 +42,12 @@ impl AgentRuns {
             Ok(Ok(scan)) => scan,
             Ok(Err(err)) => {
                 if self.scan_warn.ready() {
-                    tracing::warn!(%err, "a process table scan failed; it changed nothing");
+                    tracing::warn!(err = %sy_log::chain(&err), "a process table scan failed; it changed nothing");
                 }
                 return;
             }
             Err(err) => {
-                tracing::error!(%err, "a process table scan panicked");
+                tracing::error!(err = %sy_log::chain(&err), "a process table scan panicked");
                 return;
             }
         };
@@ -59,7 +59,7 @@ impl AgentRuns {
             let observed = lock(&tracking.tracker).observe(&scan);
             if observed.warn_cap {
                 tracing::warn!(
-                    %run,
+                    run_id = %run,
                     over = observed.over_cap,
                     "the run reached its process tracking cap; new processes are not recorded"
                 );
@@ -86,13 +86,13 @@ impl AgentRuns {
                 && let Err(err) = tracking.store.track_processes(&run, &rows, false).await
                 && self.write_warn.ready()
             {
-                tracing::warn!(%err, "could not record a run's processes");
+                tracing::warn!(err = %sy_log::chain(&err), "could not record a run's processes");
             }
             if !deletes.is_empty()
                 && let Err(err) = tracking.store.untrack_processes(&run, &deletes).await
                 && self.write_warn.ready()
             {
-                tracing::warn!(%err, "could not delete a run's process rows");
+                tracing::warn!(err = %sy_log::chain(&err), "could not delete a run's process rows");
             }
         }
     }

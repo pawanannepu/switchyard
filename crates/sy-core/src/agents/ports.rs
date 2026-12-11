@@ -189,8 +189,8 @@ pub trait RuntimeDir: Send + Sync {
 /// A captured login environment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LoginEnvSnapshot {
-    /// Every variable, as the login shell has it.
-    pub vars: Vec<(String, String)>,
+    /// Every variable, as the login shell has it. Values never print (spec 0005, AC-5).
+    pub vars: Vec<(String, sy_log::Redacted<String>)>,
     /// Set when the capture failed and a fallback `PATH` is used, with why.
     pub fallback: Option<String>,
 }
@@ -201,7 +201,15 @@ impl LoginEnvSnapshot {
         self.vars
             .iter()
             .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
+            .map(|(_, v)| v.expose().as_str())
+    }
+
+    /// The variables with their values, for a child process's environment.
+    pub fn exposed(&self) -> Vec<(String, String)> {
+        self.vars
+            .iter()
+            .map(|(k, v)| (k.clone(), v.expose().clone()))
+            .collect()
     }
 }
 
@@ -262,4 +270,24 @@ pub trait ProcessRunner: Send + Sync {
 pub trait TokenSource: Send + Sync {
     /// A new token.
     fn mint(&self) -> String;
+}
+
+/// How a run's process is confined (feature 11, spec 0010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxPolicy {
+    /// Directories the process may write to (its worktree, temp dirs, the
+    /// agent's own config and cache dirs), absolute.
+    pub writable: Vec<String>,
+    /// Absolute path prefixes of files it may write (`~/.claude.json` and
+    /// its lock and backup files).
+    pub writable_prefixes: Vec<String>,
+}
+
+/// Wraps a spawn so the OS confines the process to its policy (feature 11).
+pub trait Sandbox: Send + Sync {
+    /// A short name for the mechanism, such as `sandbox-exec`.
+    fn kind(&self) -> &'static str;
+
+    /// The spawn to run instead: the same program inside the sandbox.
+    fn wrap(&self, spawn: SpawnRequest, policy: &SandboxPolicy) -> SpawnRequest;
 }

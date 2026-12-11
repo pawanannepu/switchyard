@@ -5,18 +5,20 @@
 //! `protocol.schema.json`, and the TypeScript types in `packages/protocol-ts`
 //! are generated from it.
 
+pub mod app;
 pub mod envelope;
 pub mod error;
 pub mod methods;
 pub mod schema;
 pub mod types;
 
+pub use app::*;
 pub use envelope::{Message, RpcError, notification_line, request_line, response_line};
 pub use error::ErrorCode;
 pub use types::*;
 
 /// The protocol version this build speaks. Majors must match; minors only add things.
-pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 1 };
+pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 2 };
 
 /// Longest accepted line (one message), in bytes, not counting the newline.
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;

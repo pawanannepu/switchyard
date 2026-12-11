@@ -536,6 +536,33 @@ pub trait Store: Send + Sync {
         actor: Actor,
         run: &RunId,
     ) -> Result<Committed<u64>, StoreError>;
+
+    // ---- diagnostics (spec 0005, AC-19) ----
+
+    /// Row counts for a diagnostics bundle, from `COUNT(*)` queries.
+    async fn diagnostics_counts(&self) -> Result<DiagnosticsCounts, StoreError>;
+
+    /// Up to `limit` global setting rows, by key.
+    async fn list_settings(&self, limit: usize) -> Result<Vec<(String, JsonValue)>, StoreError>;
+}
+
+/// Row counts for a diagnostics bundle. Never contents.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiagnosticsCounts {
+    /// Projects not archived.
+    pub projects: u64,
+    /// Archived projects.
+    pub archived_projects: u64,
+    /// Tasks not archived.
+    pub tasks: u64,
+    /// Archived tasks.
+    pub archived_tasks: u64,
+    /// Workspaces.
+    pub workspaces: u64,
+    /// Runs per status, every status present (0 when none).
+    pub runs: Vec<(RunStatus, u64)>,
+    /// Approvals still pending.
+    pub pending_approvals: u64,
 }
 
 /// Why a run log operation failed.

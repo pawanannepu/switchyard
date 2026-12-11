@@ -1,0 +1,49 @@
+/* Compare (spec 0019). */
+
+.sy-compare {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(260px, 1fr);
+  gap: var(--sy-space-3);
+  overflow-x: auto;
+  align-items: stretch;
+}
+
+.sy-compare-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sy-space-3);
+  min-height: 320px;
+  padding: var(--sy-space-4);
+  border: 1px solid var(--sy-border);
+  border-radius: var(--sy-radius-lg);
+  background: var(--sy-surface);
+}
+
+.sy-compare-col[data-outcome="winner"] {
+  border-color: var(--sy-status-merged);
+  box-shadow: 0 0 0 1px var(--sy-status-merged);
+}
+
+.sy-compare-col[data-outcome="not_chosen"] {
+  opacity: 0.7;
+}
+
+.sy-compare-head {
+  display: flex;
+  gap: var(--sy-space-2);
+}
+
+.sy-compare-agent {
+  font-size: var(--sy-text-lg);
+}
+
+.sy-compare-message {
+  max-height: 220px;
+  overflow: auto;
+  padding: var(--sy-space-2) var(--sy-space-3);
+  border-left: 3px solid var(--sy-border-strong);
+  background: var(--sy-surface-sunken);
+  color: var(--sy-text-muted);
+  white-space: pre-wrap;
+}

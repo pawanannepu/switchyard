@@ -7,19 +7,22 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use sy_client::relay::{FrontendSlot, Relay};
-use sy_client::{Connection, EnginePaths, HelloError};
+use sy_client::{CallError, Connection, EnginePaths, HelloError};
 use sy_protocol::{
-    ClientKind, EngineInfo, ErrorCode, HostConnection, HostConnectionState, methods,
+    ClientKind, EngineInfo, ErrorCode, HostConnection, HostConnectionState, LogSetDetailedResult,
+    methods,
 };
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, State};
 
-use crate::{launcher, tray};
+use crate::{launcher, menu, tray};
 
 /// How long to keep retrying after spawning the engine.
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often the menu bar item refreshes its counts.
 const STATUS_POLL: Duration = Duration::from_secs(3);
+/// How long `diagnostics.snapshot` gets before the bundle goes without it (AC-12).
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(3);
 
 struct LinkState {
     relay: Option<Relay>,
@@ -28,6 +31,8 @@ struct LinkState {
 
 pub struct EngineLink {
     paths: EnginePaths,
+    /// Sees engine notifications as they pass (OS notifications, spec 0009).
+    tap: Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
     slot: Arc<FrontendSlot>,
     state: Mutex<LinkState>,
     connecting: AtomicBool,
@@ -44,6 +49,7 @@ impl EngineLink {
         };
         Self {
             paths,
+            tap: Mutex::new(None),
             slot: FrontendSlot::new(),
             state: Mutex::new(LinkState {
                 relay: None,
@@ -52,6 +58,16 @@ impl EngineLink {
             connecting: AtomicBool::new(false),
             running_agents: AtomicU32::new(0),
         }
+    }
+
+    /// Watch every engine notification the relay forwards.
+    pub fn set_tap(&self, tap: Arc<dyn Fn(&str) + Send + Sync>) {
+        *self.tap.lock().unwrap_or_else(PoisonError::into_inner) = Some(tap);
+    }
+
+    /// Send a host notification frame to the UI.
+    pub fn send_to_ui(&self, line: String) {
+        self.slot.send(line);
     }
 
     fn lock(&self) -> MutexGuard<'_, LinkState> {
@@ -66,12 +82,73 @@ impl EngineLink {
         self.lock().status.clone()
     }
 
+    pub fn paths(&self) -> &EnginePaths {
+        &self.paths
+    }
+
+    /// The engine's `diagnostics.snapshot`, or why the bundle goes without
+    /// it (spec 0005, AC-12).
+    pub async fn diagnostics_snapshot(&self) -> Result<serde_json::Value, String> {
+        let status = self.status();
+        match status.state {
+            HostConnectionState::Stopped | HostConnectionState::Failed => {
+                return Err("not running".into());
+            }
+            HostConnectionState::Connecting => return Err("reconnecting".into()),
+            HostConnectionState::Incompatible => {
+                return Err("error: the running engine speaks another protocol".into());
+            }
+            HostConnectionState::Connected => {}
+        }
+        let Some(relay) = self.relay() else {
+            return Err("not running".into());
+        };
+        let params = json!({});
+        let call = relay
+            .connection()
+            .call::<_, serde_json::Value>(methods::DIAGNOSTICS_SNAPSHOT, &params);
+        match tokio::time::timeout(SNAPSHOT_TIMEOUT, call).await {
+            Err(_) => Err("timed out after 3 s".into()),
+            Ok(Ok(snapshot)) => Ok(snapshot),
+            Ok(Err(CallError::Rpc(e))) if e.code == ErrorCode::MethodNotFound.code() => {
+                Err("engine too old for diagnostics".into())
+            }
+            Ok(Err(CallError::Rpc(e))) => Err(format!("error: {}", e.message)),
+            Ok(Err(other)) => Err(format!("error: {other}")),
+        }
+    }
+
+    /// Set Detailed logging in the engine, when connected. Returns the
+    /// engine's answer, or `None` while it's down (spec 0005, AC-4).
+    pub async fn set_engine_detailed(&self, on: bool) -> Option<bool> {
+        let relay = self.relay()?;
+        relay
+            .connection()
+            .call::<_, LogSetDetailedResult>(methods::LOG_SET_DETAILED, &json!({ "on": on }))
+            .await
+            .ok()
+            .map(|r| r.detailed)
+    }
+
+    /// `engine.info.log_detailed`, when connected.
+    async fn engine_detailed(&self) -> Option<bool> {
+        let relay = self.relay()?;
+        relay
+            .connection()
+            .call::<_, EngineInfo>(methods::ENGINE_INFO, &json!({}))
+            .await
+            .ok()?
+            .log_detailed
+    }
+
     pub fn running_agents(&self) -> u32 {
         self.running_agents.load(Ordering::Relaxed)
     }
 
     /// Ask the engine for the current count (falls back to the last one seen).
-    pub async fn refresh_running_agents(&self) -> u32 {
+    /// Also follows the engine's Detailed logging, so a change another
+    /// client made shows in the Help menu.
+    pub async fn refresh_running_agents(&self, app: &AppHandle) -> u32 {
         if let Some(relay) = self.relay()
             && let Ok(info) = relay
                 .connection()
@@ -80,6 +157,9 @@ impl EngineLink {
         {
             self.running_agents
                 .store(info.running_agents, Ordering::Relaxed);
+            if let Some(on) = info.log_detailed {
+                follow_detailed(app, on);
+            }
         }
         self.running_agents()
     }
@@ -103,7 +183,7 @@ impl EngineLink {
             }
             s.status.clone()
         };
-        tracing::info!(state = ?status.state, message = ?status.message, "engine connection");
+        tracing::info!(state = ?status.state, reason = status.message.as_deref(), "engine connection");
         self.slot.send_connection(&status);
         tray::show_status(app, &status, self.running_agents());
     }
@@ -176,7 +256,12 @@ impl EngineLink {
         let hello = conn
             .hello(ClientKind::Desktop, env!("CARGO_PKG_VERSION"))
             .await?;
-        let relay = Relay::start(conn, hello, notifications, Arc::clone(&self.slot));
+        let tap = self
+            .tap
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let relay = Relay::start_with_tap(conn, hello, notifications, Arc::clone(&self.slot), tap);
         self.lock().relay = Some(relay);
         Ok(())
     }
@@ -184,6 +269,15 @@ impl EngineLink {
     fn on_connected(self: &Arc<Self>, app: &AppHandle) {
         let Some(relay) = self.relay() else { return };
         self.set_status(app, HostConnectionState::Connected, None);
+        crate::update::on_healthy(self);
+
+        // A new engine: take its Detailed logging (always off at its start).
+        let (this, app1) = (Arc::clone(self), app.clone());
+        tauri::async_runtime::spawn(async move {
+            if let Some(on) = this.engine_detailed().await {
+                follow_detailed(&app1, on);
+            }
+        });
 
         let (this, app2, conn) = (Arc::clone(self), app.clone(), relay.connection().clone());
         tauri::async_runtime::spawn(async move {
@@ -210,11 +304,19 @@ impl EngineLink {
                 if this.relay().is_none() {
                     break;
                 }
-                let running = this.refresh_running_agents().await;
+                let running = this.refresh_running_agents(&app3).await;
                 tray::show_status(&app3, &this.status(), running);
             }
         });
     }
+}
+
+/// Match the host's filter and the Help menu checkmark to the engine's.
+fn follow_detailed(app: &AppHandle, on: bool) {
+    if sy_log::detailed() != on {
+        sy_log::set_detailed(on);
+    }
+    menu::show_detailed(app, sy_log::detailed());
 }
 
 /// The webview subscribes once per page load; a reload replaces the old channel.

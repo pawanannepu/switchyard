@@ -1,0 +1,56 @@
+/* The approvals inbox (spec 0011). */
+
+.sy-inbox {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+.sy-inbox-list {
+  flex: none;
+  width: 380px;
+  overflow: auto;
+  border-right: 1px solid var(--sy-border);
+  background: var(--sy-surface);
+}
+
+.sy-inbox-item {
+  align-items: flex-start;
+  padding: var(--sy-space-2) var(--sy-space-3);
+}
+
+.sy-inbox-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--sy-space-5);
+}
+
+.sy-approval-code {
+  margin: 0;
+  padding: var(--sy-space-3);
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--sy-border);
+  border-radius: var(--sy-radius-md);
+  background: var(--sy-surface-sunken);
+  font-family: var(--sy-font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sy-inbox-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-3);
+  padding: var(--sy-space-2) var(--sy-space-4);
+  border-bottom: 1px solid var(--sy-status-waiting);
+  background: var(--sy-status-waiting-bg);
+  color: var(--sy-text);
+}
+
+.sy-inbox-banner svg {
+  color: var(--sy-status-waiting);
+}

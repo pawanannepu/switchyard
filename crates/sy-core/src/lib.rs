@@ -13,13 +13,20 @@
 
 pub mod adapters;
 pub mod agents;
+pub mod app_store;
 #[cfg(feature = "faults")]
 pub mod faults;
+pub mod git;
 pub mod ids;
 pub mod model;
 pub mod ports;
 pub mod recovery;
 pub mod retention;
+pub mod review;
 pub mod run_logs;
 pub mod runs;
+pub mod scripts;
+pub mod secrets;
+pub mod tasks;
+pub mod templates;
 pub mod write_queue;

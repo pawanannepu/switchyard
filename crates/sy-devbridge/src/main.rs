@@ -21,16 +21,24 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 #[tokio::main]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "stdout carries the {port, token} handshake (spec 0005)"
+)]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .init();
     let paths = EnginePaths::resolve()?;
+    // The same format and scrubber as every other process, on stderr only.
+    let _log = sy_log::init(sy_log::Config {
+        logs_dir: &paths.logs_dir,
+        file_name: None,
+        terminal: true,
+        defer_file: false,
+    })?;
     let token = random_token()?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = listener.local_addr()?.port();
     println!("{}", serde_json::json!({ "port": port, "token": token }));
-    tracing::info!(port, socket = %paths.socket.display(), "dev bridge listening");
+    tracing::info!(port, path = %paths.socket.display(), "dev bridge listening");
 
     let paths = Arc::new(paths);
     let token: Arc<str> = token.into();
@@ -39,7 +47,7 @@ async fn main() -> anyhow::Result<()> {
         let (paths, token) = (Arc::clone(&paths), Arc::clone(&token));
         tokio::spawn(async move {
             if let Err(err) = serve(tcp, &paths, &token).await {
-                tracing::warn!(%peer, %err, "bridge connection ended");
+                tracing::warn!(%peer, err = %sy_log::chain(err.as_ref()), "bridge connection ended");
             }
         });
     }

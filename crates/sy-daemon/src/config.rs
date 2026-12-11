@@ -19,6 +19,26 @@ const HELPER_DIR_ENV: &str = "SWITCHYARD_HELPER_DIR";
 #[cfg(feature = "devtools")]
 const LOGIN_ENV_ENV: &str = "SWITCHYARD_LOGIN_ENV";
 
+/// Where worktrees go, overriding the default (spec 0007, AC-4).
+const WORKTREES_ENV: &str = "SWITCHYARD_WORKTREES_DIR";
+/// Set by tests and by people running the engine by hand.
+const DATA_DIR_ENV: &str = "SWITCHYARD_DATA_DIR";
+
+/// The worktrees root: `SWITCHYARD_WORKTREES_DIR`, else `<data dir>/worktrees`
+/// when the data dir was overridden, else `~/.switchyard/worktrees`.
+pub fn worktrees_root(data_dir: &std::path::Path) -> PathBuf {
+    if let Some(dir) = std::env::var_os(WORKTREES_ENV).filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    if std::env::var_os(DATA_DIR_ENV).is_some() {
+        return data_dir.join("worktrees");
+    }
+    match std::env::var_os("HOME") {
+        Some(home) => PathBuf::from(home).join(".switchyard").join("worktrees"),
+        None => data_dir.join("worktrees"),
+    }
+}
+
 /// The hook helper's file name, beside the engine.
 pub const SIGNAL_HELPER: &str = "sy-signal";
 

@@ -7,10 +7,16 @@ members = [
   "crates/sy-adapter-api",
   "crates/sy-core",
   "crates/sy-infra",
+  "crates/sy-log",
   "crates/sy-adapters/claude",
+  "crates/sy-adapters/codex",
+  "crates/sy-adapters/gemini",
+  "crates/sy-adapters/opencode",
+  "crates/sy-adapters/generic",
   "crates/sy-adapters/fake",
   "crates/sy-fake-agent",
   "crates/sy-signal",
+  "crates/sy-mcp",
   "crates/sy-daemon",
   "crates/sy-devbridge",
   "apps/desktop/src-tauri",
@@ -29,17 +35,25 @@ sy-client = { path = "crates/sy-client" }
 sy-adapter-api = { path = "crates/sy-adapter-api" }
 sy-core = { path = "crates/sy-core" }
 sy-infra = { path = "crates/sy-infra" }
+sy-log = { path = "crates/sy-log" }
 sy-adapter-claude = { path = "crates/sy-adapters/claude" }
+sy-adapter-codex = { path = "crates/sy-adapters/codex" }
+sy-adapter-gemini = { path = "crates/sy-adapters/gemini" }
+sy-adapter-opencode = { path = "crates/sy-adapters/opencode" }
+sy-adapter-generic = { path = "crates/sy-adapters/generic" }
 sy-adapter-fake = { path = "crates/sy-adapters/fake" }
 
 # Third party
+aho-corasick = "1.1.5"
 anyhow = "1.0.104"
 async-trait = "0.1.92"
 base64 = "0.23.1"
 dirs = "7.0.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.3"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 portable-pty = "0.9.0"
+regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rustix = { version = "1.1.6", features = ["process", "net"] }
 schemars = "1.2.3"
@@ -49,14 +63,16 @@ signal-hook = "0.4.6"
 sysinfo = { version = "0.40.4", default-features = false, features = ["system", "user"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "macros"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
 tokio-tungstenite = "0.30.0"
 tokio-util = { version = "0.7.20", features = ["codec"] }
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "registry", "std", "time"] }
 uuid = { version = "1.29.3", features = ["v7"] }
 vte = "0.15.0"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

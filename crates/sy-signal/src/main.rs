@@ -18,6 +18,11 @@
 //! fallback that leaves the agent on its own prompt, so an unreachable engine
 //! never approves anything. It never logs: its arguments hold the token.
 
+#![allow(
+    clippy::disallowed_macros,
+    reason = "stdout and stderr are this binary's interface (spec 0005)"
+)]
+
 use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
 

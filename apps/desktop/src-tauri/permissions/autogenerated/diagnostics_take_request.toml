@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-diagnostics-take-request"
+description = "Enables the diagnostics_take_request command without any pre-configured scope."
+commands.allow = ["diagnostics_take_request"]
+
+[[permission]]
+identifier = "deny-diagnostics-take-request"
+description = "Denies the diagnostics_take_request command without any pre-configured scope."
+commands.deny = ["diagnostics_take_request"]

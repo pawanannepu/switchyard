@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
+import { createEngineClient, webSocketTransport } from "@switchyard/protocol";
 
 const root = resolve(import.meta.dirname, "../../..");
 const bin = (name: string) => join(root, "target/debug", name);
@@ -15,6 +16,8 @@ const STARTUP_TIMEOUT_MS = 30_000;
 
 /** What the tests read from `process.env`. */
 export const BRIDGE_ENV = { port: "SY_E2E_BRIDGE_PORT", token: "SY_E2E_BRIDGE_TOKEN" } as const;
+/** A second bridge on an empty data dir: no engine, so it reports `stopped`. */
+export const STOPPED_BRIDGE_ENV = { port: "SY_E2E_STOPPED_BRIDGE_PORT", token: "SY_E2E_STOPPED_BRIDGE_TOKEN" } as const;
 
 function stop(child: ChildProcess | undefined) {
   if (child?.exitCode === null) child.kill("SIGTERM");
@@ -59,6 +62,21 @@ function readBridgeLine(bridge: ChildProcess): Promise<{ port: number; token: st
   });
 }
 
+/** Mark first run setup as done, so its dialog doesn't cover the app in every test. */
+async function skipOnboarding(port: number, token: string) {
+  const client = createEngineClient(
+    webSocketTransport(`ws://127.0.0.1:${String(port)}/?token=${encodeURIComponent(token)}`),
+  );
+  let connected = false;
+  client.on("host.connection", (c) => {
+    connected = c.state === "connected";
+  });
+  await waitFor(() => connected, "the bridge to reach the engine");
+  // The generated type says object, but the engine takes any JSON value.
+  await client.call("setting.set", { key: "onboarding.done", value: true as never });
+  client.close();
+}
+
 export default async function globalSetup() {
   // sy-signal and sy-fake-agent sit beside switchyardd, where the devtools engine looks for them.
   execFileSync(
@@ -85,14 +103,18 @@ export default async function globalSetup() {
 
   // Short on purpose: macOS caps socket paths at 104 bytes.
   const dataDir = mkdtempSync("/tmp/sy-");
+  const emptyDir = mkdtempSync("/tmp/sy-");
   // `inherit`: the engine skips your login shell, so the tests don't depend on it.
   const env = { ...process.env, SWITCHYARD_DATA_DIR: dataDir, SWITCHYARD_LOGIN_ENV: "inherit" };
   let engine: ChildProcess | undefined;
   let bridge: ChildProcess | undefined;
+  let stoppedBridge: ChildProcess | undefined;
   const teardown = () => {
+    stop(stoppedBridge);
     stop(bridge);
     stop(engine);
     rmSync(dataDir, { recursive: true, force: true });
+    rmSync(emptyDir, { recursive: true, force: true });
   };
 
   try {
@@ -103,6 +125,15 @@ export default async function globalSetup() {
     const { port, token } = await readBridgeLine(bridge);
     process.env[BRIDGE_ENV.port] = String(port);
     process.env[BRIDGE_ENV.token] = token;
+    await skipOnboarding(port, token);
+
+    stoppedBridge = spawn(bin("sy-devbridge"), [], {
+      env: { ...env, SWITCHYARD_DATA_DIR: emptyDir },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const stopped = await readBridgeLine(stoppedBridge);
+    process.env[STOPPED_BRIDGE_ENV.port] = String(stopped.port);
+    process.env[STOPPED_BRIDGE_ENV.token] = stopped.token;
   } catch (error) {
     teardown();
     throw error;

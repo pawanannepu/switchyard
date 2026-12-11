@@ -17,6 +17,11 @@
 //! The step shape is a copy of `sy-adapter-fake`'s (this crate depends on
 //! no workspace crate), so a change there comes here too.
 
+#![allow(
+    clippy::disallowed_macros,
+    reason = "stdout and stderr are this binary's interface (spec 0005)"
+)]
+
 use std::io::{Read, Write};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;

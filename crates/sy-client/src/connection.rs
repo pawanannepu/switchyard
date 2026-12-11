@@ -115,7 +115,9 @@ impl Connection {
                     Ok(Message::Request { method, .. }) => {
                         tracing::debug!(%method, "ignoring request from engine")
                     }
-                    Err(err) => tracing::warn!(?err, "unparseable line from engine"),
+                    Err(err) => {
+                        tracing::warn!(err = %sy_log::chain(&err), "unparseable line from engine")
+                    }
                 }
             }
             let _ = closed_tx.send(true);

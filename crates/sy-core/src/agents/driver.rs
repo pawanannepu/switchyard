@@ -346,15 +346,16 @@ impl Driver {
                         )
                         .await
                     {
-                        tracing::warn!(%err, "could not journal the agent's event");
+                        tracing::warn!(err = %sy_log::chain(&err), "could not journal the agent's event");
                     }
                 }
                 // The last one wins.
                 Report::SessionRef(session) => {
                     if let Err(err) = self.store.set_agent_session_ref(&self.run, &session).await {
-                        tracing::warn!(%err, "could not record the agent's session");
+                        tracing::warn!(err = %sy_log::chain(&err), "could not record the agent's session");
                     }
                 }
+                Report::Usage(usage) => self.runs.report_usage(&self.run, usage),
                 Report::ApprovalRequested(request) => self.request(request, None).await,
                 Report::ApprovalSettled { key, outcome } => self.settle(&key, outcome).await,
             }
@@ -402,7 +403,7 @@ impl Driver {
                 self.update_status().await;
             }
             Err(err) => {
-                tracing::warn!(%err, "could not create the approval; the agent asks on its own");
+                tracing::warn!(err = %sy_log::chain(&err), "could not create the approval; the agent asks on its own");
                 refuse(held, "the approval could not be saved");
             }
         }
@@ -430,7 +431,7 @@ impl Driver {
                 committed.value
             });
         if let Err(err) = &result {
-            tracing::warn!(%err, "an approval change did not land");
+            tracing::warn!(err = %sy_log::chain(err), "an approval change did not land");
         }
         (entry, result)
     }
@@ -597,9 +598,11 @@ impl Driver {
                 self.status = run.status;
             }
             Err(StoreError::InvalidTransition(err)) => {
-                tracing::debug!(%err, "status report refused by the state machine");
+                tracing::debug!(err = %sy_log::chain(&err), "status report refused by the state machine");
             }
-            Err(err) => tracing::warn!(%err, "could not record the run's status"),
+            Err(err) => {
+                tracing::warn!(err = %sy_log::chain(&err), "could not record the run's status")
+            }
         }
         if self.status == RunStatus::Running
             && let Some(bytes) = self.initial_input.take()
@@ -652,7 +655,7 @@ impl Driver {
             .append_event(Actor::Engine, None, &self.run, event)
             .await
         {
-            tracing::warn!(%err, "could not journal the run limit");
+            tracing::warn!(err = %sy_log::chain(&err), "could not journal the run limit");
         }
         self.begin_stop(StopCause::Limit(hit)).await;
     }
@@ -750,7 +753,9 @@ impl Driver {
                         });
                     }
                 }
-                Err(err) => tracing::warn!(%err, "could not cancel the run's approvals"),
+                Err(err) => {
+                    tracing::warn!(err = %sy_log::chain(&err), "could not cancel the run's approvals")
+                }
             }
         }
 
@@ -821,7 +826,7 @@ impl Driver {
             },
         );
         if let Err(err) = self.store.transition_run(actor, &self.run, end).await {
-            tracing::warn!(%err, "could not record the run's end");
+            tracing::warn!(err = %sy_log::chain(&err), "could not record the run's end");
         }
         // The terminal transition: the scanner stops writing for this run.
         self.runs.ended(&self.run);

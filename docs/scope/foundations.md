@@ -60,12 +60,34 @@ spec [0004](../specs/0004-agent-process-supervisor/index.md) · code in `crates/
 - [x] Review it (fresh model): `/check review agent process supervisor`
 - [x] Document it: `/document agent process supervisor`
 
-### 6. Logging & diagnostics · needs a decision
+### 6. Logging & diagnostics · in-progress
 One logging convention for the whole app, with secrets redacted, and a diagnostics bundle you can export and share by hand.
 **Done when:** errors are logged clearly with enough context to debug; secrets and env values never appear in logs; you can export a diagnostics bundle and see what's in it before sharing; nothing is sent anywhere automatically. (basis: a logging and redaction convention is cheaper before code exists than retrofitted)
-- [ ] Design it (spec): `/architect logging & diagnostics`
+spec [0005](../specs/0005-logging-diagnostics/index.md) · code in `crates/sy-log/`, `crates/sy-daemon/`, `apps/desktop/src-tauri/src/diagnostics/`, `apps/desktop/src/features/diagnostics/`, `apps/desktop/src/log.ts`
+- [x] Design it (spec): `/architect logging & diagnostics`
+- [x] Build it: `/develop logging & diagnostics`
+  - [x] Log pipeline and redaction: `sy-log` in every binary, UTC format, size rotation, the scrubber and secret registry, `Redacted` (AC-1, AC-2, AC-5, AC-6)
+  - [x] Diagnostics bundle end to end: Help menu, `diagnostics.snapshot`, engine down reasons, the 20 MiB budget, identity masking, README, saving the zip (AC-10, AC-11, AC-12, AC-13, AC-14, AC-16, AC-17, AC-18, AC-19)
+  - [x] Preview dialog: paged viewer, exclusions, keyboard and screen reader support, the engine stopped button, Show in Finder (AC-15)
+  - [x] Detailed logging and UI logs: the Help menu toggle, `log.set_detailed`, `log.ts` and `log_ui` (AC-3, AC-4, AC-9)
+  - [x] Convention migration and enforcement: `rpc` and `run` spans, canonical fields, full error chains, clippy and ESLint bans (AC-7, AC-8, AC-20)
+- [ ] Verify it: `/check verify logging & diagnostics`
+- [ ] Test it: `/test logging & diagnostics`
+- [ ] Review it (fresh model): `/check review logging & diagnostics`
+- [ ] Document it: `/document logging & diagnostics`
 
-### 7. Design system & UI foundation · needs a decision
+### 7. Design system & UI foundation · in-progress
 Visual language, layout and base components for a polished, consistent, keyboard first app in dark and light themes.
 **Done when:** `design.md` covers type, color, spacing and components for both themes; base components meet WCAG 2.2 AA (contrast, visible focus, screen reader labels); every action is reachable by keyboard and a command palette; all UI strings live in one catalog, ready for translation.
-- [ ] Design it (spec): `/architect design system & UI foundation`
+spec [0006](../specs/0006-design-system-ui-foundation.md) · code in `apps/desktop/src/ui/`, `apps/desktop/src/i18n/`, `apps/desktop/src/shell/`, `crates/sy-daemon/src/api/settings.rs`
+- [x] Design it (spec): `/architect design system & ui foundation`
+- [x] Build it: `/develop design system & ui foundation`
+  - [x] Tokens, both themes and the theme setting (AC-1, AC-2, AC-3, AC-10, AC-11)
+  - [x] Typed catalog and format helpers (AC-8)
+  - [x] Primitives, keymap, command palette, shortcuts (AC-4 to AC-7)
+  - [x] App shell and design.md (AC-9, AC-12)
+- [ ] Verify it: `/check verify design system & ui foundation` (skipped in the one pass build)
+- [ ] Test it: `/test design system & ui foundation` (skipped in the one pass build)
+- [ ] Review it (fresh model): `/check review design system & ui foundation`
+- [ ] Document it: `/document design system & ui foundation`
+

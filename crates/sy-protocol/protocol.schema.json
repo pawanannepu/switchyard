@@ -25,6 +25,18 @@
         }
       ]
     },
+    "AgentAddParams": {
+      "description": "`agent.add` params.",
+      "properties": {
+        "config": {
+          "description": "The generic agent config (spec 0015)."
+        }
+      },
+      "required": [
+        "config"
+      ],
+      "type": "object"
+    },
     "AgentCapabilities": {
       "description": "What an adapter can do.",
       "properties": {
@@ -55,6 +67,181 @@
         "resume",
         "events",
         "status_source"
+      ],
+      "type": "object"
+    },
+    "AgentConfigResult": {
+      "description": "`agent.config` result, and `agent.add` and `agent.update` results.",
+      "properties": {
+        "agent_id": {
+          "description": "The agent id.",
+          "type": "string"
+        },
+        "config": {
+          "description": "Its config."
+        }
+      },
+      "required": [
+        "agent_id",
+        "config"
+      ],
+      "type": "object"
+    },
+    "AgentCtlCreateParams": {
+      "description": "`agentctl.create` params.",
+      "properties": {
+        "agent_id": {
+          "description": "The agent to run it; the caller's agent when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_ref": {
+          "description": "The ref to branch from; the project's base branch when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt": {
+          "description": "The new task's prompt.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Its title.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token": {
+          "description": "The calling run's signal token.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "AgentCtlFollowUp": {
+      "description": "`agentctl.follow_up` params.",
+      "properties": {
+        "text": {
+          "description": "What to tell its agent.",
+          "type": "string"
+        },
+        "token": {
+          "description": "The calling run's signal token.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "A workspace the caller created."
+        }
+      },
+      "required": [
+        "token",
+        "workspace_id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "AgentCtlList": {
+      "description": "`agentctl.list` result.",
+      "properties": {
+        "workspaces": {
+          "description": "Workspaces the caller created.",
+          "items": {
+            "$ref": "#/$defs/AgentCtlWorkspaceInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "workspaces"
+      ],
+      "type": "object"
+    },
+    "AgentCtlToken": {
+      "description": "`agentctl.list` params.",
+      "properties": {
+        "token": {
+          "description": "The calling run's signal token.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "type": "object"
+    },
+    "AgentCtlWorkspace": {
+      "description": "`agentctl.status` and `agentctl.close` params.",
+      "properties": {
+        "token": {
+          "description": "The calling run's signal token.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "A workspace the caller created."
+        }
+      },
+      "required": [
+        "token",
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "AgentCtlWorkspaceInfo": {
+      "description": "A workspace as an agent sees it.",
+      "properties": {
+        "agent_id": {
+          "description": "Its agent.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "Its branch.",
+          "type": "string"
+        },
+        "files_changed": {
+          "description": "Files changed against its base, when it is open.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "last_message": {
+          "description": "The agent's last message, when it reported one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/DisplayStatus",
+          "description": "Its status."
+        },
+        "title": {
+          "description": "Its task's title.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "title",
+        "agent_id",
+        "branch",
+        "status"
       ],
       "type": "object"
     },
@@ -139,6 +326,10 @@
           "description": "Its name for people.",
           "type": "string"
         },
+        "generic": {
+          "description": "A generic CLI agent from a config (spec 0015). Optional, absent for built in ones.",
+          "type": "boolean"
+        },
         "id": {
           "description": "Its id (`claude`, ...).",
           "type": "string"
@@ -164,6 +355,19 @@
       },
       "required": [
         "agents"
+      ],
+      "type": "object"
+    },
+    "AgentRef": {
+      "description": "Params naming one agent.",
+      "properties": {
+        "agent_id": {
+          "description": "The agent id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_id"
       ],
       "type": "object"
     },
@@ -289,6 +493,23 @@
         "task_id",
         "workspace_ids",
         "run_ids"
+      ],
+      "type": "object"
+    },
+    "AgentUpdateParams": {
+      "description": "`agent.update` params.",
+      "properties": {
+        "agent_id": {
+          "description": "The generic agent (`gen_…`).",
+          "type": "string"
+        },
+        "config": {
+          "description": "Its new config."
+        }
+      },
+      "required": [
+        "agent_id",
+        "config"
       ],
       "type": "object"
     },
@@ -613,6 +834,63 @@
         }
       ]
     },
+    "AttentionReason": {
+      "description": "Why a workspace wants your attention.",
+      "oneOf": [
+        {
+          "const": "waiting_input",
+          "description": "The agent is waiting for input.",
+          "type": "string"
+        },
+        {
+          "const": "approval",
+          "description": "The agent asked for permission.",
+          "type": "string"
+        },
+        {
+          "const": "finished",
+          "description": "The agent finished.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The agent failed.",
+          "type": "string"
+        }
+      ]
+    },
+    "CiCheck": {
+      "description": "One CI check.",
+      "properties": {
+        "conclusion": {
+          "description": "The raw state, when done.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "status": {
+          "description": "`pending`, `pass`, `fail`, `skipping` or `cancel`.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its log or details page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "status"
+      ],
+      "type": "object"
+    },
     "ClientKind": {
       "description": "Which kind of client is connecting.",
       "oneOf": [
@@ -634,6 +912,46 @@
         {
           "const": "signal",
           "description": "`sy-signal`, relaying one agent hook call. It may call only the stable\nmethods and `signal.hook`, and it gets no notifications.",
+          "type": "string"
+        },
+        {
+          "const": "agent",
+          "description": "`sy-mcp`, an agent managing workspaces (spec 0028). It may call only\nthe stable methods and `agentctl.*`, and it gets no notifications.",
+          "type": "string"
+        }
+      ]
+    },
+    "CommentSide": {
+      "description": "Which side of the diff a comment is on.",
+      "oneOf": [
+        {
+          "const": "old",
+          "description": "The base.",
+          "type": "string"
+        },
+        {
+          "const": "new",
+          "description": "The workspace.",
+          "type": "string"
+        }
+      ]
+    },
+    "CommentState": {
+      "description": "A review comment's state.",
+      "oneOf": [
+        {
+          "const": "draft",
+          "description": "Not sent.",
+          "type": "string"
+        },
+        {
+          "const": "sent",
+          "description": "Sent to the agent.",
+          "type": "string"
+        },
+        {
+          "const": "resolved",
+          "description": "Done with.",
           "type": "string"
         }
       ]
@@ -658,6 +976,488 @@
         }
       ]
     },
+    "DevLogLevel": {
+      "description": "A log level `dev.log` may write at.",
+      "oneOf": [
+        {
+          "const": "error",
+          "description": "`ERROR`.",
+          "type": "string"
+        },
+        {
+          "const": "warn",
+          "description": "`WARN`.",
+          "type": "string"
+        },
+        {
+          "const": "info",
+          "description": "`INFO`.",
+          "type": "string"
+        }
+      ]
+    },
+    "DevLogParams": {
+      "description": "`dev.log` params (devtools only): write one line to `engine.log`, through\nthe scrubber, so tests can check redaction end to end.",
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/DevLogLevel",
+          "description": "The level to write at."
+        },
+        "message": {
+          "description": "The message.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "level",
+        "message"
+      ],
+      "type": "object"
+    },
+    "DiagnosticsCounts": {
+      "description": "Row counts from the database, for a diagnostics bundle. Never contents.",
+      "properties": {
+        "archived_projects": {
+          "description": "Archived projects.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "archived_tasks": {
+          "description": "Archived tasks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pending_approvals": {
+          "description": "Approvals still pending.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projects": {
+          "description": "Projects not archived.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Runs per status: every run status, 0 when there are none.",
+          "type": "object"
+        },
+        "tasks": {
+          "description": "Tasks not archived.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workspaces": {
+          "description": "Workspaces.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "projects",
+        "archived_projects",
+        "tasks",
+        "archived_tasks",
+        "workspaces",
+        "runs",
+        "pending_approvals"
+      ],
+      "type": "object"
+    },
+    "DiagnosticsSetting": {
+      "description": "One global setting row, its value cut to 1024 bytes.",
+      "properties": {
+        "key": {
+          "description": "The setting key.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The JSON value (a string with a cut marker when it was over 1024 bytes)."
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object"
+    },
+    "DiagnosticsSnapshot": {
+      "description": "`diagnostics.snapshot` result: facts about the engine for a diagnostics\nbundle. Holds no secret, environment value, prompt or output by construction.",
+      "properties": {
+        "agents": {
+          "description": "What `agent.list` returns (cached detection, no new probe).",
+          "items": {
+            "$ref": "#/$defs/AgentInfo"
+          },
+          "type": "array"
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiagnosticsCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Row counts; `null` when storage isn't `ok`."
+        },
+        "engine_version": {
+          "description": "The engine's build version.",
+          "type": "string"
+        },
+        "live_runs": {
+          "description": "Live runs (as `engine.info.running_agents`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "log_detailed": {
+          "description": "Whether Detailed logging is on in the engine.",
+          "type": "boolean"
+        },
+        "login_env": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoginEnvInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the login environment was found (no values). Absent before the first capture."
+        },
+        "open_file_limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpenFileLimit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The open file limit, or `null` when raising it failed."
+        },
+        "pid": {
+          "description": "The engine's process id.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "protocol": {
+          "$ref": "#/$defs/ProtocolVersion",
+          "description": "The protocol version the engine speaks."
+        },
+        "settings": {
+          "description": "Every global setting (at most 500); `null` when storage isn't `ok`.",
+          "items": {
+            "$ref": "#/$defs/DiagnosticsSetting"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "started_at": {
+          "description": "When the engine started, Unix ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "storage": {
+          "$ref": "#/$defs/StorageInfo",
+          "description": "Local storage health."
+        },
+        "uptime_ms": {
+          "description": "How long it has run, in ms.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "engine_version",
+        "pid",
+        "protocol",
+        "started_at",
+        "uptime_ms",
+        "storage",
+        "log_detailed",
+        "agents",
+        "live_runs"
+      ],
+      "type": "object"
+    },
+    "DiffChange": {
+      "description": "How a file changed in a diff.",
+      "oneOf": [
+        {
+          "const": "added",
+          "description": "New file.",
+          "type": "string"
+        },
+        {
+          "const": "modified",
+          "description": "Edited file.",
+          "type": "string"
+        },
+        {
+          "const": "deleted",
+          "description": "Removed file.",
+          "type": "string"
+        },
+        {
+          "const": "renamed",
+          "description": "Moved (maybe also edited).",
+          "type": "string"
+        }
+      ]
+    },
+    "DiffFile": {
+      "description": "One changed file.",
+      "properties": {
+        "additions": {
+          "description": "Lines added.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "binary": {
+          "description": "Binary: no hunks.",
+          "type": "boolean"
+        },
+        "change": {
+          "$ref": "#/$defs/DiffChange",
+          "description": "How it changed."
+        },
+        "deletions": {
+          "description": "Lines removed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hunks": {
+          "description": "The hunks.",
+          "items": {
+            "$ref": "#/$defs/DiffHunk"
+          },
+          "type": "array"
+        },
+        "old_path": {
+          "description": "Its old path, for a rename.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Its path now (the old path for a deleted file).",
+          "type": "string"
+        },
+        "untracked": {
+          "description": "Not yet tracked by git (a new file the agent made).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "change",
+        "binary",
+        "additions",
+        "deletions",
+        "untracked",
+        "hunks"
+      ],
+      "type": "object"
+    },
+    "DiffHunk": {
+      "description": "One hunk.",
+      "properties": {
+        "header": {
+          "description": "The `@@ … @@` header line.",
+          "type": "string"
+        },
+        "lines": {
+          "description": "The lines.",
+          "items": {
+            "$ref": "#/$defs/DiffLine"
+          },
+          "type": "array"
+        },
+        "new_lines": {
+          "description": "New line count.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "new_start": {
+          "description": "First new line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "old_lines": {
+          "description": "Old line count.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "old_start": {
+          "description": "First old line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "header",
+        "old_start",
+        "old_lines",
+        "new_start",
+        "new_lines",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "DiffLine": {
+      "description": "One diff line.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/DiffLineKind",
+          "description": "Added, removed or context."
+        },
+        "new_no": {
+          "description": "Line number in the new file.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "no_newline": {
+          "description": "The file has no newline after this line.",
+          "type": "boolean"
+        },
+        "old_no": {
+          "description": "Line number in the old file.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "The text, without the leading marker or the newline.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
+      "type": "object"
+    },
+    "DiffLineKind": {
+      "description": "One line of a hunk.",
+      "oneOf": [
+        {
+          "const": "context",
+          "description": "Unchanged.",
+          "type": "string"
+        },
+        {
+          "const": "add",
+          "description": "Added.",
+          "type": "string"
+        },
+        {
+          "const": "del",
+          "description": "Removed.",
+          "type": "string"
+        }
+      ]
+    },
+    "DisplayStatus": {
+      "description": "A workspace's derived status (spec 0002's display status).",
+      "oneOf": [
+        {
+          "const": "queued",
+          "description": "Waiting for a slot.",
+          "type": "string"
+        },
+        {
+          "const": "preparing",
+          "description": "The worktree is being made or set up.",
+          "type": "string"
+        },
+        {
+          "const": "starting",
+          "description": "The agent is starting.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "The agent is working.",
+          "type": "string"
+        },
+        {
+          "const": "waiting_input",
+          "description": "The agent needs you.",
+          "type": "string"
+        },
+        {
+          "const": "finished",
+          "description": "The agent finished.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The agent or its preparation failed.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Stopped by you.",
+          "type": "string"
+        },
+        {
+          "const": "lost",
+          "description": "Interrupted by an engine restart.",
+          "type": "string"
+        },
+        {
+          "const": "idle",
+          "description": "Ready with no agent run.",
+          "type": "string"
+        },
+        {
+          "const": "merged",
+          "description": "Merged into the base branch.",
+          "type": "string"
+        },
+        {
+          "const": "discarded",
+          "description": "Discarded.",
+          "type": "string"
+        },
+        {
+          "const": "paused",
+          "description": "Paused by you.",
+          "type": "string"
+        }
+      ]
+    },
     "Empty": {
       "additionalProperties": false,
       "description": "Params with no fields. Accepts `{}` or an absent `params`.",
@@ -669,6 +1469,13 @@
         "engine_version": {
           "description": "The engine's build version.",
           "type": "string"
+        },
+        "log_detailed": {
+          "description": "Whether Detailed logging is on in this engine (spec 0005, AC-4). It is\nalways off when an engine starts, and never stored. Optional, like `storage`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "login_env": {
           "anyOf": [
@@ -697,6 +1504,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "sandbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent sandbox (spec 0010). Optional, like `storage`."
+        },
         "storage": {
           "anyOf": [
             {
@@ -717,6 +1535,40 @@
       ],
       "type": "object"
     },
+    "EnvDeleteParams": {
+      "description": "`env.delete` params.",
+      "properties": {
+        "name": {
+          "description": "The variable name.",
+          "type": "string"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "The project."
+        }
+      },
+      "required": [
+        "project_id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "EnvListResult": {
+      "description": "`env.list` result.",
+      "properties": {
+        "vars": {
+          "description": "Variables, by name.",
+          "items": {
+            "$ref": "#/$defs/EnvVarInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "vars"
+      ],
+      "type": "object"
+    },
     "EnvRefreshResult": {
       "description": "`env.refresh` result. Detection reruns in the background after it.",
       "properties": {
@@ -727,6 +1579,103 @@
       },
       "required": [
         "login_env"
+      ],
+      "type": "object"
+    },
+    "EnvSetParams": {
+      "description": "`env.set` params.",
+      "properties": {
+        "name": {
+          "description": "The variable name.",
+          "type": "string"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "The project."
+        },
+        "secret": {
+          "default": false,
+          "description": "Keep the value in the OS keychain.",
+          "type": "boolean"
+        },
+        "targets": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EnvTargets"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which runs get it. Default `all`."
+        },
+        "value": {
+          "description": "The value. For a secret that already exists, `null` keeps its value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project_id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "EnvTargets": {
+      "description": "Which runs a variable reaches.",
+      "oneOf": [
+        {
+          "const": "scripts",
+          "description": "Setup and run scripts.",
+          "type": "string"
+        },
+        {
+          "const": "agents",
+          "description": "Agent runs.",
+          "type": "string"
+        },
+        {
+          "const": "all",
+          "description": "Both.",
+          "type": "string"
+        }
+      ]
+    },
+    "EnvVarInfo": {
+      "description": "One project variable. A secret's value is never sent.",
+      "properties": {
+        "name": {
+          "description": "The name.",
+          "type": "string"
+        },
+        "secret": {
+          "description": "The value lives in the OS keychain.",
+          "type": "boolean"
+        },
+        "targets": {
+          "$ref": "#/$defs/EnvTargets",
+          "description": "Which runs get it."
+        },
+        "updated_at": {
+          "description": "Last changed, Unix ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "value": {
+          "description": "The value, for a plain variable only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "secret",
+        "targets",
+        "updated_at"
       ],
       "type": "object"
     },
@@ -2213,6 +3162,111 @@
       ],
       "type": "object"
     },
+    "ExtensionInfo": {
+      "description": "An MCP server or plugin.",
+      "properties": {
+        "config": {
+          "description": "Its config."
+        },
+        "enabled": {
+          "description": "Given to agents.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Its id.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`mcp_server` or `plugin`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "Its project."
+        }
+      },
+      "required": [
+        "id",
+        "project_id",
+        "kind",
+        "name",
+        "config",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "ExtensionListResult": {
+      "description": "`extension.list` result.",
+      "properties": {
+        "extensions": {
+          "description": "Extensions, by kind and name.",
+          "items": {
+            "$ref": "#/$defs/ExtensionInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "extensions"
+      ],
+      "type": "object"
+    },
+    "ExtensionRef": {
+      "description": "Params naming one extension.",
+      "properties": {
+        "extension_id": {
+          "description": "The extension.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "extension_id"
+      ],
+      "type": "object"
+    },
+    "ExtensionSaveParams": {
+      "description": "`extension.save` params.",
+      "properties": {
+        "config": {
+          "description": "Its config."
+        },
+        "enabled": {
+          "description": "Given to agents.",
+          "type": "boolean"
+        },
+        "extension_id": {
+          "description": "The extension to update; a new one when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`mcp_server` or `plugin`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "The project."
+        }
+      },
+      "required": [
+        "project_id",
+        "kind",
+        "name",
+        "config",
+        "enabled"
+      ],
+      "type": "object"
+    },
     "FileChange": {
       "description": "How a file changed in a `file_changed` event.",
       "oneOf": [
@@ -2234,6 +3288,109 @@
         {
           "const": "renamed",
           "description": "A moved file (see `from_path`).",
+          "type": "string"
+        }
+      ]
+    },
+    "GitCheck": {
+      "description": "Whether git is usable.",
+      "properties": {
+        "message": {
+          "description": "What's wrong and how to fix it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ok": {
+          "description": "git runs and is new enough.",
+          "type": "boolean"
+        },
+        "version": {
+          "description": "Its version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
+    "HandoffApp": {
+      "description": "A detected app.",
+      "properties": {
+        "id": {
+          "description": "Its id, such as `vscode`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Its bundle path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "path"
+      ],
+      "type": "object"
+    },
+    "HandoffApps": {
+      "description": "`handoff.apps` result.",
+      "properties": {
+        "editor": {
+          "description": "The chosen editor's id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "editors": {
+          "description": "Detected editors.",
+          "items": {
+            "$ref": "#/$defs/HandoffApp"
+          },
+          "type": "array"
+        },
+        "terminal": {
+          "description": "The chosen terminal's id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "terminals": {
+          "description": "Detected terminals.",
+          "items": {
+            "$ref": "#/$defs/HandoffApp"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "editors",
+        "terminals"
+      ],
+      "type": "object"
+    },
+    "HandoffTarget": {
+      "description": "Where to open a workspace.",
+      "oneOf": [
+        {
+          "const": "editor",
+          "description": "Your editor.",
+          "type": "string"
+        },
+        {
+          "const": "terminal",
+          "description": "A terminal.",
           "type": "string"
         }
       ]
@@ -2283,6 +3440,60 @@
         "engine_version",
         "pid",
         "protocol"
+      ],
+      "type": "object"
+    },
+    "HistorySearchParams": {
+      "description": "`history.search` params.",
+      "properties": {
+        "include_archived": {
+          "default": false,
+          "description": "Include archived tasks.",
+          "type": "boolean"
+        },
+        "limit": {
+          "description": "Most results (default 50, at most 200).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only this project."
+        },
+        "query": {
+          "description": "Words to find; newest tasks when absent or empty.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "HistorySearchResult": {
+      "description": "`history.search` result.",
+      "properties": {
+        "hits": {
+          "description": "Tasks found.",
+          "items": {
+            "$ref": "#/$defs/TaskHitInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "hits"
       ],
       "type": "object"
     },
@@ -2354,6 +3565,45 @@
         }
       ]
     },
+    "HostNavigate": {
+      "description": "`host.navigate` notification: the app host asks the UI to open a workspace.",
+      "properties": {
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace to open."
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "LogSetDetailedParams": {
+      "description": "`log.set_detailed` params.",
+      "properties": {
+        "on": {
+          "description": "Turn Detailed logging on (`debug` for switchyard's own targets) or off\n(back to the start filter).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
+    "LogSetDetailedResult": {
+      "description": "`log.set_detailed` result.",
+      "properties": {
+        "detailed": {
+          "description": "Whether Detailed logging is on now.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "detailed"
+      ],
+      "type": "object"
+    },
     "LoginEnvInfo": {
       "description": "The login environment's state, for `engine.info` and `env.refresh`.",
       "properties": {
@@ -2389,6 +3639,37 @@
         }
       ]
     },
+    "MergeConflictData": {
+      "description": "`MergeConflict` error data.",
+      "properties": {
+        "paths": {
+          "description": "The paths that conflict.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "type": "object"
+    },
+    "MergeStrategy": {
+      "description": "How a workspace merges.",
+      "oneOf": [
+        {
+          "const": "merge",
+          "description": "A merge commit (fast forward never used, so the work stays grouped).",
+          "type": "string"
+        },
+        {
+          "const": "squash",
+          "description": "One squashed commit on the base branch.",
+          "type": "string"
+        }
+      ]
+    },
     "MessageRole": {
       "description": "Who wrote a `message` event.",
       "oneOf": [
@@ -2409,9 +3690,441 @@
         }
       ]
     },
+    "OpenFileLimit": {
+      "anyOf": [
+        {
+          "description": "The soft limit the engine raised itself to.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "$ref": "#/$defs/Unlimited",
+          "description": "No limit at all."
+        }
+      ],
+      "description": "The engine's open file limit: a count, or `\"unlimited\"`."
+    },
+    "PrChanged": {
+      "description": "`pr.changed` notification.",
+      "properties": {
+        "pull_request": {
+          "$ref": "#/$defs/PullRequest",
+          "description": "The pull request as it is now."
+        }
+      },
+      "required": [
+        "pull_request"
+      ],
+      "type": "object"
+    },
+    "PrCreateParams": {
+      "description": "`pr.create` params.",
+      "properties": {
+        "body": {
+          "description": "Description.",
+          "type": "string"
+        },
+        "draft": {
+          "default": false,
+          "description": "Open it as a draft.",
+          "type": "boolean"
+        },
+        "remote": {
+          "description": "The remote it was pushed to; `origin` when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Title.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "title",
+        "body"
+      ],
+      "type": "object"
+    },
+    "PrDraft": {
+      "description": "`pr.draft` result.",
+      "properties": {
+        "body": {
+          "description": "A description, Markdown.",
+          "type": "string"
+        },
+        "source": {
+          "description": "`agent` or `template`.",
+          "type": "string"
+        },
+        "title": {
+          "description": "A title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "body",
+        "source"
+      ],
+      "type": "object"
+    },
+    "PrFixCheckParams": {
+      "description": "`pr.fix_check` params.",
+      "properties": {
+        "check": {
+          "description": "The failing check's name.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "check"
+      ],
+      "type": "object"
+    },
+    "PrPushParams": {
+      "description": "`pr.push` params.",
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true.",
+          "type": "boolean"
+        },
+        "remote": {
+          "description": "The remote; `origin` when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "PrStatus": {
+      "description": "`pr.get` result.",
+      "properties": {
+        "commits_ahead": {
+          "description": "Commits on the branch since the base.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "compare_url": {
+          "description": "The forge's page to open a pull request by hand, when the remote is known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirty": {
+          "description": "Uncommitted changes in the worktree.",
+          "type": "boolean"
+        },
+        "gh_installed": {
+          "description": "`gh` is installed.",
+          "type": "boolean"
+        },
+        "gh_signed_in": {
+          "description": "`gh` is signed in.",
+          "type": "boolean"
+        },
+        "pull_request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullRequest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The pull request, once created."
+        },
+        "remotes": {
+          "description": "The repository's remotes.",
+          "items": {
+            "$ref": "#/$defs/RemoteInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "remotes",
+        "gh_installed",
+        "gh_signed_in",
+        "dirty",
+        "commits_ahead"
+      ],
+      "type": "object"
+    },
+    "Project": {
+      "description": "A project: one local git repository.",
+      "properties": {
+        "archived_at": {
+          "description": "Archive time, when archived.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "base_branch": {
+          "description": "The branch tasks start from and merge into.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "Creation time, Unix ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "The project id."
+        },
+        "name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "repo_path": {
+          "description": "The repository's canonical top level path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "repo_path",
+        "base_branch",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "ProjectAddParams": {
+      "description": "`project.add` params.",
+      "properties": {
+        "base_branch": {
+          "description": "The base branch; detected when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Display name; the folder name when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Any folder inside the repository's work tree.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ProjectBranchesResult": {
+      "description": "`project.branches` result.",
+      "properties": {
+        "branches": {
+          "description": "Local branch names, sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "current": {
+          "description": "The main checkout's current branch, when on one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "branches"
+      ],
+      "type": "object"
+    },
+    "ProjectChanged": {
+      "description": "`project.changed` notification: a project was added, changed or archived.",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/Project",
+          "description": "The project as it is now."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
     "ProjectId": {
       "description": "Identifies a project (one git repository).",
       "type": "string"
+    },
+    "ProjectListParams": {
+      "description": "`project.list` params.",
+      "properties": {
+        "include_archived": {
+          "default": false,
+          "description": "Include archived projects. Default false.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ProjectListResult": {
+      "description": "`project.list` result.",
+      "properties": {
+        "projects": {
+          "description": "Projects, oldest first.",
+          "items": {
+            "$ref": "#/$defs/Project"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "type": "object"
+    },
+    "ProjectRef": {
+      "description": "Params naming one project.",
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "The project."
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "ProjectResult": {
+      "description": "One project, as a result.",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/Project",
+          "description": "The project."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "ProjectSettingSetParams": {
+      "description": "`project.setting_set` params.",
+      "properties": {
+        "key": {
+          "description": "An allowed key, such as `notifications.muted`.",
+          "type": "string"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "The project."
+        },
+        "value": {
+          "description": "The new value; `null` clears it."
+        }
+      },
+      "required": [
+        "project_id",
+        "key",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ProjectSettingsResult": {
+      "description": "`project.settings` result.",
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "The project."
+        },
+        "revision": {
+          "description": "Bumped on every change.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "values": {
+          "additionalProperties": true,
+          "description": "Every setting, by key.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "project_id",
+        "revision",
+        "values"
+      ],
+      "type": "object"
+    },
+    "PromptTemplate": {
+      "description": "A saved prompt.",
+      "properties": {
+        "body": {
+          "description": "The prompt with `{{variables}}`.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Its id.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "Its project."
+        },
+        "updated_at": {
+          "description": "Changed, Unix ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "variables": {
+          "description": "Variable names, in order of first use.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "project_id",
+        "name",
+        "body",
+        "variables",
+        "updated_at"
+      ],
+      "type": "object"
     },
     "ProtocolVersion": {
       "description": "Protocol version. Compatible when the majors match.",
@@ -2435,6 +4148,100 @@
       ],
       "type": "object"
     },
+    "PullRequest": {
+      "description": "A workspace's pull request.",
+      "properties": {
+        "checks": {
+          "description": "Its checks.",
+          "items": {
+            "$ref": "#/$defs/CiCheck"
+          },
+          "type": "array"
+        },
+        "number": {
+          "description": "The forge's number.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "remote": {
+          "description": "The remote.",
+          "type": "string"
+        },
+        "state": {
+          "description": "`open`, `merged` or `closed`.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Title.",
+          "type": "string"
+        },
+        "updated_at": {
+          "description": "Last change, Unix ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "url": {
+          "description": "Its web address.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "Its workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "remote",
+        "number",
+        "url",
+        "title",
+        "state",
+        "checks",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "QueueListResult": {
+      "description": "`queue.list` result.",
+      "properties": {
+        "queued": {
+          "description": "Queued runs, next first.",
+          "items": {
+            "$ref": "#/$defs/QueuedRun"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "queued"
+      ],
+      "type": "object"
+    },
+    "QueuedRun": {
+      "description": "One queued run.",
+      "properties": {
+        "position": {
+          "description": "1 is next.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "run_id": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "Its workspace."
+        }
+      },
+      "required": [
+        "run_id",
+        "workspace_id",
+        "position"
+      ],
+      "type": "object"
+    },
     "RecoverAction": {
       "description": "How `storage.recover` gets back to a working database.",
       "oneOf": [
@@ -2449,6 +4256,233 @@
           "type": "string"
         }
       ]
+    },
+    "RemoteInfo": {
+      "description": "A git remote.",
+      "properties": {
+        "name": {
+          "description": "Its name, such as `origin`.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its fetch URL.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "type": "object"
+    },
+    "ResumeAllResult": {
+      "description": "`workspace.resume_all` result.",
+      "properties": {
+        "failed": {
+          "description": "Workspaces that failed, with why.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "restarted": {
+          "description": "Workspaces restarted fresh (no session to resume).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "resumed": {
+          "description": "Workspaces resumed from their session.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "resumed",
+        "restarted",
+        "failed"
+      ],
+      "type": "object"
+    },
+    "ReviewComment": {
+      "description": "A review comment.",
+      "properties": {
+        "body": {
+          "description": "The text.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "Created, Unix ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "description": "Its id.",
+          "type": "string"
+        },
+        "line_end": {
+          "description": "Last line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line_start": {
+          "description": "First line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "The file.",
+          "type": "string"
+        },
+        "sent_in_run_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run it was sent in."
+        },
+        "side": {
+          "$ref": "#/$defs/CommentSide",
+          "description": "The side."
+        },
+        "state": {
+          "$ref": "#/$defs/CommentState",
+          "description": "Its state."
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "Its workspace."
+        }
+      },
+      "required": [
+        "id",
+        "workspace_id",
+        "path",
+        "line_start",
+        "line_end",
+        "side",
+        "body",
+        "state",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "ReviewCommentAddParams": {
+      "description": "`review.comment_add` params.",
+      "properties": {
+        "body": {
+          "description": "The text.",
+          "type": "string"
+        },
+        "line_end": {
+          "description": "Last line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line_start": {
+          "description": "First line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "The file.",
+          "type": "string"
+        },
+        "quoted": {
+          "default": [],
+          "description": "The lines' text, quoted in the follow up.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "side": {
+          "$ref": "#/$defs/CommentSide",
+          "description": "The side."
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "path",
+        "line_start",
+        "line_end",
+        "side",
+        "body"
+      ],
+      "type": "object"
+    },
+    "ReviewCommentRef": {
+      "description": "Params naming one comment.",
+      "properties": {
+        "comment_id": {
+          "description": "The comment.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "comment_id"
+      ],
+      "type": "object"
+    },
+    "ReviewCommentUpdateParams": {
+      "description": "`review.comment_update` params.",
+      "properties": {
+        "body": {
+          "description": "New text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "comment_id": {
+          "description": "The comment.",
+          "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommentState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "New state."
+        }
+      },
+      "required": [
+        "comment_id"
+      ],
+      "type": "object"
+    },
+    "ReviewCommentsResult": {
+      "description": "`review.comments` result.",
+      "properties": {
+        "comments": {
+          "description": "Comments, oldest first.",
+          "items": {
+            "$ref": "#/$defs/ReviewComment"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "comments"
+      ],
+      "type": "object"
     },
     "RpcErrorObject": {
       "description": "A JSON-RPC error object. Named `RpcErrorObject` in the schema so the TS\n`RpcError` class can keep the short name.",
@@ -2695,6 +4729,19 @@
       ],
       "type": "object"
     },
+    "RunStarted": {
+      "description": "A run that started (or was already running).",
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "type": "object"
+    },
     "RunStatus": {
       "description": "A run's status.",
       "oneOf": [
@@ -2807,6 +4854,248 @@
       },
       "required": [
         "run_id"
+      ],
+      "type": "object"
+    },
+    "RunSummary": {
+      "description": "A run, briefly.",
+      "properties": {
+        "end_reason": {
+          "description": "Why it ended.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ended_at": {
+          "description": "Ended, Unix ms.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "exit_code": {
+          "description": "Exit code, when it exited.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run id."
+        },
+        "input": {
+          "description": "Follow up text, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/RunKind",
+          "description": "What it is."
+        },
+        "log_bytes": {
+          "description": "Bytes of output saved.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "log_state": {
+          "description": "Whether the output is still on disk (`present`, `incomplete`, `trimmed`, `deleted`).",
+          "type": "string"
+        },
+        "queued_at": {
+          "description": "Created, Unix ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "resumable": {
+          "description": "Whether the agent reported a session it can resume.",
+          "type": "boolean"
+        },
+        "resumes_run_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run it resumes, if any."
+        },
+        "script_id": {
+          "description": "The script it runs, for a script run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started_at": {
+          "description": "Started, Unix ms.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RunStatus",
+          "description": "Its status."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "status",
+        "resumable",
+        "queued_at",
+        "log_bytes",
+        "log_state"
+      ],
+      "type": "object"
+    },
+    "SandboxInfo": {
+      "description": "Whether agents run in an OS sandbox here (spec 0010).",
+      "properties": {
+        "available": {
+          "description": "The engine can confine agent processes.",
+          "type": "boolean"
+        },
+        "kind": {
+          "description": "The mechanism, such as `sandbox-exec`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "available"
+      ],
+      "type": "object"
+    },
+    "ScriptInfo": {
+      "description": "One script.",
+      "properties": {
+        "command": {
+          "description": "The command line.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its live run in this workspace, if running."
+        },
+        "source": {
+          "$ref": "#/$defs/ScriptSource",
+          "description": "Where it is defined."
+        }
+      },
+      "required": [
+        "name",
+        "command",
+        "source"
+      ],
+      "type": "object"
+    },
+    "ScriptSource": {
+      "description": "Where a script is defined.",
+      "oneOf": [
+        {
+          "const": "settings",
+          "description": "Project settings.",
+          "type": "string"
+        },
+        {
+          "const": "repo",
+          "description": "The repository's `.switchyard/config.json`.",
+          "type": "string"
+        }
+      ]
+    },
+    "ScriptsResult": {
+      "description": "`workspace.scripts` and `project.scripts` result.",
+      "properties": {
+        "run": {
+          "description": "Run scripts.",
+          "items": {
+            "$ref": "#/$defs/ScriptInfo"
+          },
+          "type": "array"
+        },
+        "setup": {
+          "description": "Setup scripts, in order.",
+          "items": {
+            "$ref": "#/$defs/ScriptInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "setup",
+        "run"
+      ],
+      "type": "object"
+    },
+    "SettingGetParams": {
+      "description": "`setting.get` params.",
+      "properties": {
+        "key": {
+          "description": "An allowed key, such as `ui.theme`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "SettingSetParams": {
+      "description": "`setting.set` params.",
+      "properties": {
+        "key": {
+          "description": "An allowed key, such as `ui.theme`.",
+          "type": "string"
+        },
+        "value": {
+          "description": "Its new JSON value. `null` clears it."
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object"
+    },
+    "SettingValue": {
+      "description": "A global setting: `setting.get` and `setting.set` results, and the\n`setting.changed` notification.",
+      "properties": {
+        "key": {
+          "description": "The key.",
+          "type": "string"
+        },
+        "value": {
+          "default": null,
+          "description": "Its JSON value; `null` when unset."
+        }
+      },
+      "required": [
+        "key"
       ],
       "type": "object"
     },
@@ -2995,13 +5284,1160 @@
         }
       ]
     },
+    "SystemCheck": {
+      "description": "`system.check` result.",
+      "properties": {
+        "git": {
+          "$ref": "#/$defs/GitCheck",
+          "description": "git."
+        },
+        "login_env": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoginEnvInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The login environment, once captured."
+        },
+        "sandbox": {
+          "$ref": "#/$defs/SandboxInfo",
+          "description": "The agent sandbox."
+        }
+      },
+      "required": [
+        "git",
+        "sandbox"
+      ],
+      "type": "object"
+    },
+    "Task": {
+      "description": "A task: a prompt worked on in one or more workspaces.",
+      "properties": {
+        "archived_at": {
+          "description": "Archive time, when archived.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "base_ref": {
+          "description": "The git ref its workspaces branched from.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "Creation time, Unix ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task id."
+        },
+        "parent_task_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The task this one continues, if any."
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "Its project."
+        },
+        "prompt": {
+          "description": "The prompt.",
+          "type": "string"
+        },
+        "template_id": {
+          "description": "The prompt template it was started from, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Short title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "project_id",
+        "title",
+        "prompt",
+        "base_ref",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "TaskAgent": {
+      "description": "One agent for a new task.",
+      "properties": {
+        "agent_id": {
+          "description": "The agent adapter id, such as `claude`.",
+          "type": "string"
+        },
+        "options": {
+          "description": "The agent's options, such as `{ \"model\": \"opus\" }`."
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "type": "object"
+    },
+    "TaskCreateParams": {
+      "description": "`task.create` params.",
+      "properties": {
+        "agents": {
+          "description": "One workspace per agent: 1 to 8.",
+          "items": {
+            "$ref": "#/$defs/TaskAgent"
+          },
+          "type": "array"
+        },
+        "base_ref": {
+          "description": "The ref to branch from; the project's base branch when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent_task_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The task this one continues (a CI failure handed back, for example)."
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "The project."
+        },
+        "prompt": {
+          "description": "The prompt every agent gets.",
+          "type": "string"
+        },
+        "template_id": {
+          "description": "The prompt template used, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Short title; the prompt's first line when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project_id",
+        "prompt",
+        "agents"
+      ],
+      "type": "object"
+    },
+    "TaskCreateResult": {
+      "description": "`task.create` result.",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/Task",
+          "description": "The new task."
+        },
+        "workspaces": {
+          "description": "Its workspaces, in `preparing`.",
+          "items": {
+            "$ref": "#/$defs/Workspace"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "task",
+        "workspaces"
+      ],
+      "type": "object"
+    },
+    "TaskDeleteParams": {
+      "description": "`task.delete` params.",
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true.",
+          "type": "boolean"
+        },
+        "task_id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task."
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "type": "object"
+    },
+    "TaskHitInfo": {
+      "description": "One task found.",
+      "properties": {
+        "open_workspaces": {
+          "description": "Those still open.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project_name": {
+          "description": "Its project's name.",
+          "type": "string"
+        },
+        "snippet": {
+          "description": "Text around the match, with `[` and `]` around matched words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "$ref": "#/$defs/Task",
+          "description": "The task."
+        },
+        "workspaces": {
+          "description": "Its workspaces.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task",
+        "project_name",
+        "workspaces",
+        "open_workspaces"
+      ],
+      "type": "object"
+    },
     "TaskId": {
       "description": "Identifies a task (the intent: a prompt worked on in one or more workspaces).",
       "type": "string"
     },
+    "TaskRef": {
+      "description": "Params naming one task.",
+      "properties": {
+        "task_id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task."
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "type": "object"
+    },
+    "TemplateListParams": {
+      "description": "`template.list` params.",
+      "properties": {
+        "project_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only this project; every project when absent."
+        }
+      },
+      "type": "object"
+    },
+    "TemplateListResult": {
+      "description": "`template.list` result.",
+      "properties": {
+        "templates": {
+          "description": "Templates, by name.",
+          "items": {
+            "$ref": "#/$defs/PromptTemplate"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "templates"
+      ],
+      "type": "object"
+    },
+    "TemplateRef": {
+      "description": "Params naming one template.",
+      "properties": {
+        "template_id": {
+          "description": "The template.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "template_id"
+      ],
+      "type": "object"
+    },
+    "TemplateSaveParams": {
+      "description": "`template.save` params.",
+      "properties": {
+        "body": {
+          "description": "The prompt.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "The project."
+        },
+        "template_id": {
+          "description": "The template to update; a new one when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project_id",
+        "name",
+        "body"
+      ],
+      "type": "object"
+    },
+    "Unlimited": {
+      "description": "`\"unlimited\"`, for an open file limit with no ceiling.",
+      "oneOf": [
+        {
+          "const": "unlimited",
+          "description": "No limit.",
+          "type": "string"
+        }
+      ]
+    },
+    "UsageGroupBy": {
+      "description": "How usage totals are grouped.",
+      "oneOf": [
+        {
+          "const": "task",
+          "description": "Per task.",
+          "type": "string"
+        },
+        {
+          "const": "agent",
+          "description": "Per agent.",
+          "type": "string"
+        },
+        {
+          "const": "project",
+          "description": "Per project.",
+          "type": "string"
+        },
+        {
+          "const": "workspace",
+          "description": "Per workspace.",
+          "type": "string"
+        }
+      ]
+    },
+    "UsageParams": {
+      "description": "`usage.summary` params.",
+      "properties": {
+        "group_by": {
+          "$ref": "#/$defs/UsageGroupBy",
+          "description": "How to group."
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only this project."
+        },
+        "since": {
+          "description": "Only runs queued at or after this time, Unix ms.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "workspace_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkspaceId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only this workspace."
+        }
+      },
+      "required": [
+        "group_by"
+      ],
+      "type": "object"
+    },
+    "UsageResult": {
+      "description": "`usage.summary` result.",
+      "properties": {
+        "rows": {
+          "description": "Groups, costliest first.",
+          "items": {
+            "$ref": "#/$defs/UsageRowInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "type": "object"
+    },
+    "UsageRowInfo": {
+      "description": "One group's totals. A token or cost field is absent when no run in the\ngroup reported it: unknown, never guessed.",
+      "properties": {
+        "cache_read_tokens": {
+          "description": "Cache read tokens.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cache_write_tokens": {
+          "description": "Cache write tokens.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost_micros": {
+          "description": "Cost in millionths of `currency`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "currency": {
+          "description": "ISO 4217 currency.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration_ms": {
+          "description": "Total running time, ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "input_tokens": {
+          "description": "Input tokens.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "The group's id.",
+          "type": "string"
+        },
+        "label": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "output_tokens": {
+          "description": "Output tokens.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reported_runs": {
+          "description": "Runs whose agent reported usage.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "description": "Agent runs counted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "runs",
+        "reported_runs",
+        "duration_ms"
+      ],
+      "type": "object"
+    },
+    "Workspace": {
+      "description": "A workspace with what the board shows about it.",
+      "properties": {
+        "agent_id": {
+          "description": "The agent adapter id.",
+          "type": "string"
+        },
+        "agent_options": {
+          "description": "The agent's options."
+        },
+        "attention_at": {
+          "description": "When it last needed you and you haven't looked since (feature 10).",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "base_commit": {
+          "description": "The commit the branch started from (empty while preparing).",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The git branch.",
+          "type": "string"
+        },
+        "ci": {
+          "description": "Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "closed_at": {
+          "description": "Closed (merged or discarded), Unix ms.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "created_at": {
+          "description": "Created, Unix ms.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "created_by_workspace": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkspaceId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The workspace whose agent created it, when an agent did (spec 0028)."
+        },
+        "error": {
+          "description": "Why preparation failed, when it did.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace id."
+        },
+        "latest_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The newest agent run."
+        },
+        "live_run_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The newest live run of any kind (agent or script), for attaching."
+        },
+        "merged_commit": {
+          "description": "The merge commit, once merged.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkspaceOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Comparison result."
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "Its project."
+        },
+        "siblings": {
+          "description": "How many workspaces its task has (2 or more is a comparison).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/WorkspaceState",
+          "description": "Lifecycle state."
+        },
+        "status": {
+          "$ref": "#/$defs/DisplayStatus",
+          "description": "The derived status."
+        },
+        "task_id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "Its task."
+        },
+        "title": {
+          "description": "The task's title.",
+          "type": "string"
+        },
+        "worktree_path": {
+          "description": "The worktree's path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "task_id",
+        "project_id",
+        "title",
+        "agent_id",
+        "agent_options",
+        "branch",
+        "worktree_path",
+        "base_commit",
+        "state",
+        "status",
+        "siblings",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "WorkspaceAttention": {
+      "description": "`workspace.attention` notification: a workspace needs you (sent unless muted).",
+      "properties": {
+        "agent_id": {
+          "description": "The agent adapter id.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "One line of detail (an approval's summary, for example).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "Its project."
+        },
+        "project_name": {
+          "description": "The project's name.",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/AttentionReason",
+          "description": "Why."
+        },
+        "title": {
+          "description": "The task title.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "project_id",
+        "title",
+        "project_name",
+        "agent_id",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "WorkspaceCommitParams": {
+      "description": "`workspace.commit` params.",
+      "properties": {
+        "message": {
+          "description": "The commit message.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "WorkspaceCommitResult": {
+      "description": "`workspace.commit` result.",
+      "properties": {
+        "committed": {
+          "description": "Anything was committed.",
+          "type": "boolean"
+        },
+        "head": {
+          "description": "The branch head after.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "committed",
+        "head"
+      ],
+      "type": "object"
+    },
+    "WorkspaceDetail": {
+      "description": "`workspace.get` result.",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/Project",
+          "description": "Its project."
+        },
+        "runs": {
+          "description": "Every run, oldest first.",
+          "items": {
+            "$ref": "#/$defs/RunSummary"
+          },
+          "type": "array"
+        },
+        "task": {
+          "$ref": "#/$defs/Task",
+          "description": "Its task."
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace",
+        "task",
+        "project",
+        "runs"
+      ],
+      "type": "object"
+    },
+    "WorkspaceDiff": {
+      "description": "`workspace.diff` result.",
+      "properties": {
+        "base_commit": {
+          "description": "The commit compared against.",
+          "type": "string"
+        },
+        "commits_ahead": {
+          "description": "Commits on the branch since the base.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "Changed files, by path.",
+          "items": {
+            "$ref": "#/$defs/DiffFile"
+          },
+          "type": "array"
+        },
+        "head_commit": {
+          "description": "The branch's newest commit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "truncated": {
+          "description": "The diff was over the size or file cap and was cut.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "base_commit",
+        "commits_ahead",
+        "files",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "WorkspaceDiscardParams": {
+      "description": "`workspace.discard` params.",
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true.",
+          "type": "boolean"
+        },
+        "delete_branch": {
+          "description": "Delete the branch too. Default true.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "WorkspaceFile": {
+      "description": "`workspace.file_read` result.",
+      "properties": {
+        "content": {
+          "description": "Its text.",
+          "type": "string"
+        },
+        "hash": {
+          "description": "Its content hash; pass it back to `workspace.file_write`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "content",
+        "hash"
+      ],
+      "type": "object"
+    },
+    "WorkspaceFileParams": {
+      "description": "`workspace.file_read` params.",
+      "properties": {
+        "path": {
+          "description": "A path relative to the worktree.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "path"
+      ],
+      "type": "object"
+    },
+    "WorkspaceFileWriteParams": {
+      "description": "`workspace.file_write` params.",
+      "properties": {
+        "content": {
+          "description": "The new text.",
+          "type": "string"
+        },
+        "expected_hash": {
+          "description": "The hash `workspace.file_read` gave (empty for a new file).",
+          "type": "string"
+        },
+        "path": {
+          "description": "A path relative to the worktree.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "path",
+        "content",
+        "expected_hash"
+      ],
+      "type": "object"
+    },
+    "WorkspaceFollowUpParams": {
+      "description": "`workspace.follow_up` params.",
+      "properties": {
+        "text": {
+          "description": "What to tell the agent.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "WorkspaceFollowUpResult": {
+      "description": "`workspace.follow_up` result.",
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run that got it: the live one, or a new resumed one."
+        },
+        "started": {
+          "description": "A new run was started.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "run_id",
+        "started"
+      ],
+      "type": "object"
+    },
+    "WorkspaceHunkParams": {
+      "description": "`workspace.hunk` params: reject a hunk, or some of its lines.",
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/DiffChange",
+          "description": "How the file changed."
+        },
+        "confirm": {
+          "default": false,
+          "description": "Must be true.",
+          "type": "boolean"
+        },
+        "hunk": {
+          "$ref": "#/$defs/DiffHunk",
+          "description": "The hunk as `workspace.diff` returned it."
+        },
+        "lines": {
+          "description": "Only these line indexes; the whole hunk when absent.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "old_path": {
+          "description": "Its old path, for a rename.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The file's path now.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "path",
+        "change",
+        "hunk"
+      ],
+      "type": "object"
+    },
     "WorkspaceId": {
       "description": "Identifies a workspace (one worktree, branch and agent working on a task).",
       "type": "string"
+    },
+    "WorkspaceListParams": {
+      "description": "`workspace.list` params.",
+      "properties": {
+        "include_closed": {
+          "default": false,
+          "description": "Include merged and discarded workspaces. Default false.",
+          "type": "boolean"
+        },
+        "limit": {
+          "description": "Most rows (default and cap 500).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only this project."
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only this task."
+        }
+      },
+      "type": "object"
+    },
+    "WorkspaceListResult": {
+      "description": "`workspace.list` result.",
+      "properties": {
+        "workspaces": {
+          "description": "Newest first.",
+          "items": {
+            "$ref": "#/$defs/Workspace"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "workspaces"
+      ],
+      "type": "object"
+    },
+    "WorkspaceMergeParams": {
+      "description": "`workspace.merge` params.",
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true.",
+          "type": "boolean"
+        },
+        "delete_branch": {
+          "description": "Delete the branch after merging. Default true.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "The commit message; generated when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strategy": {
+          "$ref": "#/$defs/MergeStrategy",
+          "default": "merge",
+          "description": "Merge commit or squash. Default merge."
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "WorkspaceMergeResult": {
+      "description": "`workspace.merge` result.",
+      "properties": {
+        "commit": {
+          "description": "The new commit on the base branch.",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The workspace, now merged."
+        }
+      },
+      "required": [
+        "workspace",
+        "commit"
+      ],
+      "type": "object"
+    },
+    "WorkspaceOpenParams": {
+      "description": "`workspace.open` params.",
+      "properties": {
+        "app": {
+          "description": "A detected app's id; the chosen one when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/HandoffTarget",
+          "description": "Editor or terminal."
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "target"
+      ],
+      "type": "object"
     },
     "WorkspaceOutcome": {
       "description": "A workspace's result in a comparison.",
@@ -3017,6 +6453,98 @@
           "type": "string"
         }
       ]
+    },
+    "WorkspacePickWinnerParams": {
+      "description": "`workspace.pick_winner` params.",
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true.",
+          "type": "boolean"
+        },
+        "strategy": {
+          "$ref": "#/$defs/MergeStrategy",
+          "default": "merge",
+          "description": "Merge commit or squash. Default merge."
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The winning workspace."
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "WorkspacePickWinnerResult": {
+      "description": "`workspace.pick_winner` result.",
+      "properties": {
+        "commit": {
+          "description": "The new commit on the base branch.",
+          "type": "string"
+        },
+        "discarded": {
+          "description": "How many other workspaces were discarded.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The winner, now merged."
+        }
+      },
+      "required": [
+        "workspace",
+        "commit",
+        "discarded"
+      ],
+      "type": "object"
+    },
+    "WorkspaceRef": {
+      "description": "Params naming one workspace.",
+      "properties": {
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "type": "object"
+    },
+    "WorkspaceResult": {
+      "description": "`workspace.changed` notification and single workspace results.",
+      "properties": {
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The workspace as it is now."
+        }
+      },
+      "required": [
+        "workspace"
+      ],
+      "type": "object"
+    },
+    "WorkspaceRunScriptParams": {
+      "description": "`workspace.run_script` params.",
+      "properties": {
+        "name": {
+          "description": "The run script's name.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/WorkspaceId",
+          "description": "The workspace."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "name"
+      ],
+      "type": "object"
     },
     "WorkspaceState": {
       "description": "A workspace's lifecycle state.",
@@ -3054,9 +6582,13 @@
     "ApprovalNotFound": -32070,
     "ApprovalNotPending": -32071,
     "BackupMissing": -32052,
+    "BaseDirty": -32034,
+    "BaseMoved": -32036,
+    "ConfirmRequired": -32035,
     "EngineDraining": -32010,
     "EngineShuttingDown": -32011,
     "EngineUnavailable": -32090,
+    "GitFailed": -32023,
     "HelloRequired": -32000,
     "IncompatibleProtocol": -32001,
     "InputBusy": -32042,
@@ -3064,9 +6596,13 @@
     "InternalError": -32603,
     "InvalidParams": -32602,
     "InvalidRequest": -32600,
+    "MergeConflict": -32033,
     "MethodNotFound": -32601,
+    "NotAGitRepo": -32021,
     "NotAllowedForClient": -32002,
     "ParseError": -32700,
+    "ProjectExists": -32022,
+    "ProjectNotFound": -32020,
     "RequestAbandoned": -32091,
     "RunLogUnavailable": -32043,
     "RunNotFound": -32040,
@@ -3075,7 +6611,11 @@
     "SignalRateLimited": -32082,
     "SignalTokenUnknown": -32080,
     "StorageRecoverNotNeeded": -32051,
-    "StorageUnavailable": -32050
+    "StorageUnavailable": -32050,
+    "TaskNotFound": -32030,
+    "WorkspaceClosed": -32032,
+    "WorkspaceNotFound": -32031,
+    "WorkspaceNotReady": -32037
   },
   "x-limits": {
     "client_queue_bytes": 8388608,
@@ -3303,16 +6843,700 @@
     },
     {
       "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "diagnostics.snapshot",
+      "params": "Empty",
+      "result": "DiagnosticsSnapshot",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "log.set_detailed",
+      "params": "LogSetDetailedParams",
+      "result": "LogSetDetailedResult",
+      "stable": false
+    },
+    {
+      "dev_only": true,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "dev.log",
+      "params": "DevLogParams",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
       "direction": "host_to_client",
       "kind": "notification",
       "name": "host.connection",
       "params": "HostConnection",
       "result": null,
       "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "setting.get",
+      "params": "SettingGetParams",
+      "result": "SettingValue",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "setting.set",
+      "params": "SettingSetParams",
+      "result": "SettingValue",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "engine_to_client",
+      "kind": "notification",
+      "name": "setting.changed",
+      "params": "SettingValue",
+      "result": null,
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "project.add",
+      "params": "ProjectAddParams",
+      "result": "ProjectResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "project.list",
+      "params": "ProjectListParams",
+      "result": "ProjectListResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "project.archive",
+      "params": "ProjectRef",
+      "result": "ProjectResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "project.branches",
+      "params": "ProjectRef",
+      "result": "ProjectBranchesResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "engine_to_client",
+      "kind": "notification",
+      "name": "project.changed",
+      "params": "ProjectChanged",
+      "result": null,
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "task.create",
+      "params": "TaskCreateParams",
+      "result": "TaskCreateResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.list",
+      "params": "WorkspaceListParams",
+      "result": "WorkspaceListResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.get",
+      "params": "WorkspaceRef",
+      "result": "WorkspaceDetail",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.diff",
+      "params": "WorkspaceRef",
+      "result": "WorkspaceDiff",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.merge",
+      "params": "WorkspaceMergeParams",
+      "result": "WorkspaceMergeResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.discard",
+      "params": "WorkspaceDiscardParams",
+      "result": "WorkspaceResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.follow_up",
+      "params": "WorkspaceFollowUpParams",
+      "result": "WorkspaceFollowUpResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "engine_to_client",
+      "kind": "notification",
+      "name": "workspace.changed",
+      "params": "WorkspaceResult",
+      "result": null,
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "engine_to_client",
+      "kind": "notification",
+      "name": "workspace.attention",
+      "params": "WorkspaceAttention",
+      "result": null,
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.mark_seen",
+      "params": "WorkspaceRef",
+      "result": "WorkspaceResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "project.settings",
+      "params": "ProjectRef",
+      "result": "ProjectSettingsResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "project.setting_set",
+      "params": "ProjectSettingSetParams",
+      "result": "ProjectSettingsResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "host_to_client",
+      "kind": "notification",
+      "name": "host.navigate",
+      "params": "HostNavigate",
+      "result": null,
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.scripts",
+      "params": "WorkspaceRef",
+      "result": "ScriptsResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.run_script",
+      "params": "WorkspaceRunScriptParams",
+      "result": "RunStarted",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "project.scripts",
+      "params": "ProjectRef",
+      "result": "ScriptsResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "env.list",
+      "params": "ProjectRef",
+      "result": "EnvListResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "env.set",
+      "params": "EnvSetParams",
+      "result": "EnvListResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "env.delete",
+      "params": "EnvDeleteParams",
+      "result": "EnvListResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "agent.add",
+      "params": "AgentAddParams",
+      "result": "AgentConfigResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "agent.update",
+      "params": "AgentUpdateParams",
+      "result": "AgentConfigResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "agent.remove",
+      "params": "AgentRef",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "agent.config",
+      "params": "AgentRef",
+      "result": "AgentConfigResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "system.check",
+      "params": "Empty",
+      "result": "SystemCheck",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.hunk",
+      "params": "WorkspaceHunkParams",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.file_read",
+      "params": "WorkspaceFileParams",
+      "result": "WorkspaceFile",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.file_write",
+      "params": "WorkspaceFileWriteParams",
+      "result": "WorkspaceFile",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "review.comments",
+      "params": "WorkspaceRef",
+      "result": "ReviewCommentsResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "review.comment_add",
+      "params": "ReviewCommentAddParams",
+      "result": "ReviewComment",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "review.comment_update",
+      "params": "ReviewCommentUpdateParams",
+      "result": "ReviewComment",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "review.comment_delete",
+      "params": "ReviewCommentRef",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "review.send",
+      "params": "WorkspaceRef",
+      "result": "WorkspaceFollowUpResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "handoff.apps",
+      "params": "Empty",
+      "result": "HandoffApps",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.open",
+      "params": "WorkspaceOpenParams",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.pick_winner",
+      "params": "WorkspacePickWinnerParams",
+      "result": "WorkspacePickWinnerResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.resume",
+      "params": "WorkspaceRef",
+      "result": "RunStarted",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.restart",
+      "params": "WorkspaceRef",
+      "result": "RunStarted",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.resume_all",
+      "params": "Empty",
+      "result": "ResumeAllResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "queue.list",
+      "params": "Empty",
+      "result": "QueueListResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "usage.summary",
+      "params": "UsageParams",
+      "result": "UsageResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.commit",
+      "params": "WorkspaceCommitParams",
+      "result": "WorkspaceCommitResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "pr.get",
+      "params": "WorkspaceRef",
+      "result": "PrStatus",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "pr.draft",
+      "params": "WorkspaceRef",
+      "result": "PrDraft",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "pr.push",
+      "params": "PrPushParams",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "pr.create",
+      "params": "PrCreateParams",
+      "result": "PrStatus",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "pr.refresh",
+      "params": "WorkspaceRef",
+      "result": "PrStatus",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "pr.fix_check",
+      "params": "PrFixCheckParams",
+      "result": "WorkspaceFollowUpResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "engine_to_client",
+      "kind": "notification",
+      "name": "pr.changed",
+      "params": "PrChanged",
+      "result": null,
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "history.search",
+      "params": "HistorySearchParams",
+      "result": "HistorySearchResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "task.archive",
+      "params": "TaskRef",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "task.unarchive",
+      "params": "TaskRef",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "task.delete",
+      "params": "TaskDeleteParams",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.pause",
+      "params": "WorkspaceRef",
+      "result": "WorkspaceResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.unpause",
+      "params": "WorkspaceRef",
+      "result": "WorkspaceResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "template.list",
+      "params": "TemplateListParams",
+      "result": "TemplateListResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "template.save",
+      "params": "TemplateSaveParams",
+      "result": "PromptTemplate",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "template.delete",
+      "params": "TemplateRef",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "extension.list",
+      "params": "ProjectRef",
+      "result": "ExtensionListResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "extension.save",
+      "params": "ExtensionSaveParams",
+      "result": "ExtensionInfo",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "extension.delete",
+      "params": "ExtensionRef",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "agentctl.create",
+      "params": "AgentCtlCreateParams",
+      "result": "AgentCtlWorkspaceInfo",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "agentctl.list",
+      "params": "AgentCtlToken",
+      "result": "AgentCtlList",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "agentctl.status",
+      "params": "AgentCtlWorkspace",
+      "result": "AgentCtlWorkspaceInfo",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "agentctl.follow_up",
+      "params": "AgentCtlFollowUp",
+      "result": "WorkspaceFollowUpResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "agentctl.close",
+      "params": "AgentCtlWorkspace",
+      "result": "AgentCtlWorkspaceInfo",
+      "stable": false
     }
   ],
   "x-protocol": {
     "major": 1,
-    "minor": 1
+    "minor": 2
   }
 }

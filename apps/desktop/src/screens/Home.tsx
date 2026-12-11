@@ -1,7 +1,10 @@
 import type { HostConnection } from "@switchyard/protocol";
 import { canRestartEngine, restartEngine } from "../engine/client.ts";
 import { useEngineStore } from "../engine/store.ts";
+import { diagnosticsHost } from "../features/diagnostics/host.ts";
+import { openExport } from "../features/diagnostics/store.ts";
 import { strings } from "../strings.ts";
+import { Button } from "../ui/index.ts";
 
 const s = strings.connection;
 
@@ -26,17 +29,23 @@ export function Home() {
   const info = useEngineStore((state) => state.info);
   const hello = connection?.hello;
   const canAct = connection?.state === "stopped" || connection?.state === "failed";
+  const canExport = canAct && diagnosticsHost() !== null;
 
   return (
-    <section className="panel" aria-labelledby="engine-heading">
+    <section
+      className="sy-card sy-stack"
+      style={{ padding: "var(--sy-space-4) var(--sy-space-5)" }}
+      aria-labelledby="engine-heading"
+    >
       <h2 id="engine-heading">{s.heading}</h2>
-      <p className={`status status-${connection?.state ?? "connecting"}`} role="status" aria-live="polite">
+      <p className="sy-conn" data-state={connection?.state ?? "connecting"} role="status" aria-live="polite">
+        <span className="sy-conn-dot" aria-hidden="true" />
         {stateLabel(connection)}
       </p>
-      {connection?.message && <p className="message">{connection.message}</p>}
+      {connection?.message && <p className="sy-muted">{connection.message}</p>}
 
       {hello && (
-        <dl className="facts">
+        <dl className="sy-facts">
           <dt>{s.version}</dt>
           <dd data-testid="engine-version">{hello.engine_version}</dd>
           <dt>{s.protocol}</dt>
@@ -56,15 +65,25 @@ export function Home() {
 
       {canAct &&
         (canRestartEngine ? (
-          <button type="button" onClick={() => void restartEngine()}>
+          <Button variant="primary" onClick={() => void restartEngine()}>
             {connection.state === "failed" ? s.retry : s.restart}
-          </button>
+          </Button>
         ) : (
-          <p className="message">{s.restartUnavailable}</p>
+          <p className="sy-muted">{s.restartUnavailable}</p>
         ))}
 
+      {canExport && (
+        <Button
+          onClick={(event) => {
+            openExport(event.currentTarget);
+          }}
+        >
+          {s.exportDiagnostics}
+        </Button>
+      )}
+
       {canAct && connection.logs_dir && (
-        <p className="message">
+        <p className="sy-muted">
           {s.logs}: <code>{connection.logs_dir}</code> (<code>engine.log</code>, <code>engine.stderr.log</code>)
         </p>
       )}

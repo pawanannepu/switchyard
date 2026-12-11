@@ -20,6 +20,7 @@ serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+sy-log.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

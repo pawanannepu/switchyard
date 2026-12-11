@@ -1,0 +1,16 @@
+{
+  "name": "pk",
+  "program": "pk",
+  "args": ["{prompt}"],
+  "prompt": "arg",
+  "version_args": ["--version"],
+  "status": {
+    "waiting": ["> "],
+    "approval": ["(y/n)", "Allow?"],
+    "approve_keys": "y\r",
+    "deny_keys": "n\r",
+    "quiet_ms": 3000
+  },
+  "stop_keys": "\u0003",
+  "success_codes": [0]
+}

@@ -1,0 +1,182 @@
+/* The app shell: sidebar, main area and status bar (spec 0006, AC-9). */
+
+.sy-shell {
+  display: grid;
+  grid-template-columns: var(--sy-sidebar-width) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) var(--sy-statusbar-height);
+  height: 100vh;
+  min-width: 900px;
+}
+
+.sy-sidebar {
+  grid-row: 1 / 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--sy-border);
+  background: var(--sy-surface-sunken);
+}
+
+.sy-sidebar-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-2);
+  height: 44px;
+  padding: 0 var(--sy-space-3) 0 var(--sy-space-4);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.sy-brand {
+  font-size: var(--sy-text-lg);
+  font-weight: var(--sy-weight-bold);
+  letter-spacing: -0.01em;
+}
+
+.sy-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--sy-space-1) var(--sy-space-2);
+}
+
+.sy-nav-link {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-2);
+  height: 28px;
+  padding: 0 var(--sy-space-2);
+  border-radius: var(--sy-radius-md);
+  color: var(--sy-text);
+  text-decoration: none;
+}
+
+.sy-nav-link:hover {
+  background: var(--sy-surface-hover);
+}
+
+.sy-nav-link[data-status="active"] {
+  background: var(--sy-surface-selected);
+  font-weight: var(--sy-weight-medium);
+}
+
+.sy-nav-link svg {
+  color: var(--sy-text-muted);
+}
+
+.sy-nav-count {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--sy-radius-pill);
+  background: var(--sy-status-waiting-bg);
+  color: var(--sy-status-waiting);
+  font-size: var(--sy-text-xs);
+  font-weight: var(--sy-weight-bold);
+  text-align: center;
+}
+
+.sy-sidebar-section {
+  display: flex;
+  align-items: center;
+  padding: var(--sy-space-4) var(--sy-space-3) var(--sy-space-1) var(--sy-space-4);
+}
+
+.sy-sidebar-projects {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+
+.sy-main {
+  grid-row: 1 / 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--sy-bg);
+}
+
+.sy-statusbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-4);
+  padding: 0 var(--sy-space-3);
+  border-top: 1px solid var(--sy-border);
+  background: var(--sy-surface-sunken);
+  color: var(--sy-text-muted);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-statusbar button {
+  height: 20px;
+  font-size: var(--sy-text-sm);
+}
+
+.sy-conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sy-conn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sy-status-queued);
+}
+
+.sy-conn[data-state="connected"] .sy-conn-dot {
+  background: var(--sy-status-finished);
+}
+
+.sy-conn[data-state="stopped"] .sy-conn-dot,
+.sy-conn[data-state="failed"] .sy-conn-dot {
+  background: var(--sy-status-failed);
+}
+
+.sy-conn[data-state="connecting"] .sy-conn-dot,
+.sy-conn[data-state="incompatible"] .sy-conn-dot {
+  background: var(--sy-status-waiting);
+}
+
+/* A screen inside the main area: a header bar then content. */
+.sy-screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.sy-screen-header {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-2);
+  min-height: 44px;
+  padding: var(--sy-space-2) var(--sy-space-4);
+  border-bottom: 1px solid var(--sy-border);
+  background: var(--sy-surface);
+}
+
+.sy-screen-header h1 {
+  font-size: var(--sy-text-lg);
+}
+
+.sy-screen-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sy-space-4);
+}
+
+.sy-screen-body[data-flush="true"] {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.sy-content {
+  max-width: 880px;
+}

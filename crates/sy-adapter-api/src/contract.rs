@@ -302,6 +302,26 @@ pub enum Report {
     Event(AgentEvent),
     /// The agent's own session handle, for resume. The last one wins.
     SessionRef(String),
+    /// Token usage and cost so far for this run, cumulative: the last one
+    /// wins. A field the agent doesn't report stays `None` (spec 0023).
+    Usage(UsageReport),
+}
+
+/// Usage an agent reported for one run, cumulative.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UsageReport {
+    /// Input (prompt) tokens.
+    pub input_tokens: Option<u64>,
+    /// Output (completion) tokens.
+    pub output_tokens: Option<u64>,
+    /// Tokens read from a prompt cache.
+    pub cache_read_tokens: Option<u64>,
+    /// Tokens written to a prompt cache.
+    pub cache_write_tokens: Option<u64>,
+    /// Cost in millionths of `currency`.
+    pub cost_micros: Option<u64>,
+    /// ISO 4217 currency code, such as `USD`.
+    pub currency: Option<String>,
 }
 
 /// The statuses an adapter reports. The engine owns the rest.

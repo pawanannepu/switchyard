@@ -6,9 +6,11 @@ use serde_json::Value;
 use sy_core::ids::ProjectId;
 use sy_core::model::{Actor, JsonValue};
 use sy_core::ports::StoreError;
+use sy_core::tasks::InitProject;
 use sy_protocol::{
-    ErrorCode, ProjectAddParams, ProjectBranchesResult, ProjectListParams, ProjectListResult,
-    ProjectRef, ProjectResult, ProjectSettingSetParams, ProjectSettingsResult, RpcError,
+    ErrorCode, IgnoreSuggestion, ProjectAddParams, ProjectBranchesResult, ProjectInitPreview,
+    ProjectInspectParams, ProjectInspectResult, ProjectListParams, ProjectListResult, ProjectRef,
+    ProjectResult, ProjectSettingSetParams, ProjectSettingsResult, RpcError,
     is_project_settable_key,
 };
 
@@ -28,11 +30,47 @@ pub async fn add(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError> {
     let stores = stores(engine)?;
     let project = engine
         .tasks
-        .add_project(&stores, &p.path, p.name, p.base_branch)
+        .add_project(
+            &stores,
+            &p.path,
+            p.name,
+            p.base_branch,
+            p.init.map(|i| InitProject {
+                message: i.message,
+                ignore_suggested: i.ignore_suggested,
+            }),
+        )
         .await
         .map_err(task_error)?;
     ok(&ProjectResult {
         project: convert::project(&project),
+    })
+}
+
+pub async fn inspect(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError> {
+    let p: ProjectInspectParams = params(raw)?;
+    let found = engine
+        .tasks
+        .inspect_folder(&p.path)
+        .await
+        .map_err(task_error)?;
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    ok(&ProjectInspectResult {
+        path: found.path,
+        base_branch: found.base_branch,
+        init: found.init.map(|i| ProjectInitPreview {
+            existing_repo: i.existing_repo,
+            files: count(i.files),
+            ignores: i
+                .ignores
+                .into_iter()
+                .map(|s| IgnoreSuggestion {
+                    pattern: s.pattern,
+                    files: count(s.files),
+                })
+                .collect(),
+            nested_repos: i.nested_repos,
+        }),
     })
 }
 

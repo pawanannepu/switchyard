@@ -6,12 +6,13 @@ import react from "@vitejs/plugin-react";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
-export default defineConfig(({ mode }) => ({
+export default defineConfig({
   plugins: [react()],
 
   define: {
-    // The load check screen ships only in dev builds and `pnpm app:build:devtools`.
-    __SWITCHYARD_DEVTOOLS__: JSON.stringify(mode === "development" || process.env.SWITCHYARD_DEVTOOLS === "1"),
+    // The load check (fake agent runs) exists only where this is set: `pnpm dev:devtools`,
+    // `pnpm app:build:devtools` and Playwright. Plain `pnpm dev` shows real data only.
+    __SWITCHYARD_DEVTOOLS__: JSON.stringify(process.env.SWITCHYARD_DEVTOOLS === "1"),
   },
 
   // Tauri: keep Rust errors visible, use a fixed port, don't watch src-tauri.
@@ -33,4 +34,4 @@ export default defineConfig(({ mode }) => ({
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
   },
-}));
+});

@@ -63,7 +63,8 @@ export const agents = {
     agentsHeading: "Your agents",
     agentsNone: "No supported agent is installed yet. Install one (the hint shows how), then Check again.",
     projectHeading: "Add your first project",
-    projectBody: "Pick a folder inside a git repository. Agents work in separate worktrees, never in your checkout.",
+    projectBody:
+      "Pick a project folder. If it isn't a git repository yet, you can initialize one here. Agents work in separate worktrees, never in your checkout.",
     taskHeading: "Start your first task",
     taskBody:
       "Describe a small, concrete change. You'll watch the agent work and review its diff before anything merges.",

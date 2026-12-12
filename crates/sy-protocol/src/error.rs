@@ -92,7 +92,8 @@ error_codes! {
     WorkspaceClosed = -32032,
     /// The merge would conflict; `data.paths` lists the files. Nothing changed.
     MergeConflict = -32033,
-    /// The base branch is checked out with uncommitted changes, so merging there would risk them.
+    /// The base branch is checked out with uncommitted changes that clash with the merge;
+    /// `data.paths` lists the files. Nothing changed.
     BaseDirty = -32034,
     /// A destructive method was called without `confirm: true`.
     ConfirmRequired = -32035,

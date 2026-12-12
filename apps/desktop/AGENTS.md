@@ -25,7 +25,8 @@ The switchyard app: a Tauri 2 window whose Rust host (`src-tauri/`) owns the win
 ## Commands
 
 ```bash
-pnpm dev                                    # builds the devtools engine, then tauri dev
+pnpm dev                                    # builds the real engine, then tauri dev
+pnpm dev:devtools                           # same with the fake agent and Load check, data in /tmp/sy-devtools
 pnpm --filter @switchyard/desktop dev       # Vite only (use the dev bridge)
 pnpm --filter @switchyard/desktop typecheck
 pnpm --filter @switchyard/desktop test      # Vitest units in jsdom (src/**/*.test.tsx)

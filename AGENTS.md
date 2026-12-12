@@ -18,7 +18,8 @@ Tracer Bullet: prove one real thread through every layer first, then thicken one
 
 ```bash
 pnpm install                          # install
-pnpm dev                              # devtools engine + tauri dev
+pnpm dev                              # real engine + tauri dev, on your real data dir
+pnpm dev:devtools                     # adds the fake agent and Load check, data in /tmp/sy-devtools
 cargo build --workspace && pnpm build # build
 cargo test --workspace && pnpm test   # test: Rust over the real socket, then Vitest
 pnpm test:e2e                         # Playwright through sy-devbridge (first: playwright install webkit)

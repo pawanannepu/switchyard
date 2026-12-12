@@ -23,6 +23,7 @@ import {
   toastError,
 } from "../../ui/index.ts";
 import { errorText } from "../work/errors.ts";
+import { INIT_DEFAULTS, InitFields, addLabel, initParams, storeProject, useFolder } from "../work/folderSetup.tsx";
 import { launchableAgents, putWorkspace, useWorkStore } from "../work/store.ts";
 import { DetectionActions, DetectionTable } from "./AgentsScreen.tsx";
 
@@ -70,65 +71,86 @@ function AgentsStep() {
 }
 
 function ProjectStep({ onDone }: { onDone: (projectId: string) => void }) {
+  const p = strings.work.projects;
   const [path, setPath] = useState("");
+  const [init, setInit] = useState(INIT_DEFAULTS);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const add = async (p: string) => {
+  const { state, recheck } = useFolder(path);
+  const folder = state.status === "found" ? state.folder : null;
+  const preview = folder?.init;
+  const pathError = state.status === "failed" ? state.error : null;
+  const canAdd = !busy && (state.status === "found" || (state.status === "failed" && !pathError));
+  const add = async () => {
+    setBusy(true);
+    setError(null);
     try {
-      const { project } = await engine.call("project.add", { path: p });
-      useWorkStore.setState((s) => ({
-        projects: { ...s.projects, [project.id]: project },
-        projectOrder: s.projectOrder.includes(project.id) ? s.projectOrder : [...s.projectOrder, project.id],
-      }));
+      const { project } = await engine.call("project.add", {
+        path: path.trim(),
+        ...(preview ? { init: initParams(init) } : {}),
+      });
+      storeProject(project);
       onDone(project.id);
     } catch (e) {
       const existing = (e as { data?: { project?: { id: string } } }).data?.project;
-      if (existing) onDone(existing.id);
-      else setError(errorText(e));
+      if (existing) {
+        onDone(existing.id);
+        return;
+      }
+      setError(errorText(e));
+      recheck();
+    } finally {
+      setBusy(false);
     }
   };
   return (
-    <div className="sy-stack">
+    <form
+      className="sy-stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (canAdd) void add();
+      }}
+    >
       <p>{t.projectBody}</p>
-      {inTauri ? (
-        <div>
+      <div className="sy-row" style={{ alignItems: "flex-start" }}>
+        <div style={{ flex: 1 }}>
+          <TextField
+            label={p.path}
+            value={path}
+            error={pathError}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => {
+              setPath(e.target.value);
+              setError(null);
+            }}
+          />
+        </div>
+        {inTauri && (
           <Button
-            variant="primary"
             icon={<Icon.Folder />}
+            style={{ marginTop: 22 }}
             onClick={() => {
-              void pickFolder(strings.work.projects.addTitle).then((p) => {
-                if (p) void add(p);
+              void pickFolder(p.addTitle).then((chosen) => {
+                if (!chosen) return;
+                setPath(chosen);
+                setError(null);
               });
             }}
           >
-            {strings.work.projects.choose}
+            {p.choose}
           </Button>
-        </div>
-      ) : (
-        <form
-          className="sy-row"
-          style={{ alignItems: "flex-end" }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (path.trim()) void add(path.trim());
-          }}
-        >
-          <div style={{ flex: 1 }}>
-            <TextField
-              label={strings.work.projects.path}
-              value={path}
-              spellCheck={false}
-              onChange={(e) => {
-                setPath(e.target.value);
-              }}
-            />
-          </div>
-          <Button type="submit" variant="primary">
-            {strings.work.projects.add}
-          </Button>
-        </form>
-      )}
+        )}
+      </div>
+      {state.status === "checking" && <Spinner label={p.checking} />}
+      {folder && preview && <InitFields path={folder.path} preview={preview} choice={init} onChange={setInit} />}
       {error && <Banner tone="danger">{error}</Banner>}
-    </div>
+      <div>
+        <Button type="submit" variant="primary" disabled={!canAdd}>
+          {addLabel(preview)}
+        </Button>
+      </div>
+    </form>
   );
 }
 

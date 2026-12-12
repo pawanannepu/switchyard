@@ -87,7 +87,7 @@ pub struct Project {
 /// `project.add` params.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProjectAddParams {
-    /// Any folder inside the repository's work tree.
+    /// Any folder inside the repository's work tree, or a plain folder with `init`.
     pub path: String,
     /// Display name; the folder name when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +95,64 @@ pub struct ProjectAddParams {
     /// The base branch; detected when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_branch: Option<String>,
+    /// When the folder isn't in a git repository, or is one with no commits,
+    /// make its first commit from its files, on `base_branch`. Ignored for a
+    /// repository that has commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub init: Option<ProjectInit>,
+}
+
+/// How to make a folder's first commit, initializing git there if needed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectInit {
+    /// The first commit's message; `Initial commit` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Add the patterns `project.inspect` suggests to `.gitignore` first.
+    #[serde(default)]
+    pub ignore_suggested: bool,
+}
+
+/// `project.inspect` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectInspectParams {
+    /// The folder, as an absolute path.
+    pub path: String,
+}
+
+/// `project.inspect` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectInspectResult {
+    /// The repository's top level folder, or the plain folder.
+    pub path: String,
+    /// The base branch `project.add` uses when none is given.
+    pub base_branch: String,
+    /// What a first commit would hold; absent when the repository has commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub init: Option<ProjectInitPreview>,
+}
+
+/// What a folder's first commit would hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectInitPreview {
+    /// The folder is a git repository already; only a first commit is missing.
+    pub existing_repo: bool,
+    /// Files found, counting the ones `ignores` would leave out.
+    pub files: u32,
+    /// Patterns worth adding to `.gitignore`: installed packages, build
+    /// output and `.env` files that are really there.
+    pub ignores: Vec<IgnoreSuggestion>,
+    /// Folders that are git repositories themselves. They are never committed.
+    pub nested_repos: Vec<String>,
+}
+
+/// One suggested `.gitignore` line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IgnoreSuggestion {
+    /// The pattern.
+    pub pattern: String,
+    /// How many files it leaves out.
+    pub files: u32,
 }
 
 /// One project, as a result.
@@ -1555,6 +1613,11 @@ pub(crate) fn register(generator: &mut schemars::SchemaGenerator) {
     generator.subschema_for::<SettingSetParams>();
     generator.subschema_for::<Project>();
     generator.subschema_for::<ProjectAddParams>();
+    generator.subschema_for::<ProjectInit>();
+    generator.subschema_for::<ProjectInspectParams>();
+    generator.subschema_for::<ProjectInspectResult>();
+    generator.subschema_for::<ProjectInitPreview>();
+    generator.subschema_for::<IgnoreSuggestion>();
     generator.subschema_for::<ProjectResult>();
     generator.subschema_for::<ProjectListParams>();
     generator.subschema_for::<ProjectListResult>();

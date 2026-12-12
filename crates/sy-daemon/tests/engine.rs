@@ -4145,4 +4145,283 @@ mod devtools {
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(!engine.log()[before..].contains("DEBUG"));
     }
+
+    // ---- merging (spec 0007, AC-9) ----
+
+    fn git_in(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// A project with one task whose run has ended, leaving an uncommitted
+    /// `agent.txt` in its worktree. Returns the workspace id. The file is
+    /// written here, not by the fake: merging only looks at the worktree.
+    async fn ended_task(raw: &mut Raw, repo: &Path) -> String {
+        git_in(repo, &["init", "-q", "-b", "main"]);
+        git_in(repo, &["config", "user.name", "Test"]);
+        git_in(repo, &["config", "user.email", "test@example.com"]);
+        std::fs::write(repo.join("mine.txt"), "mine\n").unwrap();
+        git_in(repo, &["add", "-A"]);
+        git_in(repo, &["commit", "-qm", "base"]);
+        let project = raw
+            .call(methods::PROJECT_ADD, json!({ "path": repo }))
+            .await;
+        let task = raw
+            .call(
+                methods::TASK_CREATE,
+                json!({
+                    "project_id": project["result"]["project"]["id"],
+                    "prompt": "write a file",
+                    "agents": [{ "agent_id": "fake", "options": { "script": [{ "exit": 0 }] } }],
+                }),
+            )
+            .await;
+        let id = task["result"]["workspaces"][0]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{project} {task}"))
+            .to_owned();
+        loop {
+            let (status, _) = until_note(raw, methods::RUN_STATUS, None).await;
+            if ["finished", "failed"].contains(&status["status"].as_str().unwrap_or("")) {
+                break;
+            }
+        }
+        let detail = raw
+            .call(methods::WORKSPACE_GET, json!({ "workspace_id": id }))
+            .await;
+        let worktree = detail["result"]["workspace"]["worktree_path"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{detail}"));
+        std::fs::write(Path::new(worktree).join("agent.txt"), "agent\n").unwrap();
+        id
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_merge_should_keep_unrelated_uncommitted_changes_in_the_main_checkout() {
+        for strategy in ["merge", "squash"] {
+            let engine = Engine::start().await;
+            let mut raw = engine.raw().await;
+            raw.hello(PROTOCOL.major).await;
+            let repo = data_dir();
+            let id = ended_task(&mut raw, repo.path()).await;
+            std::fs::write(repo.path().join("mine.txt"), "edited\n").unwrap();
+            std::fs::write(repo.path().join("notes.md"), "notes\n").unwrap();
+            let status = git_in(repo.path(), &["status", "--porcelain"]);
+
+            let merged = raw
+                .call(
+                    methods::WORKSPACE_MERGE,
+                    json!({ "workspace_id": id, "strategy": strategy, "confirm": true }),
+                )
+                .await;
+
+            assert_eq!(
+                merged["result"]["workspace"]["state"],
+                json!("merged"),
+                "{merged}"
+            );
+            assert_eq!(
+                json!(git_in(repo.path(), &["rev-parse", "main"]).trim()),
+                merged["result"]["commit"]
+            );
+            let parents = git_in(repo.path(), &["log", "-1", "--format=%P"]);
+            assert_eq!(
+                parents.split_whitespace().count(),
+                if strategy == "merge" { 2 } else { 1 }
+            );
+            assert_eq!(git_in(repo.path(), &["status", "--porcelain"]), status);
+            assert_eq!(
+                std::fs::read_to_string(repo.path().join("agent.txt")).unwrap(),
+                "agent\n"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_clashing_uncommitted_file_should_refuse_the_merge_by_name_and_allow_a_retry() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let id = ended_task(&mut raw, repo.path()).await;
+        std::fs::write(repo.path().join("agent.txt"), "mine\n").unwrap();
+        let before = git_in(repo.path(), &["rev-parse", "main"]);
+        let merge = json!({ "workspace_id": id, "confirm": true });
+
+        let refused = raw.call(methods::WORKSPACE_MERGE, merge.clone()).await;
+
+        assert_eq!(
+            (&refused["error"]["code"], &refused["error"]["data"]),
+            (
+                &json!(ErrorCode::BaseDirty.code()),
+                &json!({ "paths": ["agent.txt"] })
+            ),
+            "{refused}"
+        );
+        assert_eq!(git_in(repo.path(), &["rev-parse", "main"]), before);
+        std::fs::remove_file(repo.path().join("agent.txt")).unwrap();
+        let retried = raw.call(methods::WORKSPACE_MERGE, merge).await;
+        assert_eq!(
+            retried["result"]["workspace"]["state"],
+            json!("merged"),
+            "{retried}"
+        );
+    }
+
+    // ---- initializing a folder (spec 0007, AC-14) ----
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_plain_folder_should_be_inspected_initialized_and_ready_for_a_task() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let dir = data_dir();
+        std::fs::write(dir.path().join("app.js"), "1\n").unwrap();
+        std::fs::write(dir.path().join(".env"), "TOKEN=x\n").unwrap();
+        let inspect = json!({ "path": dir.path() });
+
+        let found = raw.call(methods::PROJECT_INSPECT, inspect.clone()).await;
+        assert_eq!(
+            found["result"]["init"],
+            json!({
+                "existing_repo": false,
+                "files": 2,
+                "ignores": [{ "pattern": ".env", "files": 1 }],
+                "nested_repos": [],
+            }),
+            "{found}"
+        );
+        let refused = raw
+            .call(methods::PROJECT_ADD, json!({ "path": dir.path() }))
+            .await;
+        assert_eq!(
+            refused["error"]["code"],
+            json!(ErrorCode::NotAGitRepo.code())
+        );
+        assert!(!dir.path().join(".git").exists());
+
+        // The identity comes from the environment of whoever runs the tests,
+        // so this only needs git to accept some name.
+        let added = raw
+            .call(
+                methods::PROJECT_ADD,
+                json!({
+                    "path": dir.path(),
+                    "base_branch": "trunk",
+                    "init": { "message": "Start", "ignore_suggested": true },
+                }),
+            )
+            .await;
+        let project = &added["result"]["project"];
+        assert_eq!(project["base_branch"], json!("trunk"), "{added}");
+        assert_eq!(git_in(dir.path(), &["log", "--format=%s"]), "Start\n");
+        assert_eq!(git_in(dir.path(), &["ls-files"]), ".gitignore\napp.js\n");
+
+        let again = raw.call(methods::PROJECT_INSPECT, inspect).await;
+        assert_eq!(again["result"]["base_branch"], json!("trunk"));
+        assert!(again["result"].get("init").is_none(), "{again}");
+
+        let task = raw
+            .call(
+                methods::TASK_CREATE,
+                json!({
+                    "project_id": project["id"],
+                    "prompt": "go",
+                    "agents": [{ "agent_id": "fake", "options": { "script": [{ "exit": 0 }] } }],
+                }),
+            )
+            .await;
+        until_note(&mut raw, methods::RUN_STATUS, None).await;
+        let id = &task["result"]["workspaces"][0]["id"];
+        let detail = raw
+            .call(methods::WORKSPACE_GET, json!({ "workspace_id": id }))
+            .await;
+        let worktree = detail["result"]["workspace"]["worktree_path"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{task} {detail}"));
+        assert!(Path::new(worktree).join("app.js").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_repository_with_no_commits_should_be_refused_until_its_first_commit_is_asked_for() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let dir = data_dir();
+        git_in(dir.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.path().join("app.js"), "1\n").unwrap();
+
+        let found = raw
+            .call(methods::PROJECT_INSPECT, json!({ "path": dir.path() }))
+            .await;
+        assert_eq!(
+            found["result"]["init"],
+            json!({ "existing_repo": true, "files": 1, "ignores": [], "nested_repos": [] }),
+            "{found}"
+        );
+        let refused = raw
+            .call(methods::PROJECT_ADD, json!({ "path": dir.path() }))
+            .await;
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("no commits yet")),
+            "{refused}"
+        );
+        assert_eq!(git_in(dir.path(), &["for-each-ref"]), "");
+
+        let added = raw
+            .call(
+                methods::PROJECT_ADD,
+                json!({ "path": dir.path(), "base_branch": "trunk", "init": {} }),
+            )
+            .await;
+        assert_eq!(
+            added["result"]["project"]["base_branch"],
+            json!("trunk"),
+            "{added}"
+        );
+        assert_eq!(
+            git_in(dir.path(), &["ls-tree", "--name-only", "trunk"]),
+            "app.js\n"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_project_added_before_its_first_commit_should_be_rescued_by_adding_it_again() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let dir = data_dir();
+        git_in(dir.path(), &["init", "-q", "-b", "main"]);
+        let add = json!({ "path": dir.path(), "init": {} });
+        let added = raw.call(methods::PROJECT_ADD, add.clone()).await;
+        let id = added["result"]["project"]["id"].clone();
+        // The state older versions left: a project whose repository is empty.
+        std::fs::remove_dir_all(dir.path().join(".git")).unwrap();
+        git_in(dir.path(), &["init", "-q", "-b", "other"]);
+        let task = json!({
+            "project_id": id,
+            "prompt": "go",
+            "agents": [{ "agent_id": "fake", "options": { "script": [{ "exit": 0 }] } }],
+        });
+
+        let refused = raw.call(methods::TASK_CREATE, task.clone()).await;
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("no commits yet")),
+            "{refused}"
+        );
+        let again = raw.call(methods::PROJECT_ADD, add).await;
+        assert_eq!(again["result"]["project"]["id"], id, "{again}");
+        let started = raw.call(methods::TASK_CREATE, task).await;
+        assert!(started.get("error").is_none(), "{started}");
+    }
 }

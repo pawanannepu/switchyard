@@ -3578,6 +3578,26 @@
       ],
       "type": "object"
     },
+    "IgnoreSuggestion": {
+      "description": "One suggested `.gitignore` line.",
+      "properties": {
+        "files": {
+          "description": "How many files it leaves out.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pattern": {
+          "description": "The pattern.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern",
+        "files"
+      ],
+      "type": "object"
+    },
     "LogSetDetailedParams": {
       "description": "`log.set_detailed` params.",
       "properties": {
@@ -3927,6 +3947,17 @@
             "null"
           ]
         },
+        "init": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectInit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the folder isn't in a git repository, or is one with no commits,\nmake its first commit from its files, on `base_branch`. Ignored for a\nrepository that has commits."
+        },
         "name": {
           "description": "Display name; the folder name when absent.",
           "type": [
@@ -3935,7 +3966,7 @@
           ]
         },
         "path": {
-          "description": "Any folder inside the repository's work tree.",
+          "description": "Any folder inside the repository's work tree, or a plain folder with `init`.",
           "type": "string"
         }
       },
@@ -3983,6 +4014,102 @@
     "ProjectId": {
       "description": "Identifies a project (one git repository).",
       "type": "string"
+    },
+    "ProjectInit": {
+      "description": "How to make a folder's first commit, initializing git there if needed.",
+      "properties": {
+        "ignore_suggested": {
+          "default": false,
+          "description": "Add the patterns `project.inspect` suggests to `.gitignore` first.",
+          "type": "boolean"
+        },
+        "message": {
+          "description": "The first commit's message; `Initial commit` when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProjectInitPreview": {
+      "description": "What a folder's first commit would hold.",
+      "properties": {
+        "existing_repo": {
+          "description": "The folder is a git repository already; only a first commit is missing.",
+          "type": "boolean"
+        },
+        "files": {
+          "description": "Files found, counting the ones `ignores` would leave out.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ignores": {
+          "description": "Patterns worth adding to `.gitignore`: installed packages, build\noutput and `.env` files that are really there.",
+          "items": {
+            "$ref": "#/$defs/IgnoreSuggestion"
+          },
+          "type": "array"
+        },
+        "nested_repos": {
+          "description": "Folders that are git repositories themselves. They are never committed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "existing_repo",
+        "files",
+        "ignores",
+        "nested_repos"
+      ],
+      "type": "object"
+    },
+    "ProjectInspectParams": {
+      "description": "`project.inspect` params.",
+      "properties": {
+        "path": {
+          "description": "The folder, as an absolute path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ProjectInspectResult": {
+      "description": "`project.inspect` result.",
+      "properties": {
+        "base_branch": {
+          "description": "The base branch `project.add` uses when none is given.",
+          "type": "string"
+        },
+        "init": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectInitPreview"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a first commit would hold; absent when the repository has commits."
+        },
+        "path": {
+          "description": "The repository's top level folder, or the plain folder.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "base_branch"
+      ],
+      "type": "object"
     },
     "ProjectListParams": {
       "description": "`project.list` params.",
@@ -6917,6 +7044,15 @@
       "dev_only": false,
       "direction": "client_to_engine",
       "kind": "request",
+      "name": "project.inspect",
+      "params": "ProjectInspectParams",
+      "result": "ProjectInspectResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
       "name": "project.list",
       "params": "ProjectListParams",
       "result": "ProjectListResult",
@@ -7537,6 +7673,6 @@
   ],
   "x-protocol": {
     "major": 1,
-    "minor": 2
+    "minor": 3
   }
 }

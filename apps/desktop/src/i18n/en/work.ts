@@ -1,19 +1,53 @@
 // Strings for projects, tasks, the board and workspaces (spec 0007).
 
+import { plural } from "../format.ts";
+
+/** The first few items, then how many more: `a, b, c and 4 more`. */
+function listSome(items: readonly string[]): string {
+  const shown = items.slice(0, 3).join(", ");
+  return items.length > 3 ? `${shown} and ${plural(items.length - 3, { other: "# more" })}` : shown;
+}
+
 export const work = {
   projects: {
     add: "Add project",
     addTitle: "Add a project",
     addIntro:
-      "Choose a folder inside a git repository. switchyard works in separate worktrees and never lets an agent write to your main checkout.",
+      "Choose a project folder. switchyard works in separate worktrees and never lets an agent write to your main checkout.",
     choose: "Choose folder…",
     path: "Repository folder",
-    pathHint: "Any folder inside the repository's work tree.",
+    pathHint: "Any folder inside a git repository, or a folder to turn into one.",
+    checking: "Checking the folder…",
     name: "Name",
     nameHint: "Defaults to the folder's name.",
     baseBranch: "Base branch",
     baseBranchHint: "Tasks branch from it and merge into it. Detected when empty.",
     added: (name: string) => `Added ${name}`,
+    /** Shown only for a folder with no commits: not a repository, or an empty one (spec 0007, AC-14). */
+    init: {
+      explain: (files: number) =>
+        files === 0
+          ? "This folder isn't a git repository yet. Adding it initializes one with an empty first commit, because agents need a commit to branch from."
+          : `This folder isn't a git repository yet. Adding it initializes one and commits ${plural(files, { one: "its 1 file", other: "its # files" })}, because agents need a commit to branch from.`,
+      explainEmptyRepo: (path: string, files: number) =>
+        files === 0
+          ? `The git repository in ${path} has no commits yet. Adding it makes an empty first commit, because agents need a commit to branch from.`
+          : `The git repository in ${path} has no commits yet. Adding it commits ${plural(files, { one: "its 1 file", other: "its # files" })}, because agents need a commit to branch from.`,
+      ignore: (patterns: readonly string[], files: number) =>
+        `Leave out ${listSome(patterns)} (${plural(files, { one: "1 file", other: "# files" })}) by adding to .gitignore`,
+      nested: (folders: readonly string[]) =>
+        folders.length === 1
+          ? `${listSome(folders)} is its own git repository, so it stays out and agents won't see it. Add it as its own project instead.`
+          : `${listSome(folders)} are their own git repositories, so they stay out and agents won't see them. Add each as its own project instead.`,
+      message: "First commit message",
+      messageDefault: "Initial commit",
+      branchHint: "The new repository starts on this branch. Your git default when empty.",
+      branchHintEmptyRepo: "The first commit goes on this branch. The repository's current branch when empty.",
+      add: "Initialize and add",
+      addEmptyRepo: "Commit and add",
+      added: (name: string) => `Initialized git and added ${name}`,
+      addedEmptyRepo: (name: string) => `Made the first commit and added ${name}`,
+    },
     exists: (name: string) => `This repository is already the project ${name}.`,
     archive: "Archive project",
     archiveConfirm: (name: string) => `Archive ${name}?`,

@@ -21,6 +21,7 @@ export default defineConfig({
   projects: [{ name: "webkit", use: { ...devices["Desktop Safari"] } }],
   webServer: {
     command: `pnpm exec vite --host 127.0.0.1 --port ${String(PORT)} --strictPort`,
+    env: { SWITCHYARD_DEVTOOLS: "1" },
     url: `http://127.0.0.1:${String(PORT)}`,
     reuseExistingServer: !CI,
     timeout: 60_000,

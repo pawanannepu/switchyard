@@ -37,6 +37,7 @@ pub async fn route(
         methods::SETTING_GET => settings::get(engine, raw).await,
         methods::SETTING_SET => settings::set(engine, raw).await,
         methods::PROJECT_ADD => projects::add(engine, raw).await,
+        methods::PROJECT_INSPECT => projects::inspect(engine, raw).await,
         methods::PROJECT_LIST => projects::list(engine, raw).await,
         methods::PROJECT_ARCHIVE => projects::archive(engine, raw).await,
         methods::PROJECT_BRANCHES => projects::branches(engine, raw).await,
@@ -226,7 +227,9 @@ pub(crate) fn task_error(err: TaskError) -> RpcError {
         TaskError::MergeConflict(paths) => {
             RpcError::new(ErrorCode::MergeConflict, message).with_data(json!({ "paths": paths }))
         }
-        TaskError::BaseDirty(_) => RpcError::new(ErrorCode::BaseDirty, message),
+        TaskError::BaseDirty { paths, .. } => {
+            RpcError::new(ErrorCode::BaseDirty, message).with_data(json!({ "paths": paths }))
+        }
         TaskError::BaseMoved => RpcError::new(ErrorCode::BaseMoved, message),
         TaskError::Git(_) => RpcError::new(ErrorCode::GitFailed, message),
         TaskError::Store(e) => store_error(&e),

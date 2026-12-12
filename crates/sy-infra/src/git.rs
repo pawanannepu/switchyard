@@ -5,7 +5,7 @@
 //! `GIT_OPTIONAL_LOCKS=0`, a timeout that kills the whole process group,
 //! and output capped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
@@ -15,7 +15,10 @@ use std::time::Duration;
 
 use sy_adapter_api::ProbeOutcome;
 use sy_core::agents::ports::LoginEnv;
-use sy_core::git::{Git, GitError, GitErrorKind, MergeTree, READ_ONLY_COMMANDS, RepoInfo};
+use sy_core::git::{
+    Advance, FirstCommit, Git, GitError, GitErrorKind, MergeTree, READ_ONLY_COMMANDS, RepoInfo,
+    Uncommitted, is_safe_branch,
+};
 
 use crate::agents::FALLBACK_PATH;
 use crate::agents::process::run_capped;
@@ -24,6 +27,10 @@ use crate::agents::process::run_capped;
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a push may take.
 const PUSH_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long listing a plain folder may take: someone is waiting in a dialog.
+const LIST_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a first commit may take.
+const FIRST_COMMIT_TIMEOUT: Duration = Duration::from_secs(180);
 /// An `index.lock` older than this is left over from a killed agent (spec 0010, AC-6).
 const STALE_LOCK_MS: u64 = 10_000;
 /// Output kept per stream, unless a call asks for more.
@@ -196,12 +203,309 @@ impl GitCli {
             Err(GitError::failed(out.message()))
         }
     }
+
+    /// `git merge-tree --write-tree` of two revisions.
+    fn merge_revs(&self, repo: &str, ours: &str, theirs: &str) -> Result<MergeTree, GitError> {
+        let out = self.run(
+            repo,
+            &[
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                "--no-messages",
+                ours,
+                theirs,
+            ],
+        )?;
+        let text = out.text();
+        let mut lines = text.lines();
+        let tree = lines.next().unwrap_or_default().trim().to_owned();
+        match out.code {
+            Some(0) if !tree.is_empty() => Ok(MergeTree::Clean { tree }),
+            Some(1) => Ok(MergeTree::Conflicts {
+                paths: lines
+                    .take_while(|l| !l.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            }),
+            _ => Err(GitError::failed(format!(
+                "{} (switchyard needs git 2.38 or newer to merge)",
+                out.message()
+            ))),
+        }
+    }
+
+    /// Fast forward a checkout to `to`. git refuses, changing nothing, when
+    /// that would overwrite an uncommitted, untracked or ignored file.
+    fn fast_forward(&self, checkout: &str, to: &str, autostash: &str) -> Result<Output, GitError> {
+        self.run(
+            checkout,
+            &[
+                "merge",
+                "--ff-only",
+                "--no-overwrite-ignore",
+                "--quiet",
+                autostash,
+                to,
+            ],
+        )
+    }
+
+    /// Require a folder one repository could sensibly cover, and return its
+    /// real path.
+    fn require_project_folder(&self, path: &str) -> Result<std::path::PathBuf, GitError> {
+        let dir = Path::new(path);
+        if !dir.is_absolute() || !dir.is_dir() {
+            return Err(not_a_repo(format!("{path} is not a folder")));
+        }
+        let real = std::fs::canonicalize(dir)
+            .map_err(|e| GitError::failed(format!("could not open {path}: {e}")))?;
+        let home = self.env().1.get("HOME").map(std::path::PathBuf::from);
+        let home = home.map(|h| std::fs::canonicalize(&h).unwrap_or(h));
+        if real.parent().is_none() || home.is_some_and(|h| h.starts_with(&real)) {
+            return Err(not_a_repo(format!(
+                "{path} holds far more than one project; choose a folder inside it"
+            )));
+        }
+        Ok(real)
+    }
+
+    /// Require a folder that is outside every repository and fit to become one.
+    fn require_plain(&self, path: &str) -> Result<(), GitError> {
+        let real = self.require_project_folder(path)?;
+        // Only git's own "there is none here or above" makes a folder plain.
+        // A repository git won't open (another owner, a broken `.git`) must
+        // never be initialized over.
+        let out = self.run(path, &["rev-parse", "--git-dir"])?;
+        if out.ok() {
+            return Err(not_a_repo(format!(
+                "{path} is a bare repository or git's own folder; choose a work tree"
+            )));
+        }
+        let none_found =
+            String::from_utf8_lossy(&out.stderr).contains("not a git repository (or any");
+        if !none_found || std::fs::symlink_metadata(real.join(".git")).is_ok() {
+            return Err(not_a_repo(format!(
+                "git can't open the repository in {path}: {}",
+                out.message()
+            )));
+        }
+        Ok(())
+    }
+
+    /// List a folder's files with `ls-files` and these arguments, split from
+    /// the repositories inside it.
+    fn list_uncommitted(
+        &self,
+        path: &str,
+        branch: String,
+        args: &[&str],
+    ) -> Result<Uncommitted, GitError> {
+        let too_big =
+            || GitError::failed(format!("{path} has too many files to make one repository"));
+        let out = self
+            .run_in(path, args, LIST_TIMEOUT, OUTPUT_CAP)
+            .map_err(|e| match e.kind {
+                GitErrorKind::TimedOut => too_big(),
+                _ => e,
+            })?;
+        if !out.ok() {
+            return Err(GitError::failed(out.message()));
+        }
+        if out.stdout.len() >= OUTPUT_CAP {
+            return Err(too_big());
+        }
+        // git lists a repository inside the folder as one entry ending in `/`.
+        let (nested, files): (Vec<String>, Vec<String>) = out
+            .text()
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+            .partition(|p| p.ends_with('/'));
+        Ok(Uncommitted {
+            branch,
+            files,
+            nested_repos: nested
+                .iter()
+                .map(|p| p.trim_end_matches('/').to_owned())
+                .collect(),
+        })
+    }
+
+    /// A path inside the repository's git dir, wherever that is.
+    fn git_path(&self, repo: &str, name: &str) -> Result<std::path::PathBuf, GitError> {
+        let text = self.must(repo, &["rev-parse", "--git-path", name])?;
+        Ok(Path::new(repo).join(text.trim_end_matches('\n')))
+    }
+
+    /// Write the ignore rules, then stage and commit everything. May fail
+    /// halfway; callers put the folder back.
+    fn commit_everything(&self, path: &str, first: &FirstCommit) -> Result<(), GitError> {
+        let write = |file: &Path, lines: &[String]| {
+            append_lines(file, lines)
+                .map_err(|e| GitError::failed(format!("could not write {}: {e}", file.display())))
+        };
+        write(&self.git_path(path, "info/exclude")?, &first.exclude)?;
+        write(&Path::new(path).join(".gitignore"), &first.gitignore)?;
+        for args in [
+            &["add", "-A"][..],
+            &["commit", "--quiet", "--allow-empty", "-m", &first.message][..],
+        ] {
+            let out = self.run_in(path, args, FIRST_COMMIT_TIMEOUT, OUTPUT_CAP)?;
+            if !out.ok() {
+                return Err(GitError::failed(out.message()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Unstage files these patterns match: ignore rules alone don't apply to
+    /// a file that is already staged. The files stay on disk.
+    fn unstage_ignored(&self, repo: &str, patterns: &[String]) -> Result<(), GitError> {
+        if patterns.is_empty() {
+            return Ok(());
+        }
+        let mut args = vec!["ls-files", "--cached", "--ignored", "-z"];
+        for p in patterns {
+            args.extend(["-x", p]);
+        }
+        let staged = self.must(repo, &args)?;
+        if staged.is_empty() {
+            return Ok(());
+        }
+        let list = temp_file(&staged)?;
+        let from = format!("--pathspec-from-file={}", list.display());
+        let result = self.must(
+            repo,
+            &[
+                "--literal-pathspecs",
+                "rm",
+                "--cached",
+                "--force",
+                "--quiet",
+                &from,
+                "--pathspec-file-nul",
+            ],
+        );
+        let _ = std::fs::remove_file(&list);
+        result.map(|_| ())
+    }
+
+    /// Files `from..to` adds that already sit untracked (or ignored) in the checkout.
+    fn untracked_in_the_way(
+        &self,
+        checkout: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<String>, GitError> {
+        let added = self.must(
+            checkout,
+            &[
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=A",
+                "-z",
+                from,
+                to,
+            ],
+        )?;
+        let index = self.must(checkout, &["ls-files", "-z"])?;
+        let tracked: HashSet<&str> = index.split('\0').collect();
+        Ok(added
+            .split('\0')
+            .filter(|p| !p.is_empty() && !tracked.contains(p))
+            .filter(|p| {
+                std::fs::symlink_metadata(Path::new(checkout).join(p)).is_ok_and(|m| !m.is_dir())
+            })
+            .map(str::to_owned)
+            .collect())
+    }
 }
 
 fn not_a_repo(message: impl Into<String>) -> GitError {
     GitError {
         kind: GitErrorKind::NotARepo,
         message: message.into(),
+    }
+}
+
+/// Add lines to the end of a file, making it if needed. No lines, no file.
+fn append_lines(file: &Path, lines: &[String]) -> std::io::Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut text = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    if !text.is_empty() && !text.ends_with(b"\n") {
+        text.push(b'\n');
+    }
+    for line in lines {
+        text.extend_from_slice(line.as_bytes());
+        text.push(b'\n');
+    }
+    std::fs::write(file, text)
+}
+
+/// Files as they were (`None`: not there), to put back if a step fails.
+struct Saved(Vec<(std::path::PathBuf, Option<Vec<u8>>)>);
+
+impl Saved {
+    fn new(files: impl IntoIterator<Item = std::path::PathBuf>) -> Result<Self, GitError> {
+        files
+            .into_iter()
+            .map(|file| match std::fs::read(&file) {
+                Ok(bytes) => Ok((file, Some(bytes))),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((file, None)),
+                Err(e) => Err(GitError::failed(format!(
+                    "could not read {}: {e}",
+                    file.display()
+                ))),
+            })
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+
+    fn restore(&self) {
+        for (file, before) in &self.0 {
+            if std::fs::read(file).ok() == *before {
+                continue;
+            }
+            let put_back = match before {
+                Some(bytes) => std::fs::write(file, bytes),
+                None => std::fs::remove_file(file),
+            };
+            if let Err(err) = put_back {
+                tracing::warn!(%err, "could not put a file back after a failed first commit");
+            }
+        }
+    }
+}
+
+/// A private temp folder, removed when dropped.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new() -> Result<Self, GitError> {
+        let name = format!("switchyard-{}-{}", std::process::id(), uuid_like());
+        let path = std::env::temp_dir().join(name);
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .map_err(|e| GitError::failed(format!("could not make a temp folder: {e}")))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -264,7 +568,14 @@ impl Git for GitCli {
                 "refs/remotes/origin/HEAD",
             ],
         )?;
+        let has_commits = self
+            .run(&toplevel, &["rev-parse", "--verify", "--quiet", "HEAD"])?
+            .ok()
+            || !self
+                .must(&toplevel, &["for-each-ref", "--count=1"])?
+                .is_empty();
         Ok(RepoInfo {
+            has_commits,
             current_branch: current
                 .ok()
                 .then(|| current.line())
@@ -275,6 +586,91 @@ impl Git for GitCli {
                 .and_then(|b| b.strip_prefix("origin/").map(str::to_owned)),
             toplevel,
         })
+    }
+
+    fn plain_folder(&self, path: &str) -> Result<Uncommitted, GitError> {
+        self.require_plain(path)?;
+        let configured = self.run(path, &["config", "--get", "init.defaultBranch"])?;
+        let branch = Some(configured.line())
+            .filter(|b| configured.ok() && is_safe_branch(b))
+            .unwrap_or_else(|| "main".to_owned());
+        // An empty repository elsewhere, pointed at the folder, lets git apply
+        // its own ignore rules without writing anything there.
+        let temp = TempDir::new()?;
+        let temp_path = temp.0.to_string_lossy().into_owned();
+        self.must(&temp_path, &["init", "--quiet"])?;
+        let git_dir = format!("--git-dir={temp_path}/.git");
+        self.list_uncommitted(
+            path,
+            branch,
+            &[
+                &git_dir,
+                "--work-tree=.",
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ],
+        )
+    }
+
+    fn init_repo(&self, path: &str, first: &FirstCommit) -> Result<(), GitError> {
+        self.require_plain(path)?;
+        let saved = Saved::new([Path::new(path).join(".gitignore")])?;
+        self.must(path, &["init", "--quiet", "-b", &first.branch])
+            .and_then(|_| self.commit_everything(path, first))
+            .inspect_err(|_| {
+                // `require_plain` saw no `.git` here, so this one is ours.
+                let _ = std::fs::remove_dir_all(Path::new(path).join(".git"));
+                saved.restore();
+            })
+    }
+
+    fn empty_repo(&self, repo: &str) -> Result<Uncommitted, GitError> {
+        let root = self.require_project_folder(repo)?;
+        let branch = self
+            .must(repo, &["symbolic-ref", "--short", "HEAD"])?
+            .trim()
+            .to_owned();
+        let mut found = self.list_uncommitted(
+            repo,
+            branch,
+            &[
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ],
+        )?;
+        // The index may hold files since deleted, which won't be committed,
+        // and submodules, which are folders.
+        found
+            .files
+            .retain(|f| std::fs::symlink_metadata(root.join(f)).is_ok_and(|m| !m.is_dir()));
+        Ok(found)
+    }
+
+    fn commit_empty_repo(&self, repo: &str, first: &FirstCommit) -> Result<(), GitError> {
+        let root = self.require_project_folder(repo)?;
+        if self.repo_info(repo)?.has_commits {
+            return Err(GitError::failed(format!("{repo} already has commits")));
+        }
+        self.clear_stale_lock(repo, STALE_LOCK_MS)?;
+        let head = self.must(repo, &["symbolic-ref", "HEAD"])?;
+        let saved = Saved::new([
+            root.join(".gitignore"),
+            self.git_path(repo, "info/exclude")?,
+            self.git_path(repo, "index")?,
+        ])?;
+        let target = format!("refs/heads/{}", first.branch);
+        self.must(repo, &["symbolic-ref", "HEAD", &target])
+            .and_then(|_| self.unstage_ignored(repo, &first.gitignore))
+            .and_then(|()| self.commit_everything(repo, first))
+            .inspect_err(|_| {
+                saved.restore();
+                let _ = self.run(repo, &["symbolic-ref", "HEAD", head.trim()]);
+            })
     }
 
     fn resolve_commit(&self, repo: &str, rev: &str) -> Result<String, GitError> {
@@ -479,34 +875,7 @@ impl Git for GitCli {
     }
 
     fn merge_tree(&self, repo: &str, base: &str, branch: &str) -> Result<MergeTree, GitError> {
-        let branch_ref = format!("refs/heads/{branch}");
-        let out = self.run(
-            repo,
-            &[
-                "merge-tree",
-                "--write-tree",
-                "--name-only",
-                "--no-messages",
-                base,
-                &branch_ref,
-            ],
-        )?;
-        let text = out.text();
-        let mut lines = text.lines();
-        let tree = lines.next().unwrap_or_default().trim().to_owned();
-        match out.code {
-            Some(0) if !tree.is_empty() => Ok(MergeTree::Clean { tree }),
-            Some(1) => Ok(MergeTree::Conflicts {
-                paths: lines
-                    .take_while(|l| !l.is_empty())
-                    .map(str::to_owned)
-                    .collect(),
-            }),
-            _ => Err(GitError::failed(format!(
-                "{} (switchyard needs git 2.38 or newer to merge)",
-                out.message()
-            ))),
-        }
+        self.merge_revs(repo, base, &format!("refs/heads/{branch}"))
     }
 
     fn commit_tree(
@@ -577,6 +946,36 @@ impl Git for GitCli {
             }
         }
         self.head(checkout)
+    }
+
+    fn advance_checkout(&self, checkout: &str, from: &str, to: &str) -> Result<Advance, GitError> {
+        // A fast forward leaves every file the commits don't touch alone,
+        // staged or not, so most uncommitted changes never get in the way.
+        let plain = self.fast_forward(checkout, to, "--no-autostash")?;
+        if plain.ok() {
+            return Ok(Advance::Done);
+        }
+        let paths = self.untracked_in_the_way(checkout, from, to)?;
+        if !paths.is_empty() {
+            return Ok(Advance::Blocked { paths });
+        }
+        // `stash create` only writes a commit object: the stash list, index
+        // and files stay as they are. It prints nothing when nothing is dirty.
+        let local = self.must(checkout, &["stash", "create"])?.trim().to_owned();
+        if local.is_empty() {
+            return Err(GitError::failed(plain.message()));
+        }
+        // Try the combination in memory first, so an autostash that would
+        // leave conflict markers in the user's files is never started.
+        if let MergeTree::Conflicts { paths } = self.merge_revs(checkout, to, &local)? {
+            return Ok(Advance::Blocked { paths });
+        }
+        let out = self.fast_forward(checkout, to, "--autostash")?;
+        if out.ok() {
+            Ok(Advance::Done)
+        } else {
+            Err(GitError::failed(out.message()))
+        }
     }
 
     fn apply_patch(&self, worktree: &str, patch: &str, reverse: bool) -> Result<(), GitError> {

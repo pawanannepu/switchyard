@@ -15,8 +15,9 @@ use tracing::Instrument;
 use crate::agents::{AgentRuns, StartError, StartRun, StoreWrites};
 use crate::app_store::AppStore;
 use crate::git::{
-    DiffFile, Git, GitError, GitErrorKind, MergeTree, WorkspaceDiff, is_safe_branch, is_safe_rev,
-    parse_unified_diff, short_suffix, slugify,
+    Advance, DiffFile, FirstCommit, Git, GitError, GitErrorKind, IgnoreSuggestion, MergeTree,
+    RepoInfo, Uncommitted, WorkspaceDiff, anchored_ignore, is_safe_branch, is_safe_rev,
+    parse_unified_diff, short_suffix, slugify, suggest_ignores,
 };
 use crate::ids::{ProjectId, RunId, TaskId, WorkspaceId};
 use crate::model::{
@@ -138,11 +139,18 @@ pub enum TaskError {
     /// The merge would conflict in these paths.
     #[error("merging would conflict in {} files", .0.len())]
     MergeConflict(Vec<String>),
-    /// The base branch is checked out here with uncommitted changes.
+    /// The base branch is checked out with uncommitted changes that clash
+    /// with the merge.
     #[error(
-        "{0} has uncommitted changes on the base branch; commit or stash them, then merge again"
+        "your uncommitted changes in {checkout} clash with this merge ({}); commit or move them, then merge again",
+        some_paths(.paths)
     )]
-    BaseDirty(String),
+    BaseDirty {
+        /// The checkout.
+        checkout: String,
+        /// The clashing files.
+        paths: Vec<String>,
+    },
     /// The base branch moved during the merge.
     #[error("the base branch moved while merging; try again")]
     BaseMoved,
@@ -166,6 +174,21 @@ impl From<GitError> for TaskError {
     }
 }
 
+/// The first few paths of a list, for a message.
+fn some_paths(paths: &[String]) -> String {
+    const SHOWN: usize = 3;
+    let shown = paths
+        .iter()
+        .take(SHOWN)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match paths.len().saturating_sub(SHOWN) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
 /// `task.create`'s input.
 #[derive(Debug, Clone)]
 pub struct CreateTask {
@@ -181,6 +204,43 @@ pub struct CreateTask {
     pub agents: Vec<(String, String)>,
     /// The task it continues.
     pub parent_task_id: Option<TaskId>,
+}
+
+/// How `project.add` makes the first commit in a folder that has none, after
+/// making it a repository when it isn't one.
+#[derive(Debug, Clone)]
+pub struct InitProject {
+    /// The first commit's message, or [`FIRST_COMMIT_MESSAGE`].
+    pub message: Option<String>,
+    /// Add [`suggest_ignores`]' patterns to `.gitignore`.
+    pub ignore_suggested: bool,
+}
+
+/// The default message of a new repository's first commit.
+pub const FIRST_COMMIT_MESSAGE: &str = "Initial commit";
+
+/// What `project.inspect` found at a path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectedFolder {
+    /// The repository's top level folder, or the plain folder.
+    pub path: String,
+    /// The base branch a project here gets by default.
+    pub base_branch: String,
+    /// What initializing would commit, when it isn't in a repository.
+    pub init: Option<InitPreview>,
+}
+
+/// What making a repository in a plain folder would do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitPreview {
+    /// The folder is a repository already; only its first commit is missing.
+    pub existing_repo: bool,
+    /// Files found, with the ones `ignores` would leave out.
+    pub files: usize,
+    /// Patterns worth adding to `.gitignore` first.
+    pub ignores: Vec<IgnoreSuggestion>,
+    /// Folders that are repositories themselves; they always stay out.
+    pub nested_repos: Vec<String>,
 }
 
 /// What the task use cases are built from.
@@ -220,6 +280,63 @@ async fn git<T: Send + 'static>(
     tokio::task::spawn_blocking(move || f(git.as_ref()))
         .await
         .map_err(|e| GitError::failed(format!("git task failed: {e}")))?
+}
+
+/// The base branch for a repository when none is given.
+fn default_base(info: &RepoInfo) -> String {
+    info.origin_head
+        .clone()
+        .or_else(|| info.current_branch.clone())
+        .unwrap_or_else(|| "main".to_owned())
+}
+
+/// A repository agents can't branch from yet.
+fn no_commits(repo: &str) -> TaskError {
+    TaskError::Invalid(format!(
+        "{repo} has no commits yet, and agents need one to branch from; use Add project on it to make the first commit"
+    ))
+}
+
+/// The preview of a folder's first commit.
+fn preview_first_commit(path: String, found: Uncommitted, existing_repo: bool) -> InspectedFolder {
+    InspectedFolder {
+        path,
+        base_branch: found.branch,
+        init: Some(InitPreview {
+            existing_repo,
+            files: found.files.len(),
+            ignores: suggest_ignores(&found.files),
+            nested_repos: found.nested_repos,
+        }),
+    }
+}
+
+/// The first commit for these choices: everything in the folder, so tasks
+/// have a commit to branch from.
+fn first_commit(found: Uncommitted, branch: Option<String>, init: InitProject) -> FirstCommit {
+    let gitignore = if init.ignore_suggested {
+        suggest_ignores(&found.files)
+            .into_iter()
+            .map(|s| s.pattern)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    tracing::info!(files = found.files.len(), "making a first commit");
+    FirstCommit {
+        branch: branch.unwrap_or(found.branch),
+        message: init
+            .message
+            .map(|m| m.trim().to_owned())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| FIRST_COMMIT_MESSAGE.to_owned()),
+        gitignore,
+        exclude: found
+            .nested_repos
+            .iter()
+            .map(|p| format!("{}/", anchored_ignore(p)))
+            .collect(),
+    }
 }
 
 fn store_not_found(err: StoreError, missing: TaskError) -> TaskError {
@@ -310,29 +427,55 @@ impl Tasks {
         path: &str,
         name: Option<String>,
         base_branch: Option<String>,
+        init: Option<InitProject>,
     ) -> Result<Project, TaskError> {
         let path = path.trim().to_owned();
         if path.is_empty() {
             return Err(TaskError::Invalid("choose a folder".into()));
         }
-        let lookup = path.clone();
-        let info = git(&self.git, move |g| g.repo_info(&lookup)).await?;
+        let base_branch = base_branch
+            .map(|b| b.trim().to_owned())
+            .filter(|b| !b.is_empty());
+        if let Some(b) = base_branch.as_ref().filter(|b| !is_safe_branch(b)) {
+            return Err(TaskError::Invalid(format!("{b:?} is not a branch name")));
+        }
+        let (lookup, branch) = (path.clone(), base_branch.clone());
+        let new_repo = init.clone();
+        let info = git(&self.git, move |g| match (g.repo_info(&lookup), new_repo) {
+            (Err(err), Some(init)) if err.kind == GitErrorKind::NotARepo => {
+                let found = g.plain_folder(&lookup)?;
+                g.init_repo(&lookup, &first_commit(found, branch, init))?;
+                g.repo_info(&lookup)
+            }
+            (found, _) => found,
+        })
+        .await?;
         let repo_path = info.toplevel.clone();
-        if let Some(existing) = stores.store.find_project_by_repo_path(&repo_path).await? {
+        let existing = stores.store.find_project_by_repo_path(&repo_path).await?;
+        let mut base_branch = base_branch;
+        if !info.has_commits {
+            match (&existing, init) {
+                // Added before its first commit: make that commit on the
+                // branch the project already uses, and the project works.
+                (Some(project), Some(init)) if project.archived_at.is_none() => {
+                    let branch = Some(project.base_branch.clone());
+                    self.commit_empty_repo(&repo_path, branch, init).await?;
+                    return Ok(project.clone());
+                }
+                (None, Some(init)) => {
+                    base_branch = Some(
+                        self.commit_empty_repo(&repo_path, base_branch, init)
+                            .await?,
+                    );
+                }
+                (None, None) => return Err(no_commits(&repo_path)),
+                (Some(_), _) => {}
+            }
+        }
+        if let Some(existing) = existing {
             return Err(TaskError::ProjectExists(Box::new(existing)));
         }
-        let base = match base_branch
-            .map(|b| b.trim().to_owned())
-            .filter(|b| !b.is_empty())
-        {
-            Some(b) if is_safe_branch(&b) => b,
-            Some(b) => return Err(TaskError::Invalid(format!("{b:?} is not a branch name"))),
-            None => info
-                .origin_head
-                .clone()
-                .or_else(|| info.current_branch.clone())
-                .unwrap_or_else(|| "main".to_owned()),
-        };
+        let base = base_branch.unwrap_or_else(|| default_base(&info));
         let name = name
             .map(|n| n.trim().to_owned())
             .filter(|n| !n.is_empty())
@@ -363,6 +506,47 @@ impl Tasks {
             .value;
         self.notify_project(&created.id);
         Ok(created)
+    }
+
+    /// Make a repository's first commit. Returns the branch it went on.
+    async fn commit_empty_repo(
+        &self,
+        repo: &str,
+        branch: Option<String>,
+        init: InitProject,
+    ) -> Result<String, TaskError> {
+        let repo = repo.to_owned();
+        Ok(git(&self.git, move |g| {
+            let first = first_commit(g.empty_repo(&repo)?, branch, init);
+            g.commit_empty_repo(&repo, &first)?;
+            Ok(first.branch)
+        })
+        .await?)
+    }
+
+    /// What adding a project at `path` would work with. Changes nothing.
+    pub async fn inspect_folder(&self, path: &str) -> Result<InspectedFolder, TaskError> {
+        let path = path.trim().to_owned();
+        if path.is_empty() {
+            return Err(TaskError::Invalid("choose a folder".into()));
+        }
+        Ok(git(&self.git, move |g| match g.repo_info(&path) {
+            Ok(info) if info.has_commits => Ok(InspectedFolder {
+                base_branch: default_base(&info),
+                path: info.toplevel,
+                init: None,
+            }),
+            Ok(info) => {
+                let found = g.empty_repo(&info.toplevel)?;
+                Ok(preview_first_commit(info.toplevel, found, true))
+            }
+            Err(err) if err.kind == GitErrorKind::NotARepo => {
+                let found = g.plain_folder(&path)?;
+                Ok(preview_first_commit(path, found, false))
+            }
+            Err(err) => Err(err),
+        })
+        .await?)
     }
 
     /// Every project, oldest first.
@@ -478,9 +662,15 @@ impl Tasks {
             )));
         }
         let (repo, rev) = (project.repo_path.clone(), base_ref.clone());
-        let base_commit = git(&self.git, move |g| g.resolve_commit(&repo, &rev))
-            .await
-            .map_err(|e| TaskError::Invalid(format!("can't find {base_ref:?}: {}", e.message)))?;
+        let found = git(&self.git, move |g| match g.resolve_commit(&repo, &rev) {
+            Err(_) if !g.repo_info(&repo)?.has_commits => Ok(None),
+            found => found.map(Some),
+        })
+        .await
+        .map_err(|e| TaskError::Invalid(format!("can't find {base_ref:?}: {}", e.message)))?;
+        let Some(base_commit) = found else {
+            return Err(no_commits(&project.repo_path));
+        };
 
         let title = req
             .title
@@ -811,30 +1001,36 @@ impl Tasks {
                     });
                 }
             };
-            match g.worktree_of_branch(&repo, &base)? {
-                Some(checkout) => {
-                    if g.is_dirty(&checkout)? {
-                        return Err(GitError {
-                            kind: GitErrorKind::Failed,
-                            message: format!("\u{1}dirty\u{1}{checkout}"),
-                        });
-                    }
-                    g.merge_in_checkout(&checkout, &branch, squash, &message)
-                }
-                None => {
-                    let parents = if squash {
-                        vec![old.clone()]
-                    } else {
-                        vec![old.clone(), branch_head]
-                    };
-                    let commit = g.commit_tree(&repo, &tree, &parents, &message)?;
-                    g.update_ref(&repo, &base_ref, &commit, &old)
-                        .map_err(|_| GitError {
-                            kind: GitErrorKind::Failed,
-                            message: "\u{1}moved\u{1}".into(),
-                        })?;
-                    Ok(commit)
-                }
+            let moved = || GitError::failed("\u{1}moved\u{1}");
+            let checkout = g.worktree_of_branch(&repo, &base)?;
+            if let Some(checkout) = &checkout
+                && !g.is_dirty(checkout)?
+            {
+                return g.merge_in_checkout(checkout, &branch, squash, &message);
+            }
+            let parents = if squash {
+                vec![old.clone()]
+            } else {
+                vec![old.clone(), branch_head]
+            };
+            let commit = g.commit_tree(&repo, &tree, &parents, &message)?;
+            let Some(checkout) = checkout else {
+                g.update_ref(&repo, &base_ref, &commit, &old)
+                    .map_err(|_| moved())?;
+                return Ok(commit);
+            };
+            // Uncommitted changes in the checkout stay there: it only moves
+            // forward to the finished merge commit.
+            match g.advance_checkout(&checkout, &old, &commit) {
+                Ok(Advance::Done) => Ok(commit),
+                Ok(Advance::Blocked { paths }) => Err(GitError::failed(format!(
+                    "\u{1}dirty\u{1}{checkout}\u{1}{}",
+                    paths.join("\u{1}")
+                ))),
+                Err(err) => match g.resolve_commit(&repo, &base_ref) {
+                    Ok(now) if now != old => Err(moved()),
+                    _ => Err(err),
+                },
             }
         })
         .await
@@ -847,7 +1043,11 @@ impl Tasks {
                         .collect(),
                 )
             } else if let Some(rest) = err.message.strip_prefix("\u{1}dirty\u{1}") {
-                TaskError::BaseDirty(rest.to_owned())
+                let mut parts = rest.split('\u{1}').map(str::to_owned);
+                TaskError::BaseDirty {
+                    checkout: parts.next().unwrap_or_default(),
+                    paths: parts.filter(|p| !p.is_empty()).collect(),
+                }
             } else if err.message.starts_with("\u{1}moved\u{1}") {
                 TaskError::BaseMoved
             } else {

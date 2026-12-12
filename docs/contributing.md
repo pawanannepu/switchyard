@@ -28,7 +28,8 @@ The UI (`apps/desktop/src`) is folder by feature (`features/<name>/`), with the 
 
 ```bash
 pnpm install
-pnpm dev                 # builds the devtools engine and helpers, then runs the app
+pnpm dev                 # builds the engine and helpers, then runs the app on your real data
+pnpm dev:devtools        # same with the fake agent and the Load check screen, data in /tmp/sy-devtools
 ```
 
 Useful commands (all in [AGENTS.md](../AGENTS.md)):

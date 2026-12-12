@@ -46,6 +46,36 @@ pub struct RepoInfo {
     pub current_branch: Option<String>,
     /// The branch `origin/HEAD` points at, when set.
     pub origin_head: Option<String>,
+    /// Whether it has any commit. After a bare `git init` it has none.
+    pub has_commits: bool,
+}
+
+/// What a folder's first commit would hold: a folder outside any git
+/// repository, or a repository with no commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Uncommitted {
+    /// The branch it goes on by default: the repository's current one, or
+    /// the one git is configured to start new repositories on.
+    pub branch: String,
+    /// Files a first commit would take, relative to the folder. Files the
+    /// folder's own ignore rules leave out are not here.
+    pub files: Vec<String>,
+    /// Folders inside it that are git repositories themselves.
+    pub nested_repos: Vec<String>,
+}
+
+/// How to make a folder's first commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstCommit {
+    /// The first branch.
+    pub branch: String,
+    /// The first commit's message.
+    pub message: String,
+    /// Patterns to add to the folder's `.gitignore`.
+    pub gitignore: Vec<String>,
+    /// Patterns to leave out without writing a file in the folder
+    /// (`.git/info/exclude`).
+    pub exclude: Vec<String>,
 }
 
 /// The result of a merge computed without touching any work tree.
@@ -63,11 +93,37 @@ pub enum MergeTree {
     },
 }
 
+/// What moving a checkout with uncommitted changes onto a new commit did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Advance {
+    /// The checkout is on the new commit, with its uncommitted changes kept.
+    Done,
+    /// These uncommitted files clash with the new commit. Nothing changed.
+    Blocked {
+        /// The clashing paths.
+        paths: Vec<String>,
+    },
+}
+
 /// The system `git`, driven with argument arrays. Blocking.
 pub trait Git: Send + Sync {
     /// Facts about the repository holding `path`. `NotARepo` for a path
     /// outside any work tree, or a bare repository.
     fn repo_info(&self, path: &str) -> Result<RepoInfo, GitError>;
+    /// What a repository made in `path` would hold. Writes nothing there.
+    /// Fails when `path` is not a folder, is already in a repository, or is
+    /// one no repository belongs in (the home folder or above it).
+    fn plain_folder(&self, path: &str) -> Result<Uncommitted, GitError>;
+    /// Make a repository in a plain folder and commit its files. On failure
+    /// the folder is put back as it was.
+    fn init_repo(&self, path: &str, first: &FirstCommit) -> Result<(), GitError>;
+    /// What a first commit in a repository without one would hold. Writes
+    /// nothing. `repo` is its top level; the home folder is refused.
+    fn empty_repo(&self, repo: &str) -> Result<Uncommitted, GitError>;
+    /// Commit everything in a repository that has no commits, switching it
+    /// to the given branch. On failure its branch, index, `.gitignore` and
+    /// exclude file are put back as they were.
+    fn commit_empty_repo(&self, repo: &str, first: &FirstCommit) -> Result<(), GitError>;
     /// The commit a revision names (`<rev>^{commit}`).
     fn resolve_commit(&self, repo: &str, rev: &str) -> Result<String, GitError>;
     /// Local branch names, sorted.
@@ -134,6 +190,11 @@ pub trait Git: Send + Sync {
         squash: bool,
         message: &str,
     ) -> Result<String, GitError>;
+    /// Fast forward the checked out branch of `checkout` from `from` (its
+    /// `HEAD`) to its descendant `to`, keeping the checkout's uncommitted
+    /// changes. Edits to files the commits also change are combined when they
+    /// don't clash; otherwise nothing changes and the result names them.
+    fn advance_checkout(&self, checkout: &str, from: &str, to: &str) -> Result<Advance, GitError>;
     /// `git apply` a patch to a work tree (`--reverse` to undo it; `cached`
     /// for the index only). Feature 20's hunk accept and reject.
     fn apply_patch(&self, worktree: &str, patch: &str, reverse: bool) -> Result<(), GitError>;
@@ -467,6 +528,81 @@ pub fn parse_unified_diff(patch: &str) -> Vec<DiffFile> {
     files
 }
 
+// ---- a new repository's first commit ----
+
+/// A `.gitignore` line worth adding before a folder's first commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoreSuggestion {
+    /// The pattern.
+    pub pattern: String,
+    /// How many of the folder's files it leaves out.
+    pub files: usize,
+}
+
+/// Folders tools generate and can rebuild.
+const GENERATED_DIRS: &[&str] = &[
+    "node_modules",
+    ".venv",
+    "__pycache__",
+    ".next",
+    ".turbo",
+    ".gradle",
+];
+
+/// Patterns for files that don't belong in a commit (installed packages,
+/// build output, `.env` secrets), from the files really there.
+pub fn suggest_ignores(files: &[String]) -> Vec<IgnoreSuggestion> {
+    let cargo_targets: Vec<String> = files
+        .iter()
+        .filter_map(|f| f.strip_suffix("Cargo.toml"))
+        .filter(|dir| dir.is_empty() || dir.ends_with('/'))
+        .map(|dir| format!("{dir}target/"))
+        .collect();
+    let mut out: Vec<IgnoreSuggestion> = Vec::new();
+    for file in files {
+        let (dirs, name) = file.rsplit_once('/').unwrap_or(("", file));
+        let pattern = if let Some(dir) = dirs.split('/').find(|d| GENERATED_DIRS.contains(d)) {
+            format!("{dir}/")
+        } else if let Some(target) = cargo_targets.iter().find(|t| file.starts_with(*t)) {
+            anchored_ignore(target)
+        } else if name == ".DS_Store" || is_env_file(name) {
+            name.to_owned()
+        } else {
+            continue;
+        };
+        match out.iter_mut().find(|s| s.pattern == pattern) {
+            Some(s) => s.files += 1,
+            None => out.push(IgnoreSuggestion { pattern, files: 1 }),
+        }
+    }
+    out
+}
+
+/// `.env` and its variants, but not the templates meant to be shared.
+fn is_env_file(name: &str) -> bool {
+    name == ".env"
+        || name.strip_prefix(".env.").is_some_and(|kind| {
+            !["example", "sample", "template", "dist"]
+                .iter()
+                .any(|shared| kind.ends_with(shared))
+                && kind
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        })
+}
+
+/// An ignore pattern for exactly this path, relative to the repository.
+pub fn anchored_ignore(path: &str) -> String {
+    let mut out = String::from("/");
+    for c in path.chars() {
+        if matches!(c, '\\' | '*' | '?' | '[' | ' ') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 // ---- naming ----
 
 /// A branch or folder friendly slug: lowercase ASCII letters and digits
@@ -563,6 +699,40 @@ mod tests {
             (files[1].change, files[1].path.as_str()),
             (DiffChange::Deleted, "gone.txt")
         );
+    }
+
+    #[test]
+    fn ignores_should_be_suggested_only_for_generated_and_secret_files_that_exist() {
+        let files = [
+            "src/main.rs",
+            "Cargo.toml",
+            "target/debug/app",
+            "web/node_modules/a/index.js",
+            "web/node_modules/b/index.js",
+            "docs/target/notes.md",
+            ".env",
+            "web/.env.local",
+            "web/.env.example",
+            "my app/Cargo.toml",
+            "my app/target/x",
+        ]
+        .map(str::to_owned);
+        let found: Vec<(String, usize)> = suggest_ignores(&files)
+            .into_iter()
+            .map(|s| (s.pattern, s.files))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("/target/", 1),
+                ("node_modules/", 2),
+                (".env", 1),
+                (".env.local", 1),
+                ("/my\\ app/target/", 1)
+            ]
+            .map(|(p, n)| (p.to_owned(), n))
+        );
+        assert_eq!(suggest_ignores(&["README.md".to_owned()]), []);
     }
 
     #[test]

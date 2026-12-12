@@ -60,8 +60,11 @@ pub const SETTING_GET: &str = "setting.get";
 pub const SETTING_SET: &str = "setting.set";
 /// Engine notification: a global setting changed (to every connection after hello).
 pub const SETTING_CHANGED: &str = "setting.changed";
-/// Add a local git repository as a project.
+/// Add a local git repository as a project, initializing it first when asked.
 pub const PROJECT_ADD: &str = "project.add";
+/// Look at a folder before adding it: is it a git repository with commits, and
+/// if not, what would its first commit hold? Changes nothing.
+pub const PROJECT_INSPECT: &str = "project.inspect";
 /// Every project.
 pub const PROJECT_LIST: &str = "project.list";
 /// Archive a project (its tasks stay searchable).
@@ -347,6 +350,11 @@ pub const ALL: &[MethodSpec] = &[
     req(SETTING_SET, "SettingSetParams", "SettingValue"),
     event(SETTING_CHANGED, "SettingValue", Direction::EngineToClient),
     req(PROJECT_ADD, "ProjectAddParams", "ProjectResult"),
+    req(
+        PROJECT_INSPECT,
+        "ProjectInspectParams",
+        "ProjectInspectResult",
+    ),
     req(PROJECT_LIST, "ProjectListParams", "ProjectListResult"),
     req(PROJECT_ARCHIVE, "ProjectRef", "ProjectResult"),
     req(PROJECT_BRANCHES, "ProjectRef", "ProjectBranchesResult"),

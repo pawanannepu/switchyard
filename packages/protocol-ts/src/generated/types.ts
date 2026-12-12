@@ -2502,6 +2502,22 @@ export interface HostNavigate {
   workspace_id: string;
 }
 /**
+ * One suggested `.gitignore` line.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "IgnoreSuggestion".
+ */
+export interface IgnoreSuggestion {
+  /**
+   * How many files it leaves out.
+   */
+  files: number;
+  /**
+   * The pattern.
+   */
+  pattern: string;
+}
+/**
  * `log.set_detailed` params.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
@@ -2804,13 +2820,35 @@ export interface ProjectAddParams {
    */
   base_branch?: string | null;
   /**
+   * When the folder isn't in a git repository, or is one with no commits,
+   * make its first commit from its files, on `base_branch`. Ignored for a
+   * repository that has commits.
+   */
+  init?: ProjectInit | null;
+  /**
    * Display name; the folder name when absent.
    */
   name?: string | null;
   /**
-   * Any folder inside the repository's work tree.
+   * Any folder inside the repository's work tree, or a plain folder with `init`.
    */
   path: string;
+}
+/**
+ * How to make a folder's first commit, initializing git there if needed.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectInit".
+ */
+export interface ProjectInit {
+  /**
+   * Add the patterns `project.inspect` suggests to `.gitignore` first.
+   */
+  ignore_suggested?: boolean;
+  /**
+   * The first commit's message; `Initial commit` when absent.
+   */
+  message?: string | null;
 }
 /**
  * `project.branches` result.
@@ -2865,6 +2903,63 @@ export interface Project1 {
    * The repository's canonical top level path.
    */
   repo_path: string;
+}
+/**
+ * What a folder's first commit would hold.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectInitPreview".
+ */
+export interface ProjectInitPreview {
+  /**
+   * The folder is a git repository already; only a first commit is missing.
+   */
+  existing_repo: boolean;
+  /**
+   * Files found, counting the ones `ignores` would leave out.
+   */
+  files: number;
+  /**
+   * Patterns worth adding to `.gitignore`: installed packages, build
+   * output and `.env` files that are really there.
+   */
+  ignores: IgnoreSuggestion[];
+  /**
+   * Folders that are git repositories themselves. They are never committed.
+   */
+  nested_repos: string[];
+}
+/**
+ * `project.inspect` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectInspectParams".
+ */
+export interface ProjectInspectParams {
+  /**
+   * The folder, as an absolute path.
+   */
+  path: string;
+}
+/**
+ * `project.inspect` result.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectInspectResult".
+ */
+export interface ProjectInspectResult {
+  /**
+   * The base branch `project.add` uses when none is given.
+   */
+  base_branch: string;
+  /**
+   * What a first commit would hold; absent when the repository has commits.
+   */
+  init?: ProjectInitPreview | null;
+  /**
+   * The repository's top level folder, or the plain folder.
+   */
+  path: string;
 }
 /**
  * `project.list` params.

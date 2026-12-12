@@ -3,7 +3,7 @@
 import type * as T from "./types.ts";
 
 /** The protocol version this build speaks. Majors must match; minors only add things. */
-export const PROTOCOL = {"major":1,"minor":2} as const;
+export const PROTOCOL = {"major":1,"minor":3} as const;
 
 /** Size limits the engine enforces, in bytes. */
 export const LIMITS = {
@@ -85,6 +85,7 @@ export interface Requests {
   "setting.get": { params: T.SettingGetParams; result: T.SettingValue };
   "setting.set": { params: T.SettingSetParams; result: T.SettingValue };
   "project.add": { params: T.ProjectAddParams; result: T.ProjectResult };
+  "project.inspect": { params: T.ProjectInspectParams; result: T.ProjectInspectResult };
   "project.list": { params: T.ProjectListParams; result: T.ProjectListResult };
   "project.archive": { params: T.ProjectRef; result: T.ProjectResult };
   "project.branches": { params: T.ProjectRef; result: T.ProjectBranchesResult };

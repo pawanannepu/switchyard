@@ -21,6 +21,8 @@ Crates (`crates/`) and the rules between them, enforced by `pnpm boundaries:chec
 | `sy-adapters/*` | One crate per agent; depends only on `sy-adapter-api` |
 | `sy-daemon` | The composition root and the socket server; product methods are in `src/api/` |
 | `sy-signal`, `sy-mcp` | Helpers bundled beside the engine: agent hooks, and the agent facing MCP server |
+| `sy-log` | Logging and redaction, used by every process |
+| `sy-devbridge`, `sy-fake-agent` | For development and tests only, never in a release: the bridge Playwright connects through, and the scripted agent |
 
 The UI (`apps/desktop/src`) is folder by feature (`features/<name>/`), with the design system in `ui/` ([design.md](../apps/desktop/design.md)) and every string in `i18n/`.
 
@@ -65,11 +67,21 @@ An adapter translates between switchyard and one agent CLI ([spec 0003](specs/00
 4. Read the generic options the engine passes: `model`, `permission_mode` (`default`, `acceptEdits`, `plan`, `bypassPermissions`), `approvals` (`inbox` or `terminal`), `mcp_servers` and `plugins`. Run `sy_adapter_api::with_signal` over them before use.
 5. Register it with one line in `crates/sy-daemon/src/main.rs`.
 
-The Claude Code, Codex and Gemini adapters show hook based status and held approvals; OpenCode and the generic adapter show pattern based status.
+The Claude Code, Codex, Gemini and OpenCode adapters show hook based status and held approvals; the generic adapter shows pattern based status.
 
 ## Testing with the fake agent
 
 `sy-fake-agent` is a scripted stand in for a real agent (spec 0003). In a `devtools` build, `dev.agent_run { agent_id: "fake", options: { script: [...] } }` launches it through the real path (PTY, hooks, approvals, logs), so engine tests never need a real agent or network. Engine tests run `switchyardd` with `SWITCHYARD_DATA_DIR=/tmp/sy-<random>`, `SWITCHYARD_LOGIN_ENV=inherit` and `SWITCHYARD_SECRETS=file`, and talk to it over the real socket (`crates/sy-daemon/tests/`). UI units use Vitest; end to end tests use Playwright against the Vite build through `sy-devbridge`.
+
+## The docs and the website
+
+The user guide is Markdown in `docs/guide/`, and reads the same on GitHub and on the website. The website ([apps/website](../apps/website/README.md)) is built from it:
+
+```bash
+pnpm website:dev         # http://localhost:4321, rebuilt as you edit
+```
+
+To add a page, write it in `docs/guide/` and list it in `apps/website/site.mjs` and `docs/user-guide.md`. Link to other pages as files (`review.md#merge`). A broken link, anchor or image fails `pnpm test`.
 
 ## Specs and scope
 
@@ -77,10 +89,10 @@ Every load bearing decision is a spec in `docs/specs/` (written with `/architect
 
 ## Releasing
 
-1. Add a `## <version>` section to [CHANGELOG.md](../CHANGELOG.md).
+1. Add a `## <version>` section to [CHANGELOG.md](../CHANGELOG.md). To test the release build first, push `main`, then on GitHub choose **Actions > Release > Run workflow**: it builds and signs everything and publishes nothing.
 2. Commit everything else, then run `pnpm release <version> --tag`. It sets the version everywhere, commits it with the changelog, and tags.
 3. `git push origin main v<version>` runs the release workflow: a universal macOS build, Linux packages, the updater feed, and a draft GitHub release.
-4. Install from the draft, check it, and publish it.
+4. Install from the draft, check it, and publish it. Publishing also rebuilds the website, so its download links point to the new release.
 
 The workflow needs two repository secrets, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, which sign updates. Generate the updater key once with `pnpm tauri signer generate` and put its public key in `apps/desktop/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). The workflow fails if the two don't match. Never lose or replace this key: installed apps refuse updates signed with another one.
 

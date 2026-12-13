@@ -7,9 +7,11 @@ switchyard is an open source desktop workspace for running and managing many AI 
 
 _These are recommendations to keep your build orderly, not requirements. Skip anything that does not fit: if you already know how to build a feature, use `/develop` and skip `/architect`. You decide when a feature is `done`._
 
-**Product decisions so far:** desktop GUI app · macOS first (core kept cross platform), Linux and Windows later · open source and free · first class adapters for Claude Code, Codex, Gemini CLI and OpenCode, plus a generic CLI adapter · no telemetry, success is daily use · WCAG 2.2 AA and keyboard first · English with every UI string in one catalog, ready for translation · signed macOS download for early users · solo build, no hard deadline.
+**Product decisions so far:** desktop GUI app · macOS first (core kept cross platform), Linux and Windows later · open source and free · first class adapters for Claude Code, Codex, Gemini CLI and OpenCode, plus a generic CLI adapter · no telemetry, success is daily use · WCAG 2.2 AA and keyboard first · English with every UI string in one catalog, ready for translation · macOS download for early users, ad hoc signed until there is an Apple Developer account · solo build, no hard deadline.
 
 **MVP** = Foundations through Slice 6 (features 1 to 25). Slices 7 to 12 follow, Limits and cost first.
+
+**Where it stands (2026-12-14):** all 35 features are built, except the Windows engine (part of 35). 1 to 5 are done. 6 to 35 stay `in-progress` until you call them done: their closing steps (verify, test, review, document) haven't been run feature by feature, though CI runs the whole test suite. Version 0.1.0 is ready to release and not tagged yet.
 
 ## At a glance
 
@@ -53,12 +55,12 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 
 ## Epics
 
-- [Foundations](foundations.md): 1 to 7 · 5 done, 2 planned
-- [Workspaces](workspaces.md): running tasks, environments, recovery, history, prompts (8, 9, 10, 13, 14, 23, 30, 31) · 8 planned
-- [Control](control.md): sandbox, approvals, limits, cost (11, 12, 26, 27) · 4 planned
-- [Agents](agents.md): adapters, onboarding, extensions (15 to 19, 32, 33) · 7 planned, 1 deferred
-- [Review](review.md): diff review, handoff, compare, pull requests, CI (20, 21, 22, 28, 29) · 5 planned
-- [Platform](platform.md): releases, docs, updates, more platforms, remote (24, 25, 34, 35) · 4 planned, 2 deferred
+- [Foundations](foundations.md): 1 to 7 · 5 done, 2 built
+- [Workspaces](workspaces.md): running tasks, environments, recovery, history, prompts (8, 9, 10, 13, 14, 23, 30, 31) · 8 built
+- [Control](control.md): sandbox, approvals, limits, cost (11, 12, 26, 27) · 4 built
+- [Agents](agents.md): adapters, onboarding, extensions (15 to 19, 32, 33) · 7 built, 1 deferred
+- [Review](review.md): diff review, handoff, compare, pull requests, CI (20, 21, 22, 28, 29) · 5 built
+- [Platform](platform.md): releases, docs, website, updates, more platforms, remote (24, 25, 34, 35) · 3 built, 1 partly built (Windows), 2 deferred
 
 ## Slices
 

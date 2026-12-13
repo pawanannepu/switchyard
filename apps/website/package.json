@@ -1,0 +1,14 @@
+{
+  "name": "@switchyard/website",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node serve.mjs",
+    "build": "node build.mjs",
+    "test": "node build.mjs --check"
+  },
+  "devDependencies": {
+    "marked": "18.4.1"
+  }
+}

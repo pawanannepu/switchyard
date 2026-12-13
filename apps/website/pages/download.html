@@ -1,0 +1,58 @@
+<!--{"title":"Download switchyard","description":"Download switchyard for macOS 13 or later (Apple silicon and Intel), or as a Debian package or AppImage for Linux. Free and open source."}-->
+<main id="content" tabindex="-1">
+  <section class="get">
+    <div class="get-art">{{img tower eager "An engraving of a watchman's tower over a snowy rail yard"}}</div>
+    <div class="wrap">
+      <h1>Download switchyard</h1>
+      <p class="lead">
+        Version {{version}}, free and open source. <a href="{{root}}docs/changelog/">What's in this release</a>
+      </p>
+
+      <div class="platform">
+        <h2>macOS</h2>
+        <p>macOS 13 or later, on Apple silicon and Intel.</p>
+        <p><a class="button" href="{{file universal.dmg}}">Download for macOS</a></p>
+        <h3>The first time you open it</h3>
+        <p>The app isn't signed with an Apple Developer ID, so macOS blocks it once.</p>
+        <ol>
+          <li>Drag switchyard to <strong>Applications</strong>, and open it.</li>
+          <li>When macOS says it can't verify the app, click <strong>Done</strong>.</li>
+          <li>
+            Open <strong>System Settings &gt; Privacy &amp; Security</strong>, and scroll down to
+            <strong>Security</strong>.
+          </li>
+          <li>Click <strong>Open Anyway</strong>, and confirm.</li>
+        </ol>
+      </div>
+
+      <div class="platform">
+        <h2>Linux</h2>
+        <p>
+          64-bit Intel and AMD. These packages are newer and less tested than the macOS app. Install
+          <code>bubblewrap</code> too, so agents run in a sandbox.
+        </p>
+        <p class="row">
+          <a class="button line" href="{{file amd64.deb}}">Debian and Ubuntu (.deb)</a>
+          <a class="button line" href="{{file amd64.AppImage}}">AppImage</a>
+        </p>
+      </div>
+
+      <div class="platform">
+        <h2>What you need</h2>
+        <ul>
+          <li>git 2.38 or later.</li>
+          <li>
+            At least one agent, installed and signed in: Claude Code, Codex, Gemini CLI, OpenCode, or
+            <a href="{{root}}docs/custom-agents/">one you describe yourself</a>.
+          </li>
+        </ul>
+        <p>
+          The <a href="{{root}}docs/install/">install guide</a> covers each step, updates and how to remove switchyard.
+          Earlier versions are on the <a href="{{repo}}/releases">releases page</a>. To build it yourself, see
+          <a href="{{root}}docs/contributing/">Contributing</a>.
+        </p>
+      </div>
+    </div>
+  </section>
+</main>
+{{footer}}

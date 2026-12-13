@@ -28,6 +28,8 @@
     "format:check": "prettier --check .",
     "test": "pnpm -r test",
     "test:e2e": "pnpm --filter @switchyard/desktop test:e2e",
+    "website:dev": "pnpm --filter @switchyard/website dev",
+    "website:build": "pnpm --filter @switchyard/website build",
     "check:all": "node scripts/check-all.mjs",
     "stop:all": "node scripts/stop-all.mjs"
   },

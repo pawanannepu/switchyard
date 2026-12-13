@@ -1,6 +1,8 @@
 # macOS and Linux release from a version tag (spec 0021).
 # Push a tag made by `pnpm release <version> --tag` to run it. The release is
 # created as a draft; publish it on GitHub when you're happy with it.
+# To try it without releasing, choose Run workflow on the Actions page: it
+# builds, signs and checks everything, and keeps the files as artifacts.
 # The macOS app is signed with a Developer ID and notarized when the APPLE_*
 # secrets exist, and ad hoc signed when they don't.
 # Actions are pinned to the same commit SHAs as ci.yml.
@@ -10,6 +12,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -51,10 +54,12 @@ jobs:
 
       - name: Version matches the tag
         run: |
-          tag="${GITHUB_REF_NAME#v}"
           app=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
-          test "$tag" = "$app" || { echo "tag $tag but tauri.conf.json says $app"; exit 1; }
-          grep -q "^## $tag" CHANGELOG.md || { echo "CHANGELOG.md has no ## $tag section"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$app" ]; then
+            echo "tag $GITHUB_REF_NAME but tauri.conf.json says $app"; exit 1
+          fi
+          grep -q "^## $app" CHANGELOG.md || { echo "CHANGELOG.md has no ## $app section"; exit 1; }
+          echo "RELEASE_TAG=v$app" >> "$GITHUB_ENV"
 
       - name: Import the Developer ID certificate
         if: env.DEVELOPER_ID == 'true'
@@ -131,17 +136,28 @@ jobs:
       - name: Updater manifest
         run: |
           archive=$(ls target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz)
-          node scripts/updater-manifest.mjs latest.json "$GITHUB_REF_NAME" \
+          node scripts/updater-manifest.mjs latest.json "$RELEASE_TAG" \
             "darwin-aarch64,darwin-x86_64,darwin-universal=$archive"
 
+      - name: Keep the files of a trial run
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: |
+            target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            latest.json
+          retention-days: 3
+
       - name: Draft the GitHub release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           awk -v v="## $version" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           bundle=target/universal-apple-darwin/release/bundle
-          gh release create "$GITHUB_REF_NAME" --draft --title "switchyard $version" --notes-file "$RUNNER_TEMP/notes.md" \
+          gh release create "$RELEASE_TAG" --draft --title "switchyard $version" --notes-file "$RUNNER_TEMP/notes.md" \
             "$bundle"/dmg/*.dmg "$bundle"/macos/*.app.tar.gz "$bundle"/macos/*.app.tar.gz.sig latest.json
 
       - name: Remove the temporary keychain
@@ -194,9 +210,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          tag="v$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")"
           deb=$(ls target/release/bundle/deb/*.deb)
           appimage=$(ls target/release/bundle/appimage/*.AppImage)
-          gh release download "$GITHUB_REF_NAME" --pattern latest.json
-          node scripts/updater-manifest.mjs latest.json "$GITHUB_REF_NAME" \
+          if [ "$GITHUB_REF_TYPE" = tag ]; then gh release download "$tag" --pattern latest.json; fi
+          node scripts/updater-manifest.mjs latest.json "$tag" \
             "linux-x86_64-deb=$deb" "linux-x86_64-appimage=$appimage"
-          gh release upload "$GITHUB_REF_NAME" "$deb" "$appimage" latest.json --clobber
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            gh release upload "$tag" "$deb" "$appimage" latest.json --clobber
+          fi
+
+      - name: Keep the packages of a trial run
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: |
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
+          retention-days: 3

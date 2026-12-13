@@ -5,7 +5,7 @@
 
 ## Summary
 
-One command prepares a release and one tag push builds it. `pnpm release <version>` sets the version everywhere and checks that the changelog has notes for it. Pushing the tag runs a GitHub Actions workflow on macOS that builds the universal app with the engine inside, signs everything with your Developer ID, notarizes and staples it, checks the bundle against spec 0001's release proofs, and publishes a GitHub release with a DMG, the updater archive (spec 0028) and the notes. Decided in one pass; choices marked **Assumed** are the recommended option.
+One command prepares a release and one tag push builds it. `pnpm release <version>` sets the version everywhere and checks that the changelog has notes for it. Pushing the tag runs a GitHub Actions workflow on macOS that builds the universal app with the engine inside, signs everything with your Developer ID, notarizes and staples it, checks the bundle against spec 0001's release proofs, and publishes a GitHub release with a DMG, the updater archive (spec 0028) and the notes. Until there is an Apple Developer account, releases are ad hoc signed instead (AC-6). Decided in one pass; choices marked **Assumed** are the recommended option.
 
 ## Requirements
 
@@ -17,6 +17,7 @@ One command prepares a release and one tag push builds it. `pnpm release <versio
 
 - **AC-6** (added 2026-12-13, decided by the owner: no Apple Developer account for now): Without the `APPLE_*` secrets the workflow still releases. The app is ad hoc signed, the release check runs without `--require-team-id`, and stapling and `spctl` are skipped; `codesign --verify` must pass either way. The README and the release notes say how to open the app past the macOS warning. With the secrets, AC-2 and AC-3 apply unchanged.
 - **AC-7** (added 2026-12-13): `scripts/updater-manifest.mjs` writes `latest.json` for macOS and, from the Linux job, for `.deb` and AppImage. It refuses a file signed with a key other than the app's `plugins.updater.pubkey`. `pnpm release --tag` refuses while anything but the release's own files is uncommitted.
+- **AC-8** (added 2026-12-14): The release workflow can be started by hand (`workflow_dispatch`). It builds, signs and checks all packages, keeps them as artifacts for three days, and creates no release.
 
 ## Build plan
 

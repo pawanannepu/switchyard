@@ -50,7 +50,7 @@ Two parallel tracks and a route that switches between them, which together read 
 
 - `icon.svg`: the app icon, on Apple's 1024 grid. `icon-small.svg`: the same with thicker tracks on whole pixels, for 16 and 32 px.
 - `tray.svg`: black on clear, for the menu bar, where macOS picks the color. `mark.svg`: the mark alone.
-- Orange (`#ff7a1a`) is for the app icon only. In the app the mark is one color, because color means status.
+- Red (`#e5161f`) is for the app icon and the website only. In the app the mark is one color, because color means status.
 
 ## Rules
 

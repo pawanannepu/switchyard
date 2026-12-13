@@ -50,6 +50,12 @@ export default defineConfig(
     languageOptions: { globals: globals.node },
   },
 
+  // The website's script runs in the browser.
+  {
+    files: ["apps/website/public/site.js"],
+    languageOptions: { globals: globals.browser },
+  },
+
   // The OpenCode adapter fills these in when it writes the plugin for a run.
   {
     files: ["crates/sy-adapters/opencode/src/plugin.js"],

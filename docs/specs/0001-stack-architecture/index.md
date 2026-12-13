@@ -93,11 +93,17 @@ crates/
   sy-adapter-api/          # AgentAdapter trait + adapter facing types (shape decided in spec for feature 4)
   sy-core/                 # domain + orchestration; defines the ports (traits)
   sy-infra/                # implements the ports: SQLite, git CLI, PTY, keychain, OS paths, login env
-  sy-adapters/claude/      # first adapter (feature 8); codex, gemini, opencode, generic, fake follow
+  sy-adapters/<agent>/     # one crate per agent: claude, codex, gemini, opencode, generic, and fake for tests
   sy-daemon/               # binary `switchyardd`: composition root + socket server
+  sy-log/                  # logging and redaction for every process (spec 0005)
+  sy-signal/               # bundled helper: an agent's hooks call it (spec 0003)
+  sy-mcp/                  # bundled helper: switchyard's MCP server for agents (spec 0028)
+  sy-devbridge/            # dev and test only: WebSocket to the engine socket
+  sy-fake-agent/           # dev and test only: the scripted agent (spec 0003)
 apps/desktop/
   src-tauri/               # app host: relay, tray, notifications, engine launcher
   src/                     # React UI
+apps/website/              # static website, built from docs/ (spec 0031)
 packages/protocol-ts/      # generated TS types + typed RPC client with a pluggable Transport
 ```
 
@@ -110,12 +116,13 @@ These rules keep "a new agent never touches the core" and "nothing in the core t
 | `sy-adapter-api` | serde, serde_json, thiserror, vte (changed by [spec 0003](../0003-agent-adapter-contract-fake-agent/index.md): the contract is pure and synchronous) | `sy-core`, `sy-infra`, any adapter |
 | `sy-log` (added by [spec 0005](../0005-logging-diagnostics/index.md)) | no workspace crate | every workspace crate |
 | `sy-core` | `sy-adapter-api`, `sy-log`, serde, tokio, thiserror, tracing | `sy-infra`, any adapter, tauri, rusqlite, portable-pty, keyring. No `cfg(target_os)` code. |
-| `sy-infra` | `sy-core` (to implement its ports), `sy-log`, rusqlite, portable-pty, keyring, sysinfo (spec 0004) | `sy-daemon`, tauri, any adapter |
+| `sy-infra` | `sy-core` (to implement its ports), `sy-adapter-api`, `sy-log`, rusqlite, portable-pty, keyring, sysinfo (spec 0004), avt (spec 0032) | `sy-daemon`, tauri, any adapter |
 | `sy-adapters/*` | `sy-adapter-api` only (plus general utility crates) | `sy-core`, `sy-infra`, any other adapter |
 | `sy-daemon` | everything above | tauri |
 | `apps/desktop/src-tauri` | `sy-protocol`, `sy-client`, `sy-log`, tauri and its plugins | `sy-core`, `sy-infra`, `sy-daemon`, adapters |
 | `sy-devbridge` (dev and test only) | `sy-protocol`, `sy-client`, `sy-log` | everything else |
 | `sy-signal` (hook helper, bundled beside `switchyardd`, spec 0003) | `sy-protocol`, `sy-client` | everything else |
+| `sy-mcp` (MCP server for agents, bundled beside `switchyardd`, [spec 0028](../0028-agent-managed-workspaces.md)) | `sy-protocol`, `sy-client` | everything else |
 | `sy-fake-agent` (dev and test only, spec 0003) | no workspace crate | every workspace crate |
 | UI (`apps/desktop/src`) | `packages/protocol-ts`, React and the UI libraries | Tauri's file system, shell or HTTP plugins |
 
@@ -127,7 +134,7 @@ Operating system specific code (`cfg(target_os)`) lives only in `sy-infra`, `sy-
 - **Framing.** JSON-RPC 2.0, one UTF-8 message per line (newline delimited JSON). The longest line the engine accepts is 1 MiB; a longer one closes that connection with an error logged, and the engine and its other clients carry on. `sy-client` refuses to send one, so an oversized request fails alone with `MessageTooLarge`. The longest line a client accepts from the engine is 32 MiB, because a full `run.attach` replay is about 2.7 MiB as base64 and a diff holds up to 4 MiB of patch. The engine answers `MessageTooLarge` instead of sending a longer one. (Amended 2026-12-12: both directions shared the 1 MiB limit, so opening the terminal of an agent with more than about 786 KB of output dropped the app's one connection, and with it every agent's screen.)
 - **Handshake.** The first call on every connection is `session.hello { client: "desktop" | "cli" | "test", client_version, protocol: { major, minor } }`. The engine replies `{ engine_version, pid, protocol: { major, minor } }`. They're compatible when the majors match. Minors only add things (new methods, new optional fields). After an incompatible `hello`, the connection stays open, but only the stable methods below work.
 - **Stable methods** (frozen across every protocol version, legal before `hello` and after an incompatible one): `session.hello`, `engine.info` (returns `engine_version`, `pid`, `protocol`, running agent count), `engine.drain` (exit as soon as no agent is running, whatever clients are connected) and `engine.shutdown` (stop agents per *Shutdown*, then exit). Everything else needs a compatible `hello`.
-- **Naming.** Methods are `<area>.<verb>` (`project.add`, `task.start`, `run.attach`). Engine to client events are JSON-RPC notifications named `<area>.<event>` (`run.output`, `run.status`, `approval.requested`).
+- **Naming.** Methods are `<area>.<verb>` (`project.add`, `task.create`, `run.attach`). Engine to client events are JSON-RPC notifications named `<area>.<event>` (`run.output`, `run.status`, `approval.requested`).
 - **Terminal streams.** `run.attach { run_id }` returns bytes that draw the run's terminal as it is now, with its scrollback (spec 0032, AC-8), plus `end_offset`, the run's total byte count they stand for, and the terminal's `cols` and `rows`. Live `run.output { run_id, offset, data_b64 }` notifications follow, batched about every 16 ms per run. `offset` is the byte position of the chunk's first byte in that run's whole output, counted per run (not per connection), so the client drops any byte below `end_offset` and never shows a gap or a duplicate. Input goes through `run.input { run_id, data_b64 }`, capped at 64 KiB per message (a bigger paste is split by the client), and resizes through `run.resize`. The full output also goes to an append only log on disk (its layout and retention are feature 3's).
 - **Backpressure.** Each client has an outgoing queue capped at 8 MiB (bytes, not messages). If a client falls behind, the engine drops that client's live stream for the affected run and sends `run.resync_needed { run_id }`, and the client attaches again. Resyncs are throttled to one every 2 seconds per run per client. A client that stays too slow sees a "stream paused, resume" state instead of looping. A slow window never slows or blocks an agent.
 - **Errors.** Standard JSON-RPC error codes, plus app codes in the reserved server range (`-32000` to `-32099`), defined once as an enum in `sy-protocol` and blocked out by area (session, engine, project, task, run and so on).
@@ -172,7 +179,7 @@ Paths are resolved by `sy-infra` per OS, never hardcoded in the core. The databa
 
 - **Engine.** Rust integration tests start `switchyardd` with `SWITCHYARD_DATA_DIR=/tmp/sy-<random>` and drive it over the real socket, with the fake agent (feature 4).
 - **Secrets in tests.** Tests use a file backed secret store behind the `Secrets` port, never the real Keychain. CI never touches a keychain. Local dev builds are signed with one stable development certificate, so Keychain items don't prompt again after every rebuild.
-- **Dev only engine methods.** A `devtools` Cargo feature on `sy-daemon` adds `dev.*` methods, starting with `dev.synthetic_run { count, bytes_per_sec, echo }`, which creates fake runs that stream output and, with `echo`, write `run.input` straight back as output. Release builds are compiled without the feature, and a release check fails if any `dev.*` method answers.
+- **Dev only engine methods.** A `devtools` Cargo feature on `sy-daemon` adds `dev.*` methods, starting with `dev.synthetic_run { count, bytes_per_sec, echo }` (replaced by `dev.agent_run` and the fake agent in spec 0003), which creates fake runs that stream output and, with `echo`, write `run.input` straight back as output. Release builds are compiled without the feature, and a release check fails if any `dev.*` method answers.
 - **UI.** `packages/protocol-ts` takes a `Transport`. The shipped app uses the Tauri channel transport. Dev and test builds can use a WebSocket transport to `sy-devbridge`, a dev only binary that forwards a random localhost port, protected by a random token, to the engine socket. At startup it prints one JSON line, `{"port": …, "token": …}`, which the Playwright setup reads. It's excluded from release bundles. Playwright drives the Vite build through it, and Vitest covers units.
 - **Packaged app.** A short manual or scripted smoke check per release (feature 24). Notifications and the menu bar are verified only in the built, signed `.app`, never in `tauri dev`, because macOS attributes an unsigned dev build's notifications to the terminal.
 

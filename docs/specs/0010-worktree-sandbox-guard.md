@@ -9,7 +9,7 @@ Every agent runs inside an operating system sandbox that lets it write only to i
 
 ## Requirements
 
-- **AC-1**: On macOS every agent run is spawned through `/usr/bin/sandbox-exec -p <profile>` (**Assumed**: the same mechanism Claude Code's own sandbox uses). The profile allows everything except file writes, and allows writes only under: the worktree, the repository's git common dir, `/private/tmp`, `/private/var/folders`, `/dev`, the agent config and cache dirs (`~/.claude`, `~/.claude.json*`, `~/.codex`, `~/.gemini`, `~/.config`, `~/.local`, `~/.cache`, `~/.npm`, `~/Library/Caches`, `~/Library/Application Support/<agent dirs>`), and any absolute paths in project setting `sandbox.writable` (array of strings).
+- **AC-1**: On macOS every agent run is spawned through `/usr/bin/sandbox-exec -p <profile>` (**Assumed**: the same mechanism Claude Code's own sandbox uses). The profile allows everything except file writes, and allows writes only under: the worktree, the repository's git common dir, `/private/tmp`, `/private/var/folders`, `/dev`, the agent config and cache dirs and those of the package managers they run (`~/.claude`, `~/.claude.json*`, `~/.codex`, `~/.gemini`, `~/.opencode`, `~/.config`, `~/.local`, `~/.cache`, `~/.npm`, `~/.bun`, `~/.pnpm-store`, `~/.yarn`, `~/.cargo/registry`, `~/.cargo/git`, `~/.rustup/tmp`, `~/go/pkg`, `~/.gradle`, `~/.m2`, `~/Library/Caches`, `~/Library/Logs`, `~/Library/pnpm`, `~/Library/Application Support/Claude`), `~/.switchyard/worktrees`, and any absolute paths in project setting `sandbox.writable` (array of strings). The lists are `AGENT_HOME_DIRS` in `crates/sy-daemon/src/launch.rs` and `profile` in `crates/sy-infra/src/sandbox.rs`.
 - **AC-2**: Project setting `sandbox.enabled` (default `true`) turns it off for one project; the workspace header shows a Sandboxed or Not sandboxed chip with the reason. Where the OS has no sandbox (other platforms until feature 35), runs start unsandboxed and the chip says so.
 - **AC-3**: Paths in the profile are canonical (symlinks resolved) and escaped for SBPL string literals; a path that can't be represented is left out (never widened).
 - **AC-4**: Destructive methods refuse without `confirm: true` with `ConfirmRequired`: `workspace.merge`, `workspace.discard`, `workspace.hunk` with action `reject` (feature 20), `workspace.pick_winner` (feature 22), `pr.push` (feature 28), `task.delete` (feature 30). The UI always confirms them first, with destructive styling, and discard deletes the branch only when ticked.
@@ -19,7 +19,7 @@ Every agent runs inside an operating system sandbox that lets it write only to i
 
 ## Decision
 
-A `Sandbox` port in `sy-core` (`wrap(spawn, policy) → spawn`), implemented in `sy-infra` as `MacSandbox`; the engine's launch hooks build the policy per run. Network and reads stay open: agents need their APIs and your toolchains.
+A `Sandbox` port in `sy-core` (`wrap(spawn, policy) → spawn`), implemented in `sy-infra` as `MacSandbox`; the engine's launch hooks build the policy per run. Network and reads stay open: agents need their APIs and your toolchains. Because the whole `~/.switchyard/worktrees` folder is writable, the sandbox protects your checkout and the rest of your disk, not one task's worktree from another's. Codex confines its own commands and isn't wrapped (spec 0014).
 
 ## Build plan
 

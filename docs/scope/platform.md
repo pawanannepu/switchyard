@@ -8,12 +8,13 @@ Releases, documentation, updates and reach. Back to the [index](index.md).
 A signed, notarized macOS download for early users, built by a repeatable release pipeline.
 **Done when:** one release command or CI run produces a signed and notarized macOS build; it installs and opens with no security warnings; each release has a version and notes.
 **For now** (decided 2026-12-13): releases go out ad hoc signed, without an Apple Developer account, so macOS warns on the first launch (spec 0021, AC-6). Signing and notarization start once the Apple secrets exist.
-spec [0021](../specs/0021-signed-macos-release.md) · code in `.github/workflows/release.yml`, `scripts/release.mjs`, `scripts/build-engine.mjs`, `CHANGELOG.md`, `apps/desktop/src-tauri/tauri.conf.json`
+spec [0021](../specs/0021-signed-macos-release.md) · code in `.github/workflows/release.yml`, `scripts/release.mjs`, `scripts/build-engine.mjs`, `scripts/release-check.mjs`, `scripts/updater-manifest.mjs`, `CHANGELOG.md`, `apps/desktop/src-tauri/tauri.conf.json`
 - [x] Design it (spec): `/architect signed macos release`
 - [x] Build it: `/develop signed macos release`
   - [x] Version script and changelog gate (AC-1)
   - [x] Release workflow: universal build, signing, notarization (AC-2, AC-5)
   - [x] Release check, staple, draft release with updater artifacts (AC-3, AC-4)
+  - [x] Ad hoc signed releases, the updater feed for every platform, a trial run that publishes nothing (AC-6 to AC-8)
 - [ ] Verify it: `/check verify signed macos release` (skipped in the one pass build)
 - [ ] Test it: `/test signed macos release` (skipped in the one pass build)
 - [ ] Review it (fresh model): `/check review signed macos release`
@@ -22,12 +23,13 @@ spec [0021](../specs/0021-signed-macos-release.md) · code in `.github/workflows
 ### 25. User & contributor docs · in-progress
 Clear docs for people using switchyard and for people contributing to it, especially new adapters.
 **Done when:** the user guide covers install, a quickstart and every MVP feature; the contributor guide covers the architecture, writing an adapter, running tests with the fake agent and the release process; docs live in the repo and are updated as features ship.
-spec [0031](../specs/0031-user-contributor-docs.md) · code in `README.md`, `docs/user-guide.md`, `docs/contributing.md`, `docs/agents/`
+spec [0031](../specs/0031-user-contributor-docs.md) · code in `README.md`, `docs/user-guide.md`, `docs/guide/`, `docs/contributing.md`, `docs/agents/`, `apps/website`
 - [x] Design it (spec): `/architect user & contributor docs`
 - [x] Build it: `/develop user & contributor docs`
   - [x] README (AC-1)
   - [x] User guide (AC-2)
   - [x] Contributor guide (AC-3)
+  - [x] Website (AC-5)
 - [ ] Verify it: `/check verify user & contributor docs` (skipped in the one pass build)
 - [ ] Test it: `/test user & contributor docs` (skipped in the one pass build)
 - [ ] Review it (fresh model): `/check review user & contributor docs`

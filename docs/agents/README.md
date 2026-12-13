@@ -1,6 +1,8 @@
 # Custom agent configs
 
-Any command line agent can run in switchyard from a small JSON config (spec 0015). Add one on the Agents screen: paste a config, or start from the template. Share yours by adding a file here.
+Any command-line agent can run in switchyard from a small JSON config. To add one, go to **Agents**, click **Add custom agent**, and paste a config or change the template. If yours works well, share it by adding a file to this folder.
+
+The config has these fields:
 
 | Field | Meaning |
 |---|---|
@@ -19,4 +21,4 @@ Any command line agent can run in switchyard from a small JSON config (spec 0015
 | `stop_keys` | Keys typed to stop it gently. Default Ctrl C. |
 | `success_codes` | Exit codes that mean finished. Default `[0]`. |
 
-Examples: [pk.json](pk.json), [aider.json](aider.json).
+For complete examples, see [pk.json](pk.json) and [aider.json](aider.json).

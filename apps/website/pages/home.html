@@ -1,0 +1,302 @@
+<!--{"title":"switchyard: run coding agents side by side","description":"A free desktop app that runs Claude Code, Codex, Gemini CLI and OpenCode at the same time, each in its own git worktree. Answer, review and merge in one place."}-->
+<main id="content" tabindex="-1">
+  <section class="hero">
+    <div class="hero-art">{{img hero eager}}</div>
+    <div class="wrap">
+      <h1>Every coding agent on its own track</h1>
+      <div class="hero-row">
+        <p>
+          switchyard runs Claude Code, Codex, Gemini CLI and OpenCode side by side, each in its own git worktree. Answer
+          what they ask, review what they changed, and merge what you like.
+        </p>
+        <div class="actions">
+          <a class="button light" href="{{root}}download/">Download for macOS or Linux</a>
+          <a class="text-link" href="{{root}}docs/first-task/">Run your first task</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="demo pair">
+    <div class="wrap">
+      <div class="text">
+        <h2>Watch two agents take one task</h2>
+        <p>
+          Claude Code and OpenCode get the same prompt. One asks for permission, both results are compared, and the
+          better one is merged. The recording takes 53 seconds, with the waiting cut out.
+        </p>
+      </div>
+      <div class="film">
+        <video
+          src="{{root}}media/switchyard-demo.mp4"
+          poster="{{root}}images/demo-poster.webp"
+          width="918"
+          height="692"
+          preload="none"
+          playsinline
+          controls
+          aria-label="Screen recording without sound: two agents redesign the same web page in switchyard, from the prompt to the merge"
+        ></video>
+        <button type="button" class="play" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" /></svg>Play the demo
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="tracks">
+    <div class="wrap">
+      <div class="intro">
+        <h2>Five agents can edit the same file</h2>
+        <p>
+          Every task gets a git worktree: its own folder, on its own branch. Agents stay out of each other's way, and
+          your checkout doesn't change until you merge. <a href="{{root}}docs/how-it-works/">How it works</a>
+        </p>
+      </div>
+      <svg
+        class="diagram wide"
+        viewBox="0 0 1200 470"
+        role="img"
+        aria-label="A track diagram. Four branches leave main. Three are still open: one needs you, one is working and one waits for your turn. The fourth has merged back into main."
+      >
+        <g class="lines">
+          <path class="branch" pathLength="1" d="M96 330H110Q124 330 134 320L374 80Q384 70 398 70H900" />
+          <path class="branch" pathLength="1" d="M236 330H250Q264 330 274 320L424 170Q434 160 448 160H1010" />
+          <path class="branch" pathLength="1" d="M376 330H390Q404 330 414 320L474 260Q484 250 498 250H860" />
+          <path
+            class="branch"
+            pathLength="1"
+            d="M60 330H124Q138 330 148 340L218 410Q228 420 242 420H640Q654 420 664 410L734 340Q744 330 758 330H800"
+          />
+          <path class="main" pathLength="1" d="M0 330H1200" />
+          <path class="stop" d="M900 52V88M1010 142V178M860 232V268" />
+        </g>
+        <g class="names">
+          <text x="400" y="50">Limit requests per client</text>
+          <text class="state" x="922" y="77">Needs you</text>
+          <text x="450" y="140">Describe the API in OpenAPI</text>
+          <text class="state" x="1032" y="167">Working</text>
+          <text x="500" y="230">Reject dates that aren't dates</text>
+          <text class="state" x="882" y="257">Your turn</text>
+          <text x="244" y="400">Add a health check</text>
+          <text class="state" x="700" y="427">Merged</text>
+          <text x="1200" y="310" text-anchor="end">main</text>
+        </g>
+      </svg>
+      <svg class="diagram tall" viewBox="0 0 360 560" aria-hidden="true">
+        <g class="lines">
+          <path class="branch" pathLength="1" d="M20 30V44Q20 54 28 62L48 82Q56 90 66 90H330" />
+          <path class="branch" pathLength="1" d="M20 140V154Q20 164 28 172L48 192Q56 200 66 200H330" />
+          <path class="branch" pathLength="1" d="M20 250V264Q20 274 28 282L48 302Q56 310 66 310H330" />
+          <path
+            class="branch"
+            pathLength="1"
+            d="M20 360V374Q20 384 28 392L48 412Q56 420 66 420H300Q314 420 314 434V474Q314 490 298 490H66Q56 490 48 498L28 518Q20 526 20 536V550"
+          />
+          <path class="main" pathLength="1" d="M20 0V560" />
+          <path class="stop" d="M330 77V103M330 187V213M330 297V323" />
+        </g>
+        <g class="names">
+          <text x="66" y="54">Limit requests per client</text>
+          <text class="state" x="66" y="74">Needs you</text>
+          <text x="66" y="164">Describe the API in OpenAPI</text>
+          <text class="state" x="66" y="184">Working</text>
+          <text x="66" y="274">Reject dates that aren't dates</text>
+          <text class="state" x="66" y="294">Your turn</text>
+          <text x="66" y="384">Add a health check</text>
+          <text class="state" x="66" y="404">Merged</text>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <section class="agents">
+    <div class="wrap">
+      <div class="intro">
+        <h2>Bring the agents you already use</h2>
+        <p>
+          switchyard starts the command-line agents on your computer, signed in as you are. There's no extra account and
+          no API key to paste in. <a href="{{root}}docs/agents/">What each agent supports</a>
+        </p>
+      </div>
+      <ul class="names-list">
+        <li>Claude Code</li>
+        <li>Codex</li>
+        <li>Gemini CLI</li>
+        <li>OpenCode</li>
+        <li><a href="{{root}}docs/custom-agents/">Any other, with a short JSON file</a></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="ask">
+    <div class="ask-art">
+      {{img switchman lazy "An engraving of a switchman bending over a switch lever in a rail yard"}}
+    </div>
+    <div class="wrap">
+      <img
+        class="request"
+        src="{{root}}images/request.webp"
+        width="1301"
+        height="1031"
+        loading="lazy"
+        alt="A request in switchyard: Claude Code wants to run a command. The whole command is shown, with the agent's reason and the buttons Approve and Deny."
+      />
+      <div class="ask-text">
+        <h2>They ask. You throw the switch.</h2>
+        <p>
+          An agent that wants to run a command or edit a file stops and waits. Every request from every project lands in
+          one list, with the full command, the reason, and what led up to it.
+        </p>
+        <p>
+          Press <kbd>A</kbd> to approve or <kbd>D</kbd> to deny, and add a note if it should try something else.
+          <a href="{{root}}docs/approvals/">Answer requests</a>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="pair">
+    <div class="wrap">
+      <div class="text">
+        <h2>Read the diff, then talk back</h2>
+        <p>
+          Undo a single line, fix one yourself, or leave a comment where the problem is. Your comments go to the agent
+          as one message, and it carries on in the same session. <a href="{{root}}docs/review/">Review and merge</a>
+        </p>
+      </div>
+      {{img review-dark lazy "The Changes tab: a diff of three files, with a comment being written under a change"}}
+    </div>
+  </section>
+
+  <section class="pair flip">
+    <div class="wrap">
+      <div class="text">
+        <h2>Give one task to two agents</h2>
+        <p>
+          Put different models on the same prompt and read the results side by side: time, files, lines, and what each
+          one says it did. Pick a winner, and switchyard merges it and clears away the rest.
+          <a href="{{root}}docs/compare/">Compare agents</a>
+        </p>
+      </div>
+      {{img compare-dark lazy "The Compare screen: the same task done by two models, each with its time, changed lines
+      and summary"}}
+    </div>
+  </section>
+
+  <section class="engine">
+    <div class="engine-art">{{img roundhouse lazy}}</div>
+    <div class="wrap">
+      <h2>Close the window. The work goes on.</h2>
+      <p>
+        Agents run in a small background engine, so you can close the app, or update it, while they work. If your
+        computer restarts, resume each agent in the session it had.
+      </p>
+      <p>
+        The engine listens only on a private socket on your machine. switchyard has no account, no server and no
+        telemetry. <a href="{{root}}docs/privacy/">Privacy and security</a>
+      </p>
+    </div>
+  </section>
+
+  <section class="rest">
+    <div class="wrap">
+      <h2>Made for real projects</h2>
+      <dl>
+        <div>
+          <dt><a href="{{root}}docs/sandbox/">Sandbox</a></dt>
+          <dd>The operating system keeps an agent from writing to your checkout and the rest of your disk.</dd>
+        </div>
+        <div>
+          <dt><a href="{{root}}docs/project-setup/">Setup scripts</a></dt>
+          <dd>Install dependencies and copy your .env file before an agent starts, in every workspace.</dd>
+        </div>
+        <div>
+          <dt><a href="{{root}}docs/pull-requests/">Pull requests</a></dt>
+          <dd>Push, open one on GitHub, and send a failing CI log back to the agent.</dd>
+        </div>
+        <div>
+          <dt><a href="{{root}}docs/limits/">Queue</a></dt>
+          <dd>Set how many agents run at once. The others wait in line and start by themselves.</dd>
+        </div>
+        <div>
+          <dt><a href="{{root}}docs/limits/#see-time-tokens-and-cost">Usage</a></dt>
+          <dd>See time, tokens and cost per project, task or agent. What an agent doesn't report stays unknown.</dd>
+        </div>
+        <div>
+          <dt><a href="{{root}}docs/project-setup/#add-environment-variables-and-secrets">Secrets</a></dt>
+          <dd>Keep keys in the system's keychain, and give them only to the scripts or agents that need them.</dd>
+        </div>
+        <div>
+          <dt><a href="{{root}}docs/project-setup/#connect-mcp-servers">MCP servers</a></dt>
+          <dd>Configure a server once per project, and every agent that supports it gets it.</dd>
+        </div>
+        <div>
+          <dt><a href="{{root}}docs/project-setup/#save-prompts-as-templates">Templates</a></dt>
+          <dd>Save the prompts you write often, with blanks to fill in when you start.</dd>
+        </div>
+        <div>
+          <dt><a href="{{root}}docs/shortcuts/">Keyboard</a></dt>
+          <dd>Reach every action from the command palette, and the common ones with one key.</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="faq">
+    <div class="wrap">
+      <h2>Before you install</h2>
+      <div>
+        <details>
+          <summary>What does it cost?</summary>
+          <p>
+            switchyard is free and open source. Your agents use the subscription or API account you already have with
+            their makers, and running several at once uses it up faster. You can
+            <a href="{{root}}docs/limits/">limit how many run</a>.
+          </p>
+        </details>
+        <details>
+          <summary>Does my code leave my computer?</summary>
+          <p>
+            switchyard doesn't send it anywhere. Your agents are separate programs, and send what they read to their own
+            providers, as they do in a terminal. See <a href="{{root}}docs/privacy/">Privacy and security</a>.
+          </p>
+        </details>
+        <details>
+          <summary>Why does macOS warn me the first time?</summary>
+          <p>
+            The app isn't signed with an Apple Developer ID. You allow it once in System Settings. The
+            <a href="{{root}}docs/install/#install-on-macos">install guide</a> shows each step.
+          </p>
+        </details>
+        <details>
+          <summary>Does it run on Linux and Windows?</summary>
+          <p>
+            On Linux, yes, as a Debian package and an AppImage. They're newer and less tested than the macOS app.
+            There's no Windows version.
+          </p>
+        </details>
+        <details>
+          <summary>Can I keep using my editor and terminal?</summary>
+          <p>
+            Yes. Each workspace is an ordinary folder with an ordinary branch. Open it in your editor or terminal app
+            with one key.
+          </p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="close">
+    <div class="close-art">{{img tracks lazy}}</div>
+    <div class="wrap">
+      <h2>Start with one task</h2>
+      <p>Install switchyard, add a repository, and hand out your first task. It takes about ten minutes.</p>
+      <div class="actions">
+        <a class="button light" href="{{root}}download/">Download switchyard</a>
+        <a class="text-link" href="{{root}}docs/">Read the docs</a>
+      </div>
+    </div>
+  </section>
+</main>
+{{footer}}

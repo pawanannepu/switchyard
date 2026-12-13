@@ -4,6 +4,7 @@ description = "switchyard adapter for Gemini CLI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Rule (spec 0001): sy-adapter-api only (plus general utility crates).

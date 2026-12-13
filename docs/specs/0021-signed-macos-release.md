@@ -15,6 +15,9 @@ One command prepares a release and one tag push builds it. `pnpm release <versio
 - **AC-4**: The GitHub release (draft, so you publish it) carries the DMG, the `.app.tar.gz` and its signature for the updater, `latest.json`, and the changelog section as notes.
 - **AC-5**: Secrets the workflow needs: `APPLE_CERTIFICATE` (base64 .p12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `APPLE_API_KEY_P8` (the key's text), `TAURI_SIGNING_PRIVATE_KEY` and its password (spec 0028). None are in the repo.
 
+- **AC-6** (added 2026-12-13, decided by the owner: no Apple Developer account for now): Without the `APPLE_*` secrets the workflow still releases. The app is ad hoc signed, the release check runs without `--require-team-id`, and stapling and `spctl` are skipped; `codesign --verify` must pass either way. The README and the release notes say how to open the app past the macOS warning. With the secrets, AC-2 and AC-3 apply unchanged.
+- **AC-7** (added 2026-12-13): `scripts/updater-manifest.mjs` writes `latest.json` for macOS and, from the Linux job, for `.deb` and AppImage. It refuses a file signed with a key other than the app's `plugins.updater.pubkey`. `pnpm release --tag` refuses while anything but the release's own files is uncommitted.
+
 ## Build plan
 
 1. `scripts/release.mjs` and `pnpm release`; `CHANGELOG.md`. (AC-1)
@@ -24,4 +27,4 @@ One command prepares a release and one tag push builds it. `pnpm release <versio
 ## Consequences
 
 **Positive**: a repeatable, signed, notarized build from a tag.
-**Negative**: needs an Apple Developer account and the secrets above before the first run.
+**Negative**: until there is an Apple Developer account, users meet a macOS warning on the first launch, and may be asked about their Keychain items after each update.

@@ -4,6 +4,7 @@ description = "Dev and test only: forwards a token protected localhost WebSocket
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Rule (spec 0001, amended by spec 0005): sy-protocol, sy-client and sy-log only. Never shipped in a release bundle.

@@ -4,6 +4,7 @@ description = "switchyard's agent hook helper: relays one hook call to the engin
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Rule (spec 0003): sy-protocol and sy-client only, like sy-devbridge. Bundled

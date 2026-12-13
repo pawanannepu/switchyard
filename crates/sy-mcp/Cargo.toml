@@ -4,6 +4,7 @@ description = "switchyard's MCP server: lets an agent create, check and close wo
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Like sy-signal: sy-protocol and sy-client only.

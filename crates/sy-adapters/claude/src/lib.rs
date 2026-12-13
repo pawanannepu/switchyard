@@ -334,10 +334,15 @@ impl AgentAdapter for ClaudeAdapter {
             args.push("--mcp-config".to_owned());
             args.push(format!("{dir}/{MCP_FILE}"));
         }
-        if let Some(mode) = &options.permission_mode {
-            args.push("--permission-mode".to_owned());
-            args.push(mode.clone());
-        }
+        // Always said: without it Claude Code picks a mode of its own, which can
+        // run commands without asking while switchyard says it asks.
+        args.push("--permission-mode".to_owned());
+        args.push(
+            options
+                .permission_mode
+                .clone()
+                .unwrap_or_else(|| "default".to_owned()),
+        );
         if let Some(model) = &options.model {
             args.push("--model".to_owned());
             args.push(model.clone());
@@ -1365,6 +1370,15 @@ mod tests {
                 "fix it"
             ]
         );
+    }
+
+    #[test]
+    fn a_launch_without_a_mode_should_tell_claude_to_ask() {
+        for options in [json!({}), Value::Null, json!({ "permission_mode": null })] {
+            let args = ClaudeAdapter.launch(&request(options)).unwrap().plan.args;
+            let at = args.iter().position(|a| a == "--permission-mode").unwrap();
+            assert_eq!(args[at + 1], "default");
+        }
     }
 
     #[test]

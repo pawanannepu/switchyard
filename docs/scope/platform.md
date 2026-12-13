@@ -7,6 +7,7 @@ Releases, documentation, updates and reach. Back to the [index](index.md).
 ### 24. Signed macOS release · in-progress
 A signed, notarized macOS download for early users, built by a repeatable release pipeline.
 **Done when:** one release command or CI run produces a signed and notarized macOS build; it installs and opens with no security warnings; each release has a version and notes.
+**For now** (decided 2026-12-13): releases go out ad hoc signed, without an Apple Developer account, so macOS warns on the first launch (spec 0021, AC-6). Signing and notarization start once the Apple secrets exist.
 spec [0021](../specs/0021-signed-macos-release.md) · code in `.github/workflows/release.yml`, `scripts/release.mjs`, `scripts/build-engine.mjs`, `CHANGELOG.md`, `apps/desktop/src-tauri/tauri.conf.json`
 - [x] Design it (spec): `/architect signed macos release`
 - [x] Build it: `/develop signed macos release`

@@ -4,6 +4,7 @@ description = "One logging convention for every switchyard process: redaction, e
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]

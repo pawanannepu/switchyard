@@ -4,6 +4,7 @@ description = "The interface every switchyard agent adapter implements"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Rule (spec 0001, as amended by spec 0003): serde, serde_json, thiserror and vte only.

@@ -4,6 +4,7 @@ description = "switchyard engine protocol: JSON-RPC wire types and JSON Schema g
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Rule (spec 0001): serde and schemars only, nothing else from the workspace.

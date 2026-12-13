@@ -4,6 +4,7 @@ description = "switchyard engine paths, socket transport, client connection and 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Rule (spec 0001): sy-protocol, tokio, serde_json, dirs (plus small utility crates).

@@ -14,9 +14,8 @@ unmaintained = "workspace"
 
 [licenses]
 # Permissive licences, plus MPL-2.0 (file level copyleft, which Tauri's HTML
-# stack pulls in). These are compatible with any open source licence the
-# project picks (spec 0001 follow up), so this list doesn't presume that choice.
-# Revisit it when the project licence is chosen.
+# stack pulls in). All of them are compatible with the project's own licence,
+# Apache-2.0.
 allow = [
   "Apache-2.0",
   "Apache-2.0 WITH LLVM-exception",
@@ -34,8 +33,8 @@ allow = [
 confidence-threshold = 0.93
 
 [licenses.private]
-# Workspace crates are `publish = false` and carry no licence field yet.
-ignore = true
+# Workspace crates are `publish = false` but carry the licence too, so check them.
+ignore = false
 
 [bans]
 # Tauri brings several majors of some crates; flag them, don't fail.

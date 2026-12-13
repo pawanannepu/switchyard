@@ -1,6 +1,8 @@
-# Signed, notarized macOS release from a version tag (spec 0021).
+# macOS and Linux release from a version tag (spec 0021).
 # Push a tag made by `pnpm release <version> --tag` to run it. The release is
 # created as a draft; publish it on GitHub when you're happy with it.
+# The macOS app is signed with a Developer ID and notarized when the APPLE_*
+# secrets exist, and ad hoc signed when they don't.
 # Actions are pinned to the same commit SHAs as ci.yml.
 
 name: Release
@@ -25,6 +27,8 @@ jobs:
     name: macOS universal
     runs-on: macos-15
     timeout-minutes: 90
+    env:
+      DEVELOPER_ID: ${{ secrets.APPLE_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -53,6 +57,7 @@ jobs:
           grep -q "^## $tag" CHANGELOG.md || { echo "CHANGELOG.md has no ## $tag section"; exit 1; }
 
       - name: Import the Developer ID certificate
+        if: env.DEVELOPER_ID == 'true'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -69,6 +74,7 @@ jobs:
           rm "$RUNNER_TEMP/cert.p12"
 
       - name: App Store Connect API key for notarization
+        if: env.DEVELOPER_ID == 'true'
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
@@ -79,7 +85,19 @@ jobs:
       - name: Build the engine (universal, no devtools)
         run: node scripts/build-engine.mjs --release --universal
 
+      - name: Build the app, ad hoc signed
+        if: env.DEVELOPER_ID != 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: >
+          pnpm --filter @switchyard/desktop tauri build
+          --target universal-apple-darwin
+          --config src-tauri/tauri.bundle.conf.json
+          --config '{"bundle":{"createUpdaterArtifacts":true}}'
+
       - name: Build, sign and notarize the app
+        if: env.DEVELOPER_ID == 'true'
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
@@ -92,10 +110,18 @@ jobs:
           --config src-tauri/tauri.bundle.conf.json
           --config '{"bundle":{"createUpdaterArtifacts":true,"macOS":{"signingIdentity":null}}}'
 
-      - name: Release check (spec 0001 proofs, Team ID required)
-        run: node scripts/release-check.mjs --require-team-id
+      # A broken signature reads as "damaged" on a user's Mac, with no way to open it.
+      - name: Release check (spec 0001 proofs)
+        run: |
+          codesign --verify --deep --strict target/universal-apple-darwin/release/bundle/macos/switchyard.app
+          if [ "$DEVELOPER_ID" = true ]; then
+            node scripts/release-check.mjs --require-team-id
+          else
+            node scripts/release-check.mjs
+          fi
 
       - name: Staple and assess
+        if: env.DEVELOPER_ID == 'true'
         run: |
           bundle=target/universal-apple-darwin/release/bundle
           xcrun stapler staple "$bundle/macos/switchyard.app"
@@ -104,19 +130,9 @@ jobs:
 
       - name: Updater manifest
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          bundle=target/universal-apple-darwin/release/bundle/macos
-          archive=$(ls "$bundle"/*.app.tar.gz | head -n 1)
-          signature=$(cat "$archive.sig")
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$archive")"
-          notes=$(awk -v v="## $version" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md)
-          node -e '
-            const [version, url, signature, notes] = process.argv.slice(1);
-            const platform = { signature, url };
-            const manifest = { version, notes, pub_date: new Date().toISOString(),
-              platforms: { "darwin-aarch64": platform, "darwin-x86_64": platform, "darwin-universal": platform } };
-            require("fs").writeFileSync("latest.json", JSON.stringify(manifest, null, 2));
-          ' "$version" "$url" "$signature" "$notes"
+          archive=$(ls target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz)
+          node scripts/updater-manifest.mjs latest.json "$GITHUB_REF_NAME" \
+            "darwin-aarch64,darwin-x86_64,darwin-universal=$archive"
 
       - name: Draft the GitHub release
         env:
@@ -129,7 +145,7 @@ jobs:
             "$bundle"/dmg/*.dmg "$bundle"/macos/*.app.tar.gz "$bundle"/macos/*.app.tar.gz.sig latest.json
 
       - name: Remove the temporary keychain
-        if: always()
+        if: always() && env.DEVELOPER_ID == 'true'
         run: security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
 
   linux:
@@ -167,11 +183,20 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           node scripts/build-engine.mjs --release
-          pnpm --filter @switchyard/desktop tauri build --config src-tauri/tauri.bundle.conf.json
+          pnpm --filter @switchyard/desktop tauri build \
+            --config src-tauri/tauri.bundle.conf.json \
+            --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          for package in target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage; do
+            test -f "$package.sig" || pnpm --filter @switchyard/desktop tauri signer sign "$PWD/$package"
+          done
 
-      - name: Add the packages to the draft release
+      - name: Add the packages and their updates to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bundle=target/release/bundle
-          gh release upload "$GITHUB_REF_NAME" "$bundle"/deb/*.deb "$bundle"/appimage/*.AppImage --clobber
+          deb=$(ls target/release/bundle/deb/*.deb)
+          appimage=$(ls target/release/bundle/appimage/*.AppImage)
+          gh release download "$GITHUB_REF_NAME" --pattern latest.json
+          node scripts/updater-manifest.mjs latest.json "$GITHUB_REF_NAME" \
+            "linux-x86_64-deb=$deb" "linux-x86_64-appimage=$appimage"
+          gh release upload "$GITHUB_REF_NAME" "$deb" "$appimage" latest.json --clobber

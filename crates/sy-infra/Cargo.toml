@@ -4,6 +4,7 @@ description = "switchyard infrastructure: the operating system specific implemen
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Rule (spec 0001): may use sy-core (to implement its ports), rusqlite, portable-pty, keyring.

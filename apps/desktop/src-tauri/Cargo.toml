@@ -4,6 +4,7 @@ description = "switchyard desktop app host: window, menu bar item, notifications
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

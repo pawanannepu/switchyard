@@ -1,6 +1,6 @@
 # Contributing to switchyard
 
-Thank you for helping. This guide covers how switchyard is built, how to run it, how to add an agent, how to test, and how releases work. Design decisions live in [docs/specs](specs/); the feature plan lives in [docs/scope](scope/index.md).
+Thank you for helping. This guide covers how switchyard is built, how to run it, how to add an agent, how to test, and how releases work. switchyard is under the [Apache License 2.0](../LICENSE), and so is what you contribute. Design decisions live in [docs/specs](specs/); the feature plan lives in [docs/scope](scope/index.md).
 
 ## Architecture
 
@@ -76,8 +76,10 @@ Every load bearing decision is a spec in `docs/specs/` (written with `/architect
 ## Releasing
 
 1. Add a `## <version>` section to [CHANGELOG.md](../CHANGELOG.md).
-2. `pnpm release <version> --tag` sets the version everywhere, commits and tags.
-3. `git push origin main v<version>` runs the release workflow: a universal macOS build signed and notarized, Linux packages, the updater feed, and a draft GitHub release.
-4. Check the draft and publish it.
+2. Commit everything else, then run `pnpm release <version> --tag`. It sets the version everywhere, commits it with the changelog, and tags.
+3. `git push origin main v<version>` runs the release workflow: a universal macOS build, Linux packages, the updater feed, and a draft GitHub release.
+4. Install from the draft, check it, and publish it.
 
-The workflow needs these repository secrets ([spec 0021](specs/0021-signed-macos-release.md)): `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `APPLE_API_KEY_P8`, `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Generate the updater key once with `pnpm tauri signer generate` and put its public key in `apps/desktop/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
+The workflow needs two repository secrets, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, which sign updates. Generate the updater key once with `pnpm tauri signer generate` and put its public key in `apps/desktop/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). The workflow fails if the two don't match. Never lose or replace this key: installed apps refuse updates signed with another one.
+
+The macOS app is ad hoc signed, so macOS blocks its first launch (the [README](../README.md#install) shows how to open it). To sign with a Developer ID and notarize instead, add `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` and `APPLE_API_KEY_P8` ([spec 0021](specs/0021-signed-macos-release.md)); the workflow uses them as soon as they exist.

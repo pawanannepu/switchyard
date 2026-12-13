@@ -4,7 +4,7 @@ switchyard runs AI coding agents side by side. Each task gets its own git worktr
 
 ## Install and first run
 
-1. Install switchyard (see the [README](../README.md)). You need git 2.38 or newer, and at least one agent CLI installed and signed in: Claude Code, Codex, Gemini CLI or OpenCode, or any command line agent you describe yourself.
+1. Install switchyard (see the [README](../README.md#install), which also shows how to get past the macOS warning on the first launch). You need git 2.38 or newer, and at least one agent CLI installed and signed in: Claude Code, Codex, Gemini CLI or OpenCode, or any command line agent you describe yourself.
 2. On first launch a short setup checks your Mac (git, your shell's environment, the sandbox), lists every agent as installed, signed in or missing with a hint to fix it, then helps you add a first project and start a first task. Every step can be skipped.
 3. Allow notifications when macOS asks, so you hear when an agent needs you.
 
@@ -145,7 +145,9 @@ Agents keep running when you close or quit the window. If the engine itself rest
 
 ## Updates
 
-switchyard checks for updates every six hours (switch it off in Settings). Each update's signature is verified before it's installed, the previous version is kept until the new one starts, and restarting never stops your agents.
+switchyard checks for updates every six hours (switch it off in Settings). Each update's signature is verified before it's installed, and restarting never stops your agents. On macOS the previous version is kept until the new one starts, and comes back by itself if the new one can't.
+
+If you keep secrets in switchyard, macOS may ask after an update whether the new version may use them in your Keychain. Choose **Always Allow**.
 
 ## Keyboard
 

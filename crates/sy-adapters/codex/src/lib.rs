@@ -16,9 +16,10 @@ use sy_adapter_api::{
     AdapterError, AgentAdapter, AgentEvent, AgentModel, ApprovalDetail, ApprovalRequest, Attempt,
     Capabilities, Decision, Detection, ExitInfo, ExitOutcome, FileChange, HookCall, HookOutcome,
     HookReply, HookResponse, Launch, LaunchPlan, LaunchRequest, LiveStatus, MessageRole,
-    ModelQuery, Probe, ProbeOutcome, ProbeResult, Progress, Report, Retries, RunDecoder,
-    ScreenView, SettledOutcome, SignedIn, StatusSource, StopPlan, Verdict, WaitReason, cut_text,
-    hook_command, model_answer, one_line, relative_to, str_at, unique_models,
+    ModelQuery, Probe, ProbeOutcome, ProbeResult, Progress, RecordReader, Report, Retries,
+    RunDecoder, ScreenView, SessionRecord, SettledOutcome, SignedIn, StatusSource, StopPlan,
+    Tokens, UsageReport, Verdict, WaitReason, cut_text, hook_command, model_answer, one_line,
+    relative_to, str_at, unique_models, utc_ms,
 };
 
 const PROGRAM: &str = "codex";
@@ -256,6 +257,14 @@ impl AgentAdapter for CodexAdapter {
         })
     }
 
+    fn record_reader(&self, since_ms: i64) -> Option<Box<dyn RecordReader>> {
+        Some(Box::new(Rollout {
+            since_ms,
+            before: Tokens::default(),
+            spent: Tokens::default(),
+        }))
+    }
+
     fn interpret_models(&self, result: &ProbeResult) -> Result<Vec<AgentModel>, String> {
         let catalog: Value = serde_json::from_slice(model_answer(result)?)
             .map_err(|_| "codex debug models did not print its catalog".to_owned())?;
@@ -359,6 +368,56 @@ fn missing() -> Detection {
 struct Asked {
     key: String,
     command: Option<String>,
+}
+
+/// Adds up the tokens in Codex's record of a session. It repeats the
+/// session's running total, so what came on top since the run began counts.
+struct Rollout {
+    since_ms: i64,
+    before: Tokens,
+    spent: Tokens,
+}
+
+impl RecordReader for Rollout {
+    fn line(&mut self, line: &str) {
+        if !line.contains("\"total_token_usage\"") {
+            return;
+        }
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        let Some(total) = entry.pointer("/payload/info/total_token_usage") else {
+            return;
+        };
+        let count = |key: &str| total.get(key).and_then(Value::as_u64).unwrap_or(0);
+        // Its input has the cached part in it, its output what it thought.
+        let cached = count("cached_input_tokens");
+        let total = Tokens {
+            input: count("input_tokens").saturating_sub(cached),
+            output: count("output_tokens"),
+            cache_read: cached,
+            cache_write: 0,
+        };
+        let added = total.since(self.before);
+        self.before = total;
+        let at = str_at(&entry, "timestamp").and_then(utc_ms);
+        if at.is_some_and(|at| at >= self.since_ms) {
+            self.spent = self.spent.plus(added);
+        }
+    }
+
+    fn usage(&self) -> UsageReport {
+        self.spent.into()
+    }
+}
+
+/// The record a hook's input names.
+fn record(input: &Value) -> Option<Report> {
+    let file = str_at(input, "transcript_path").filter(|f| !f.is_empty())?;
+    Some(Report::Record(SessionRecord {
+        file: file.to_owned(),
+        folder: None,
+    }))
 }
 
 struct CodexDecoder {
@@ -669,8 +728,10 @@ impl RunDecoder for CodexDecoder {
             "session_start" => reply(
                 str_at(&input, "session_id")
                     .filter(|s| safe_word(s))
-                    .map(|s| vec![Report::SessionRef(s.to_owned())])
-                    .unwrap_or_default(),
+                    .map(|s| Report::SessionRef(s.to_owned()))
+                    .into_iter()
+                    .chain(record(&input))
+                    .collect(),
             ),
             "prompt" => {
                 self.turn = true;
@@ -1174,5 +1235,38 @@ mod tests {
     #[test]
     fn toml_strings_should_escape_quotes() {
         assert_eq!(toml_string("a\"b\\c"), "\"a\\\"b\\\\c\"");
+    }
+
+    #[test]
+    fn a_rollout_should_count_what_the_run_added_to_the_sessions_total() {
+        let since = utc_ms("2026-12-12T01:00:00Z").unwrap();
+        let mut reader = CodexAdapter.record_reader(since).unwrap();
+        let total = |at: &str, input: u64, output: u64| {
+            json!({ "timestamp": at, "type": "event_msg", "payload": { "type": "token_count", "info": {
+                "total_token_usage": { "input_tokens": input, "cached_input_tokens": input / 2, "output_tokens": output,
+                    "reasoning_output_tokens": 1, "total_tokens": input + output } } } })
+            .to_string()
+        };
+        for line in [
+            total("2026-12-12T00:10:00.000Z", 1000, 50),
+            r#"{"timestamp":"2026-12-12T01:00:01Z","payload":{"type":"token_count","info":null}}"#
+                .to_owned(),
+            total("2026-12-12T01:00:02.000Z", 3000, 80),
+            // It repeats itself.
+            total("2026-12-12T01:00:03.000Z", 3000, 80),
+            total("2026-12-12T01:00:04.000Z", 3200, 90),
+        ] {
+            reader.line(&line);
+        }
+        assert_eq!(
+            reader.usage(),
+            UsageReport {
+                input_tokens: Some(1100),
+                output_tokens: Some(40),
+                cache_read_tokens: Some(1100),
+                cache_write_tokens: Some(0),
+                ..UsageReport::default()
+            }
+        );
     }
 }

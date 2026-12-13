@@ -56,6 +56,27 @@ pub fn str_at<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
+/// Unix ms of a time as agents write it: `2026-12-12T00:09:29.598Z`, always UTC.
+pub fn utc_ms(text: &str) -> Option<i64> {
+    let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
+    let mut date = date.splitn(3, '-').map(str::parse::<i64>);
+    let (year, month, day) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);
+    let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
+    let mut time = time.splitn(3, ':').map(str::parse::<i64>);
+    let (h, m, s) = (time.next()?.ok()?, time.next()?.ok()?, time.next()?.ok()?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || !(1970..=9999).contains(&year) {
+        return None;
+    }
+    let ms: i64 = format!("{fraction:0<3}").get(..3)?.parse().ok()?;
+    // Days since 1970, with years that begin in March (Howard Hinnant).
+    let y = if month > 2 { year } else { year - 1 };
+    let year_of_era = y % 400;
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = y / 400 * 146_097 + day_of_era - 719_468;
+    Some((((days * 24 + h) * 60 + m) * 60 + s) * 1000 + ms)
+}
+
 /// `path` relative to the folder `base` when it is inside it.
 pub fn relative_to(base: &str, path: &str) -> String {
     let base = base.trim_end_matches('/');
@@ -125,6 +146,27 @@ mod tests {
     #[test]
     fn cut_text_should_never_split_a_character() {
         assert_eq!(cut_text("aé", 2), "a…");
+    }
+
+    #[test]
+    fn utc_ms_should_read_agents_times() {
+        assert_eq!(
+            [
+                "1970-01-01T00:00:00Z",
+                "2026-12-12T00:09:29.598Z",
+                "2028-02-29T23:59:59.5Z",
+                "2026-12-12 00:09",
+                "2026-13-12T00:09:29Z",
+            ]
+            .map(utc_ms),
+            [
+                Some(0),
+                Some(1_797_034_169_598),
+                Some(1_835_481_599_500),
+                None,
+                None
+            ]
+        );
     }
 
     #[test]

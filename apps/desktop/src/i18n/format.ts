@@ -35,6 +35,12 @@ export function formatNumber(n: number): string {
   return integer.format(n);
 }
 
+/** A share of 1, such as 94%. Never all or nothing when it isn't. */
+export function formatPercent(share: number): string {
+  const percent = share > 0 && share < 1 ? Math.min(99, Math.max(1, Math.round(share * 100))) : share * 100;
+  return `${integer.format(percent)}%`;
+}
+
 /** A byte count, such as 4.2 MB. */
 export function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -70,9 +76,9 @@ export function formatAge(ms: number): string {
 
 /** Money in micro units of `currency`, such as $0.42. */
 export function formatMoney(micros: number, currency: string): string {
-  return new Intl.NumberFormat(LOCALE, { style: "currency", currency, maximumFractionDigits: 4 }).format(
-    micros / 1_000_000,
-  );
+  // Cents say enough, except about an amount smaller than that.
+  const digits = micros > 0 && micros < 10_000 ? { maximumFractionDigits: 4 } : {};
+  return new Intl.NumberFormat(LOCALE, { style: "currency", currency, ...digits }).format(micros / 1_000_000);
 }
 
 /** A date and time, such as Dec 12, 2026, 3:04 PM. */

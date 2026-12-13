@@ -137,7 +137,7 @@ Settings has a global limit on agents running at once, and each project can have
 
 ## Usage
 
-**Usage** (`g u`) totals time, tokens and cost per project, task or agent for a period. Tokens and cost appear only when the agent's CLI reports them; otherwise they're shown as unknown, never estimated.
+**Usage** (`g u`) totals runs, working time, tokens and cost per project, task or agent for a period. Working time leaves out the time an agent waited for you. Input counts everything the model read; the line below it says how much came from a cache, which costs far less. Tokens come from each agent's own record of its session. Cost is what Claude Code and OpenCode report, at API prices, also when a subscription pays for it; Codex and Gemini CLI report none. What an agent doesn't report is shown as unknown, never estimated.
 
 ## Resume after a restart
 

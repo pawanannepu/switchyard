@@ -168,6 +168,7 @@ pub async fn run(
     let git: Arc<dyn sy_core::git::Git> = Arc::new(sy_infra::git::GitCli::new(Arc::clone(&login)));
     let (usage_tx, usage_rx) = mpsc::unbounded_channel();
     let agents = AgentRuns::new(AgentRunsDeps {
+        records: Arc::new(sy_infra::agents::FsSessionRecords),
         usage: Some(usage_tx),
         approvals: approvals_tx,
         activity: activity_tx,

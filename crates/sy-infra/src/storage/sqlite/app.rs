@@ -649,10 +649,17 @@ impl AppStore for SqliteStore {
                 UsageGroup::Workspace => ("w.id", "t.title || ' · ' || w.agent_id"),
             };
             let sql = format!(
-                "SELECT {key}, MAX({label}), COUNT(r.id), COUNT(u.run_id),
+                "SELECT {key}, MAX({label}), COUNT(r.id), COUNT(u.output_tokens),
                    COALESCE(SUM(CASE WHEN r.started_at IS NULL THEN 0 ELSE COALESCE(r.ended_at, ?4) - r.started_at END), 0),
                    SUM(u.input_tokens), SUM(u.output_tokens), SUM(u.cache_read_tokens), SUM(u.cache_write_tokens),
-                   SUM(u.cost_micros), MAX(u.currency)
+                   SUM(u.cost_micros), MAX(u.currency), COUNT(u.cost_micros),
+                   -- How long it was `running`, from the journal: each change lasts until the next.
+                   COALESCE(SUM((
+                     SELECT SUM(MAX(0, next - at)) FROM (
+                       SELECT e.at, json_extract(e.payload, '$.status') AS status,
+                         LEAD(e.at, 1, COALESCE(r.ended_at, ?4)) OVER (ORDER BY e.id) AS next
+                       FROM event e WHERE e.run_id = r.id AND e.kind = 'run_status_changed'
+                     ) WHERE status = 'running')), 0)
                  FROM run r
                  JOIN workspace w ON w.id = r.workspace_id
                  JOIN task t ON t.id = w.task_id
@@ -680,7 +687,9 @@ impl AppStore for SqliteStore {
                             label: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
                             runs: opt_u64(r.get(2)?).unwrap_or(0),
                             reported_runs: opt_u64(r.get(3)?).unwrap_or(0),
+                            cost_runs: opt_u64(r.get(11)?).unwrap_or(0),
                             duration_ms: r.get(4)?,
+                            working_ms: r.get(12)?,
                             input_tokens: opt_u64(r.get(5)?),
                             output_tokens: opt_u64(r.get(6)?),
                             cache_read_tokens: opt_u64(r.get(7)?),

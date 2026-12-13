@@ -12,7 +12,7 @@ use sy_adapter_api::{
     clean_diff, cut_text, one_line, relative_to, str_at, type_message,
 };
 
-use crate::{safe_word, screen};
+use crate::{safe_word, screen, usage};
 
 const MESSAGE_BYTES: usize = 16 * 1024;
 /// What it reports as its answer when there was none.
@@ -647,8 +647,10 @@ impl RunDecoder for GeminiDecoder {
             "session_start" => reply(
                 str_at(&input, "session_id")
                     .filter(|s| safe_word(s))
-                    .map(|s| vec![Report::SessionRef(s.to_owned())])
-                    .unwrap_or_default(),
+                    .map(|s| Report::SessionRef(s.to_owned()))
+                    .into_iter()
+                    .chain(usage::record(&input))
+                    .collect(),
             ),
             "prompt" => {
                 let mut r = self.settle_all();

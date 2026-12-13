@@ -3,7 +3,7 @@
 import type * as T from "./types.ts";
 
 /** The protocol version this build speaks. Majors must match; minors only add things. */
-export const PROTOCOL = {"major":1,"minor":5} as const;
+export const PROTOCOL = {"major":1,"minor":6} as const;
 
 /** Size limits the engine enforces, in bytes. */
 export const LIMITS = {

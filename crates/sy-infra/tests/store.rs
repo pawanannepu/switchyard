@@ -14,6 +14,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use rusqlite::Connection;
+use sy_adapter_api::UsageReport;
+use sy_core::app_store::{AppStore, UsageGroup};
 use sy_core::ids::{ApprovalId, ProjectId, RunId, TaskId, WorkspaceId};
 use sy_core::model::{
     Actor, AdapterEvent, Approval, ApprovalDecision, ApprovalKind, ApprovalStatus,
@@ -2349,4 +2351,158 @@ async fn tracked_processes_should_insert_once_delete_by_exact_key_and_write_no_e
     want.sort_by(|a, b| (a.0.as_str(), a.1.pid).cmp(&(b.0.as_str(), b.1.pid)));
     assert_eq!(all, want);
     assert_eq!(event_count(&f.raw()), before);
+}
+
+// ---- usage (spec 0023) ----
+
+#[tokio::test]
+async fn usage_should_count_tokens_cost_and_time_of_each_run_apart() {
+    let f = Fixture::new();
+    let project = f.project("/repo").await;
+    let (_, w) = f.task(&project, vec![ws("a", "/w/a")]).await.unwrap();
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        let run = f.run(&w[0].id, RunKind::Agent).await.unwrap();
+        f.walk(
+            &run,
+            &[
+                RunStatus::Starting,
+                RunStatus::Running,
+                RunStatus::WaitingInput,
+                RunStatus::Running,
+                RunStatus::Stopped,
+            ],
+        )
+        .await;
+        runs.push(run);
+    }
+    let raw = f.raw();
+    // 10 s starting, 1 s of work, a minute's wait, 2 s of work.
+    for run in &runs {
+        raw.execute(
+            "UPDATE run SET started_at = 10000, ended_at = 83000 WHERE id = ?1",
+            [run.as_str()],
+        )
+        .unwrap();
+        let ids: Vec<i64> = raw
+            .prepare("SELECT id FROM event WHERE run_id = ?1 AND kind = 'run_status_changed' ORDER BY id")
+            .unwrap()
+            .query_map([run.as_str()], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for (id, at) in ids.iter().zip([10_000, 20_000, 21_000, 81_000, 83_000]) {
+            raw.execute("UPDATE event SET at = ?2 WHERE id = ?1", [*id, at])
+                .unwrap();
+        }
+    }
+    // One reports tokens and cost, one tokens only, one nothing.
+    let tokens = UsageReport {
+        input_tokens: Some(5),
+        output_tokens: Some(7),
+        ..UsageReport::default()
+    };
+    let cost = UsageReport {
+        cost_micros: Some(90),
+        currency: Some("USD".into()),
+        ..UsageReport::default()
+    };
+    f.store.set_usage(&runs[0], cost).await.unwrap();
+    f.store.set_usage(&runs[0], tokens.clone()).await.unwrap();
+    f.store.set_usage(&runs[1], tokens).await.unwrap();
+    let rows = f
+        .store
+        .usage(UsageGroup::Project, None, None, 0)
+        .await
+        .unwrap();
+    let row = &rows[0];
+    assert_eq!(
+        (rows.len(), row.runs, row.reported_runs, row.cost_runs),
+        (1, 3, 2, 1)
+    );
+    assert_eq!(
+        (row.input_tokens, row.output_tokens, row.cost_micros),
+        (Some(10), Some(14), Some(90))
+    );
+    assert_eq!(
+        (row.duration_ms, row.working_ms),
+        (3 * 73_000, 3 * 3_000),
+        "waiting is not work"
+    );
+}
+
+/// What a real database held: three runs of one Claude session, whose cost
+/// each run repeated and added to, and tokens that were no totals.
+#[tokio::test]
+async fn upgrading_should_leave_each_run_its_own_cost() {
+    let before = MIGRATIONS
+        .iter()
+        .position(|m| m.name == "0015_usage_per_run.sql")
+        .unwrap();
+    let f = Fixture::with(&MIGRATIONS[..before]);
+    let project = f.project("/repo").await;
+    let (_, w) = f.task(&project, vec![ws("a", "/w/a")]).await.unwrap();
+    let (_, other) = f.task(&project, vec![ws("b", "/w/b")]).await.unwrap();
+    let raw = f.raw();
+    raw.execute(
+        "UPDATE workspace SET agent_id = CASE branch WHEN 'a' THEN 'claude' ELSE 'opencode' END",
+        [],
+    )
+    .unwrap();
+    let mut runs = Vec::new();
+    for (ws, session, cost, cache) in [
+        (&w[0].id, Some("s"), 4_416_089, None),
+        (&w[0].id, Some("s"), 7_168_591, None),
+        (&w[0].id, Some("s"), 7_168_591, None),
+        // It began again from zero.
+        (&w[0].id, Some("s"), 1_000, None),
+        (&other[0].id, None, 50, Some(3)),
+    ] {
+        let run = f.run(ws, RunKind::Agent).await.unwrap();
+        f.walk(&run, &[RunStatus::Starting, RunStatus::Stopped])
+            .await;
+        raw.execute(
+            "UPDATE run SET agent_session_ref = ?2 WHERE id = ?1",
+            rusqlite::params![run.as_str(), session],
+        )
+        .unwrap();
+        raw.execute(
+            "INSERT INTO run_usage VALUES (?1, 268494, 703, ?3, NULL, ?2, 'USD', 1)",
+            rusqlite::params![run.as_str(), cost, cache],
+        )
+        .unwrap();
+        runs.push(run);
+    }
+    let Fixture { dir, store, .. } = f;
+    drop(store);
+    let (tx, _events) = mpsc::unbounded_channel();
+    let db = dir.path().join("switchyard.db");
+    let _store = SqliteStore::open_with(
+        &db,
+        MIGRATIONS,
+        Arc::new(TickClock(AtomicI64::new(9000))),
+        tx,
+    )
+    .unwrap();
+    let rows: Vec<(i64, Option<i64>)> = runs
+        .iter()
+        .map(|run| {
+            raw.query_row(
+                "SELECT cost_micros, output_tokens FROM run_usage WHERE run_id = ?1",
+                [run.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (4_416_089, None),
+            (2_752_502, None),
+            (0, None),
+            (1_000, None),
+            (50, Some(703))
+        ]
+    );
 }

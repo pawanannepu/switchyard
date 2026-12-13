@@ -18,7 +18,7 @@ pub use error::ErrorCode;
 pub use types::*;
 
 /// The protocol version this build speaks. Majors must match; minors only add things.
-pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 5 };
+pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 6 };
 
 /// Longest line (one message) the engine accepts from a client, in bytes, not
 /// counting the newline.

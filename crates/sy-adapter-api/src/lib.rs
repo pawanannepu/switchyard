@@ -19,6 +19,7 @@ mod hook;
 mod models;
 mod retry;
 mod scanner;
+mod tally;
 mod text;
 
 pub use contract::*;
@@ -30,8 +31,9 @@ pub use scanner::OutputScanner;
 /// `ApprovalRequest::raw`), re-exported so callers build those values with
 /// the same version.
 pub use serde_json;
+pub use tally::{Tally, Tokens};
 pub use text::{
-    clean_diff, cut_text, one_line, relative_to, replacement_diff, str_at, type_message,
+    clean_diff, cut_text, one_line, relative_to, replacement_diff, str_at, type_message, utc_ms,
 };
 
 /// The contract version this crate defines. Bumped on any breaking change to

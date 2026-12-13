@@ -17,7 +17,7 @@ test("shows the engine's hello reply once connected through the bridge", async (
   await expect(section.getByRole("status")).toHaveText(strings.connection.connected);
   await expect(section.getByTestId("engine-version")).toHaveText(/^\d+\.\d+\.\d+/);
   // `PROTOCOL` in crates/sy-protocol/src/lib.rs (update this when the minor is raised).
-  await expect(section.getByTestId("engine-protocol")).toHaveText("1.5");
+  await expect(section.getByTestId("engine-protocol")).toHaveText("1.6");
   await expect(section.getByTestId("engine-pid")).toHaveText(/^\d+$/);
 });
 

@@ -4720,15 +4720,19 @@ export interface UsageRowInfo {
    */
   cost_micros?: number | null;
   /**
+   * Runs whose agent reported its cost. Some report tokens only.
+   */
+  cost_runs: number;
+  /**
    * ISO 4217 currency.
    */
   currency?: string | null;
   /**
-   * Total running time, ms.
+   * How long the runs were open, ms, the time they waited included.
    */
   duration_ms: number;
   /**
-   * Input tokens.
+   * Input tokens that didn't come from a cache.
    */
   input_tokens?: number | null;
   /**
@@ -4740,17 +4744,21 @@ export interface UsageRowInfo {
    */
   label: string;
   /**
-   * Output tokens.
+   * Output tokens, what the agents thought included.
    */
   output_tokens?: number | null;
   /**
-   * Runs whose agent reported usage.
+   * Runs whose agent reported its tokens.
    */
   reported_runs: number;
   /**
    * Agent runs counted.
    */
   runs: number;
+  /**
+   * How long the agents worked, ms.
+   */
+  working_ms: number;
 }
 /**
  * `workspace.attention` notification: a workspace needs you (sent unless muted).

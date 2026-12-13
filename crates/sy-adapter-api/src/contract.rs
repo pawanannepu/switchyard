@@ -48,6 +48,15 @@ pub trait AgentAdapter: Send + Sync + 'static {
         Ok(Vec::new())
     }
 
+    /// Reads what the agent's own record of a session says it used from
+    /// `since_ms` on (Unix ms), for the files a [`Report::Record`] named. A
+    /// resumed session's record goes back to before the run, so the time
+    /// decides what is the run's. `None` when it keeps no such record.
+    fn record_reader(&self, since_ms: i64) -> Option<Box<dyn RecordReader>> {
+        let _ = since_ms;
+        None
+    }
+
     /// Whether [`AgentAdapter::launch`] passes the `model` option on.
     fn takes_model(&self) -> bool {
         true
@@ -56,6 +65,26 @@ pub trait AgentAdapter: Send + Sync + 'static {
     /// Plan one run: the program, its arguments and files, plus the decoder
     /// that will read this run.
     fn launch(&self, req: &LaunchRequest) -> Result<Launch, AdapterError>;
+}
+
+/// Where an agent keeps its record of a session, as JSON lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRecord {
+    /// The session's file, absolute.
+    pub file: String,
+    /// A folder with the `.jsonl` files of its subagents, absolute. It may
+    /// not exist.
+    pub folder: Option<String>,
+}
+
+/// Adds up what a session's record says it used. The engine reads the files
+/// and hands over every line.
+pub trait RecordReader: Send {
+    /// The next line of the record.
+    fn line(&mut self, line: &str);
+
+    /// What the lines so far add up to.
+    fn usage(&self) -> UsageReport;
 }
 
 /// What an adapter supports.
@@ -377,9 +406,12 @@ pub enum Report {
     /// agent that takes no message along with a session to resume: its
     /// decoder reports this once the agent sits at its prompt.
     Send(String),
-    /// Token usage and cost so far for this run, cumulative: the last one
-    /// wins. A field the agent doesn't report stays `None` (spec 0023).
+    /// Token usage and cost so far for this run alone, cumulative: the last
+    /// one wins. What a resumed session used before the run is not in it. A
+    /// field the agent doesn't report stays `None` (spec 0023).
     Usage(UsageReport),
+    /// Where the agent records this session, for [`AgentAdapter::record_reader`].
+    Record(SessionRecord),
 }
 
 /// The agent's own task list, counted.
@@ -415,9 +447,9 @@ impl Progress {
 /// Usage an agent reported for one run, cumulative.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsageReport {
-    /// Input (prompt) tokens.
+    /// Input (prompt) tokens that didn't come from a cache.
     pub input_tokens: Option<u64>,
-    /// Output (completion) tokens.
+    /// Output tokens, what it thought included.
     pub output_tokens: Option<u64>,
     /// Tokens read from a prompt cache.
     pub cache_read_tokens: Option<u64>,

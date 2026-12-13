@@ -136,10 +136,15 @@ pub struct UsageRow {
     pub label: String,
     /// Agent runs counted.
     pub runs: u64,
-    /// Runs whose agent reported usage.
+    /// Runs whose agent reported its tokens.
     pub reported_runs: u64,
+    /// Runs whose agent reported its cost.
+    pub cost_runs: u64,
     /// Sum of run durations, ms (to now for live runs).
     pub duration_ms: i64,
+    /// How much of that the agents worked, ms: not started, waiting for you
+    /// and done with a turn don't count.
+    pub working_ms: i64,
     /// Sums over reporting runs; `None` when none reported that field.
     pub input_tokens: Option<u64>,
     /// Output tokens.

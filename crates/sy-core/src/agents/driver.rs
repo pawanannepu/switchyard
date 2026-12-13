@@ -27,6 +27,7 @@ use super::fault::RunKit;
 use super::limit::RateLimit;
 use super::ports::{ChildProcess, GroupSignal};
 use super::supervise::{LimitClocks, LimitHit, Limits, OutputMeter};
+use super::usage::Counter;
 use super::{
     AgentRuns, HookError, KEY_PAUSE, MAX_END_DETAIL, MAX_STOP_GRACE, MessageError, PtyCommand,
     RunWrites,
@@ -40,6 +41,9 @@ use crate::ports::StoreError;
 
 /// At most one "rate limited" warning per run in this window.
 const LIMIT_WARN_EVERY_MS: i64 = 60_000;
+
+/// How long the last count of a run's usage may take.
+const COUNT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A screen still for this long (ms) has nothing new to say until it changes.
 const LOOK_UNTIL_MS: i64 = 60_000;
@@ -149,6 +153,10 @@ pub(super) struct Driver {
     workspace: String,
     token: String,
     decoder: Box<dyn RunDecoder>,
+    /// Counts what the run uses, from the agent's own record.
+    counter: Counter,
+    /// The count under way. One at a time, so the last one wins.
+    counting: Option<tokio::task::JoinHandle<()>>,
     process: Arc<dyn ChildProcess>,
     control: mpsc::UnboundedReceiver<Control>,
     output: mpsc::Receiver<Vec<u8>>,
@@ -199,6 +207,7 @@ impl Driver {
         workspace: String,
         token: String,
         decoder: Box<dyn RunDecoder>,
+        counter: Counter,
         process: Arc<dyn ChildProcess>,
         control: mpsc::UnboundedReceiver<Control>,
         output: mpsc::Receiver<Vec<u8>>,
@@ -218,6 +227,8 @@ impl Driver {
             workspace,
             token,
             decoder,
+            counter,
+            counting: None,
             process,
             control,
             output,
@@ -317,6 +328,7 @@ impl Driver {
                     let reports = self.decoder.on_tick(self.now_ms());
                     self.apply(reports).await;
                     self.look().await;
+                    self.count();
                     self.check_limits().await;
                 }
             }
@@ -424,6 +436,7 @@ impl Driver {
                     }
                 }
                 Report::Usage(usage) => self.runs.report_usage(&self.run, usage),
+                Report::Record(record) => self.counter.add(record, self.runs.clock.now_ms()),
                 Report::Send(text) => {
                     if let Err(err) = self.message(&text) {
                         tracing::warn!(err = %sy_log::chain(&err), "could not type the run's message");
@@ -434,8 +447,32 @@ impl Driver {
             }
         }
         if status_changed {
+            if matches!(self.reported, Some(LiveStatus::Waiting(_))) {
+                self.counter.soon(self.now_ms());
+            }
             self.update_status().await;
         }
+    }
+
+    /// Count what the run used so far, when that is due (spec 0023).
+    fn count(&mut self) {
+        if self.counting.as_ref().is_some_and(|c| !c.is_finished()) {
+            return;
+        }
+        let works = self.reported == Some(LiveStatus::Running) && self.pending.is_empty();
+        if !self.counter.take_due(self.now_ms(), works) {
+            return;
+        }
+        let (counted, runs, run) = (
+            self.counter.count(),
+            Arc::clone(&self.runs),
+            self.run.clone(),
+        );
+        self.counting = Some(tokio::spawn(async move {
+            if let Some(usage) = counted.await {
+                runs.report_usage(&run, usage);
+            }
+        }));
     }
 
     // ---- approvals ----
@@ -960,6 +997,17 @@ impl Driver {
             && let Err(err) = self.store.save_run_frame(&self.run, frame).await
         {
             tracing::warn!(err = %sy_log::chain(&err), "could not keep the run's last screen");
+        }
+
+        // Its last answers count too. The record is complete: the agent is gone.
+        let last = async {
+            if let Some(counting) = self.counting.take() {
+                let _ = counting.await;
+            }
+            self.counter.count().await
+        };
+        if let Ok(Some(usage)) = tokio::time::timeout(COUNT_WAIT, last).await {
+            self.runs.report_usage(&self.run, usage);
         }
 
         // (6) The terminal transition, whose commit sends `run.status`.

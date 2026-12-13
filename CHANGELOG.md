@@ -11,6 +11,7 @@ Every release's notes. `pnpm release <version>` refuses a version without a sect
 - Gemini CLI's trust question, questions and plans are answered in switchyard like any other request, and an interrupted or refused turn no longer looks as if it still runs.
 - A key that is no longer valid shows as an error at the first refusal, not after the last retry.
 - A merge that can't succeed changes nothing and leaves the agent running. Ask the agent to resolve a conflict right there.
+- **Usage** counts every token from the agents' own records, for Claude Code, Codex, Gemini CLI and OpenCode, shows how much came from a cache, and tells working time from waiting. A resumed session's cost no longer counts again with every run.
 - Pausing an agent no longer ends it, and a message to an agent that ended starts it again in the same session.
 - New task lists the models each agent can use right now.
 

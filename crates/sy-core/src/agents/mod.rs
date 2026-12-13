@@ -37,6 +37,7 @@ pub mod ports;
 mod scanner;
 pub mod supervise;
 mod sweep;
+mod usage;
 
 #[cfg(test)]
 mod tests;
@@ -72,7 +73,7 @@ use launch::{AllowedProgram, agent_env, allowed_program, valid_rel_path};
 pub use limit::{SIGNAL_BURST, SIGNAL_RATE_PER_SEC};
 use ports::{
     ChildProcess, GroupSignal, LoginEnv, ProcessTable, Pty, PtyChild, PtyIo, RuntimeDir,
-    SpawnRequest, TokenSource,
+    SessionRecords, SpawnRequest, TokenSource,
 };
 use supervise::{
     LIMIT_KEYS, LimitOverride, Limits, OutputMeter, ProcKey, SettingScope, Tracker, resolve_limits,
@@ -339,6 +340,8 @@ pub struct AgentRunsDeps {
     pub activity: mpsc::UnboundedSender<ActivityNotice>,
     /// The process sandbox, where the OS has one (feature 11).
     pub sandbox: Option<Arc<dyn Sandbox>>,
+    /// Reads the records agents keep of their sessions (spec 0023).
+    pub records: Arc<dyn SessionRecords>,
     /// Where usage reports go (spec 0023).
     pub usage: Option<mpsc::UnboundedSender<(RunId, sy_adapter_api::UsageReport)>>,
 }
@@ -533,6 +536,7 @@ pub struct AgentRuns {
     activity: mpsc::UnboundedSender<ActivityNotice>,
     /// Confines agent processes when a run asks for it (feature 11).
     sandbox: Option<Arc<dyn Sandbox>>,
+    records: Arc<dyn SessionRecords>,
     /// Where usage reports go, for the engine to store (spec 0023).
     usage: Option<mpsc::UnboundedSender<(RunId, sy_adapter_api::UsageReport)>>,
     /// Numbers each hook call, so a closed one can be named.
@@ -558,6 +562,8 @@ pub struct AgentRuns {
 struct Launched {
     child: PtyChild,
     decoder: Box<dyn RunDecoder>,
+    /// Counts what the run uses.
+    counter: usage::Counter,
     initial_input: Option<Vec<u8>>,
     /// Right after the spawn: where the supervision clocks start.
     spawned: Instant,
@@ -583,6 +589,7 @@ impl AgentRuns {
             approvals: deps.approvals,
             activity: deps.activity,
             sandbox: deps.sandbox,
+            records: deps.records,
             usage: deps.usage,
             next_call: AtomicU64::new(1),
             live: Mutex::new(HashMap::new()),
@@ -853,7 +860,7 @@ impl AgentRuns {
             .instrument(span.clone())
             .await;
         match self
-            .launch(adapter.as_ref(), &req, &id, &token, store.as_ref())
+            .launch(&adapter, &req, &id, &token, store.as_ref())
             .instrument(span.clone())
             .await
         {
@@ -950,7 +957,7 @@ impl AgentRuns {
     /// reason line for the run's log, never arguments or environment values.
     async fn launch(
         &self,
-        adapter: &dyn AgentAdapter,
+        adapter: &Arc<dyn AgentAdapter>,
         req: &StartRun,
         id: &RunId,
         token: &str,
@@ -1040,6 +1047,7 @@ impl AgentRuns {
             (Some(policy), Some(sandbox)) => sandbox.wrap(spawn, policy),
             _ => spawn,
         };
+        let since = self.clock.now_ms();
         let child = blocking(move || pty.spawn(spawn).map_err(|e| std::io::Error::other(e.0)))
             .await
             .map_err(|e| format!("could not start the agent: {e}"))?;
@@ -1050,6 +1058,7 @@ impl AgentRuns {
         Ok(Launched {
             child,
             decoder: launch.decoder,
+            counter: usage::Counter::new(Arc::clone(adapter), Arc::clone(&self.records), since),
             initial_input: plan.initial_input,
             spawned,
             tracker,
@@ -1122,6 +1131,7 @@ impl AgentRuns {
         let Launched {
             child,
             decoder,
+            counter,
             initial_input,
             spawned,
             tracker: _,
@@ -1182,6 +1192,7 @@ impl AgentRuns {
             workspace,
             token,
             decoder,
+            counter,
             Arc::clone(&process),
             control_rx,
             output_rx,

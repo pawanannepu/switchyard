@@ -10,8 +10,8 @@ use std::time::Duration;
 use sy_adapter_api::{
     AdapterError, AgentAdapter, Capabilities, Decision, Detection, ExitInfo, ExitOutcome, HookCall,
     HookOutcome, HookReply, HookResponse, Launch, LaunchFile, LaunchPlan, LaunchRequest,
-    LiveStatus, Probe, ProbeResult, PtySize, Report, RunDecoder, ScreenView, SignedIn,
-    StatusSource, StopPlan, WaitReason,
+    LiveStatus, Probe, ProbeResult, PtySize, RecordReader, Report, RunDecoder, ScreenView,
+    SessionRecord, SignedIn, StatusSource, StopPlan, UsageReport, WaitReason,
 };
 
 use super::activity::Phase;
@@ -665,7 +665,39 @@ impl Default for Scripted {
     }
 }
 
+/// A record whose lines are output tokens.
+struct Numbers(u64);
+
+impl RecordReader for Numbers {
+    fn line(&mut self, line: &str) {
+        self.0 += line.parse::<u64>().unwrap_or(0);
+    }
+    fn usage(&self) -> UsageReport {
+        UsageReport {
+            output_tokens: Some(self.0),
+            ..UsageReport::default()
+        }
+    }
+}
+
+/// Records by name. Only `/r/a` and `/r/b` exist.
+struct MemRecords;
+
+impl SessionRecords for MemRecords {
+    fn read(&self, record: &SessionRecord, each: &mut dyn FnMut(&str)) -> std::io::Result<()> {
+        match record.file.as_str() {
+            "/r/a" => ["1", "2"].into_iter().for_each(each),
+            "/r/b" => each("40"),
+            _ => return Err(std::io::ErrorKind::NotFound.into()),
+        }
+        Ok(())
+    }
+}
+
 impl AgentAdapter for Scripted {
+    fn record_reader(&self, _: i64) -> Option<Box<dyn RecordReader>> {
+        Some(Box::new(Numbers(0)))
+    }
     fn id(&self) -> &str {
         "scripted"
     }
@@ -786,6 +818,10 @@ impl RunDecoder for Words {
             })]),
             "session" => reply(vec![Report::SessionRef(text)]),
             "send" => reply(vec![Report::Send(text)]),
+            "record" => reply(vec![Report::Record(SessionRecord {
+                file: text,
+                folder: None,
+            })]),
             "panic" => panic!("the decoder panics on purpose"),
             "hold" => HookOutcome {
                 reports: Vec::new(),
@@ -865,6 +901,7 @@ struct Harness {
     table: Arc<MemTable>,
     notices: tokio::sync::Mutex<mpsc::UnboundedReceiver<ApprovalNotice>>,
     activity: Mutex<mpsc::UnboundedReceiver<ActivityNotice>>,
+    usage: Mutex<mpsc::UnboundedReceiver<(RunId, UsageReport)>>,
     store: Arc<MemWrites>,
     pty: Arc<FakePty>,
     runtime: Arc<MemRuntime>,
@@ -887,11 +924,13 @@ fn harness_on(adapter: Scripted, mut pty: FakePty, table: MemTable) -> Harness {
     adapters.register(Arc::new(adapter));
     let (approvals, notices) = mpsc::unbounded_channel();
     let (activity_tx, activity) = mpsc::unbounded_channel();
+    let (usage_tx, usage) = mpsc::unbounded_channel();
     let runs = AgentRuns::new(AgentRunsDeps {
         approvals,
         activity: activity_tx,
         sandbox: None,
-        usage: None,
+        records: Arc::new(MemRecords),
+        usage: Some(usage_tx),
         adapters,
         hub: Arc::clone(&hub),
         pty: pty.clone(),
@@ -920,6 +959,7 @@ fn harness_on(adapter: Scripted, mut pty: FakePty, table: MemTable) -> Harness {
         table,
         notices: tokio::sync::Mutex::new(notices),
         activity: Mutex::new(activity),
+        usage: Mutex::new(usage),
         store: Arc::new(MemWrites::default()),
         pty,
         runtime,
@@ -1263,6 +1303,28 @@ async fn output_written_just_before_the_exit_should_still_count_as_running() {
             "last words".to_owned()
         )
     );
+}
+
+#[tokio::test]
+async fn an_ended_run_should_report_what_all_its_records_add_up_to() {
+    for (records, spent) in [
+        // Named twice, it counts once. One that isn't there changes nothing.
+        (&["/r/a", "/r/b", "/r/a", "/r/gone"][..], vec![Some(43)]),
+        (&["/r/gone"][..], vec![]),
+    ] {
+        let h = harness();
+        h.start().await;
+        for record in records {
+            h.hook(1, "record", record).await.unwrap();
+        }
+        h.child(|c| c.exit(0));
+        h.until_ended().await;
+        let mut reported = Vec::new();
+        while let Ok((_, usage)) = h.usage.lock().unwrap().try_recv() {
+            reported.push(usage.output_tokens);
+        }
+        assert_eq!(reported, spent, "{records:?}");
+    }
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use sy_adapter_api::{ExitInfo, ProbeOutcome, PtySize};
+use sy_adapter_api::{ExitInfo, ProbeOutcome, PtySize, SessionRecord};
 
 use crate::ids::RunId;
 
@@ -272,6 +272,13 @@ pub const MODEL_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 pub trait ProcessRunner: Send + Sync {
     /// Run one probe to its end or its timeout.
     fn run(&self, req: ProbeRequest) -> ProbeRun;
+}
+
+/// Reads the record an agent keeps of its session (spec 0023). Blocking.
+pub trait SessionRecords: Send + Sync {
+    /// Hand every line of the record's files to `each`. An error when the
+    /// session's own file can't be read, such as one that isn't there yet.
+    fn read(&self, record: &SessionRecord, each: &mut dyn FnMut(&str)) -> io::Result<()>;
 }
 
 /// Mints signal tokens: 128 random bits, lowercase hex.

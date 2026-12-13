@@ -62,12 +62,28 @@ export const Switchyard = async ({ client }) => {
   let session = null;
   let busy = false;
   let error = null;
-  let usage = null;
+  /** What each answer of this run took, subagents' included. */
+  const answers = new Map();
+  const started = Date.now();
   const roles = new Recent();
   const texts = new Recent();
   const tools = new Recent();
   const settled = new Recent();
   let last = "";
+
+  /** All answers together. */
+  const used = () => {
+    const sum = { cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } };
+    for (const { cost = 0, tokens: t } of answers.values()) {
+      sum.cost += cost;
+      sum.tokens.input += t.input ?? 0;
+      sum.tokens.output += t.output ?? 0;
+      sum.tokens.reasoning += t.reasoning ?? 0;
+      sum.tokens.cache.read += t.cache?.read ?? 0;
+      sum.tokens.cache.write += t.cache?.write ?? 0;
+    }
+    return sum;
+  };
 
   const open = (id) => {
     if (children.has(id) || id === session) return;
@@ -129,12 +145,11 @@ export const Switchyard = async ({ client }) => {
     },
     "session.updated": ({ info }) => {
       if (info.parentID) children.add(info.id);
-      else if (info.tokens) usage = { cost: info.cost, tokens: info.tokens };
     },
     "session.status": ({ sessionID, status }) => {
       if (children.has(sessionID)) return;
       if (status.type === "idle") {
-        if (busy) tell("idle", { text: cut(last), error, usage });
+        if (busy) tell("idle", { text: cut(last), error, usage: used() });
         busy = false;
         error = null;
         last = "";
@@ -152,6 +167,10 @@ export const Switchyard = async ({ client }) => {
     },
     "message.updated": ({ info }) => {
       roles.set(info.id, info.role);
+      if (info.role === "assistant" && info.tokens && info.time?.created >= started) {
+        answers.set(info.id, { cost: info.cost, tokens: info.tokens });
+        if (info.time.completed) tell("usage", used());
+      }
     },
     "message.part.updated": ({ part: p }) => part(p),
     "todo.updated": ({ sessionID, todos }) => {

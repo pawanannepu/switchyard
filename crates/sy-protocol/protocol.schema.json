@@ -6498,6 +6498,12 @@
             "null"
           ]
         },
+        "cost_runs": {
+          "description": "Runs whose agent reported its cost. Some report tokens only.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "currency": {
           "description": "ISO 4217 currency.",
           "type": [
@@ -6506,12 +6512,12 @@
           ]
         },
         "duration_ms": {
-          "description": "Total running time, ms.",
+          "description": "How long the runs were open, ms, the time they waited included.",
           "format": "int64",
           "type": "integer"
         },
         "input_tokens": {
-          "description": "Input tokens.",
+          "description": "Input tokens that didn't come from a cache.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -6528,7 +6534,7 @@
           "type": "string"
         },
         "output_tokens": {
-          "description": "Output tokens.",
+          "description": "Output tokens, what the agents thought included.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -6537,7 +6543,7 @@
           ]
         },
         "reported_runs": {
-          "description": "Runs whose agent reported usage.",
+          "description": "Runs whose agent reported its tokens.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -6547,6 +6553,11 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "working_ms": {
+          "description": "How long the agents worked, ms.",
+          "format": "int64",
+          "type": "integer"
         }
       },
       "required": [
@@ -6554,7 +6565,9 @@
         "label",
         "runs",
         "reported_runs",
-        "duration_ms"
+        "cost_runs",
+        "duration_ms",
+        "working_ms"
       ],
       "type": "object"
     },
@@ -8410,6 +8423,6 @@
   ],
   "x-protocol": {
     "major": 1,
-    "minor": 5
+    "minor": 6
   }
 }

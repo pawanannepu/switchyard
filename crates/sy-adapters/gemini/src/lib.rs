@@ -5,16 +5,18 @@
 //! `GEMINI_CLI_SYSTEM_SETTINGS_PATH`, so your own settings files are never
 //! edited. Its permission prompts appear in its terminal; the `Notification`
 //! hook reports them as approval requests, answered by typing. What its hooks
-//! don't say is read off its screen (`screen`).
+//! don't say is read off its screen (`screen`), and its tokens from the
+//! session's record, whose path the hooks name (`usage`).
 
 mod decoder;
 mod screen;
+mod usage;
 
 use sy_adapter_api::serde_json::{self, Value, json};
 use sy_adapter_api::{
     AdapterError, AgentAdapter, AgentModel, Capabilities, Detection, HookReply, Launch, LaunchFile,
-    LaunchPlan, LaunchRequest, ModelQuery, Probe, ProbeOutcome, ProbeResult, SignedIn,
-    StatusSource, hook_command, model_answer, unique_models,
+    LaunchPlan, LaunchRequest, ModelQuery, Probe, ProbeOutcome, ProbeResult, RecordReader,
+    SignedIn, StatusSource, hook_command, model_answer, unique_models,
 };
 
 use crate::decoder::GeminiDecoder;
@@ -172,6 +174,10 @@ impl AgentAdapter for GeminiAdapter {
             },
             stdin: requests.map(|r| format!("{r}\n")).concat().into_bytes(),
         })
+    }
+
+    fn record_reader(&self, since_ms: i64) -> Option<Box<dyn RecordReader>> {
+        Some(Box::new(usage::Chat::new(since_ms)))
     }
 
     fn interpret_models(&self, result: &ProbeResult) -> Result<Vec<AgentModel>, String> {

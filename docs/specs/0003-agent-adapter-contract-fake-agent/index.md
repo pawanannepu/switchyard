@@ -151,7 +151,7 @@ pub enum ExitOutcome { Finished, Failed }
 pub enum AdapterError { Unsupported(String), InvalidOptions(String) }   // thiserror
 ```
 
-**Since then** (the code and its doc comments are the reference): version 2 added `Report::Usage` (spec 0023). Version 3 (spec 0032) gave `LiveStatus::Waiting` a reason (`TurnDone`, `Question`, `Error`, `Unknown`), `ApprovalRequest` its `reason` and `always`, `ApprovalDetail` the kinds `Question`, `Plan`, `Folder` and `Trust`, and `Decision` its `always` and `answers`. It added the reports `Detail`, `Progress` and `Send`, and the decoder methods `on_screen` (what the terminal shows), `message` and `interrupt` (the keys to type), and `input_reply` now returns key presses typed with a short pause between them.
+**Since then** (the code and its doc comments are the reference): version 2 added `Report::Usage` (spec 0023). Version 3 (spec 0032) gave `LiveStatus::Waiting` a reason (`TurnDone`, `Question`, `Error`, `Unknown`), `ApprovalRequest` its `reason` and `always`, `ApprovalDetail` the kinds `Question`, `Plan`, `Folder` and `Trust`, and `Decision` its `always` and `answers`. It added the reports `Detail`, `Progress`, `Send` and `Record` (with `AgentAdapter::record_reader`, spec 0023), and the decoder methods `on_screen` (what the terminal shows), `message` and `interrupt` (the keys to type), and `input_reply` now returns key presses typed with a short pause between them.
 
 **Contract rules** (in the trait docs, binding on every adapter):
 - `on_hook` must always answer. An unknown hook name, or a payload it can't parse, gets the same fallback reply that hook's `hook_command` was given, with no reports.

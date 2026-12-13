@@ -551,6 +551,7 @@ impl RunDecoder for OpenCodeDecoder {
                     .unwrap_or_default(),
             ),
             "tool" => reply(self.tool(&input)),
+            "usage" => reply(usage_of(&input).map(Report::Usage).into_iter().collect()),
             "todos" => {
                 let tasks = input.get("todos").and_then(Value::as_array);
                 reply(vec![Report::Progress(Progress::count(

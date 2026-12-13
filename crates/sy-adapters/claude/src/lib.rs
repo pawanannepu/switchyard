@@ -7,8 +7,9 @@
 //! learns the agent's status, its session (for resume), what it does and
 //! did, and its permission requests and questions. Claude sends no hook when
 //! you interrupt it, or answer a request in its own terminal, so the screen
-//! fills those gaps. The adapter never reads Claude's login tokens or any of
-//! its files: detection asks the CLI.
+//! fills those gaps. Tokens are counted from the session's transcript, whose
+//! path the hooks name (spec 0023). Nothing here reads Claude's login tokens
+//! or any other file of it: detection asks the CLI.
 
 use sy_adapter_api::serde_json::{self, Value, json};
 use sy_adapter_api::{
@@ -16,9 +17,10 @@ use sy_adapter_api::{
     Capabilities, Decision, Detection, ExitInfo, ExitOutcome, FileChange, HookCall, HookOutcome,
     HookReply, HookResponse, Launch, LaunchFile, LaunchPlan, LaunchRequest, LiveStatus,
     MessageRole, ModelQuery, Probe, ProbeOutcome, ProbeResult, Progress, Question, QuestionOption,
-    Report, Retries, RunDecoder, ScreenView, SettledOutcome, SignedIn, StatusSource, StopPlan,
-    UsageReport, Verdict, WaitReason, cut_text, hook_command, model_answer, one_line, relative_to,
-    replacement_diff, str_at, type_message, unique_models,
+    RecordReader, Report, Retries, RunDecoder, ScreenView, SessionRecord, SettledOutcome, SignedIn,
+    StatusSource, StopPlan, Tally, Tokens, UsageReport, Verdict, WaitReason, cut_text,
+    hook_command, model_answer, one_line, relative_to, replacement_diff, str_at, type_message,
+    unique_models, utc_ms,
 };
 
 const PROGRAM: &str = "claude";
@@ -62,7 +64,7 @@ struct Options {
     approvals_inbox: bool,
     /// MCP servers to pass (`{ "name": { "command": …, "args": [], "env": {} } }`).
     mcp_servers: Option<Value>,
-    /// Report usage through Claude's status line hook (feature 27).
+    /// Report the cost through Claude's status line hook (feature 27).
     usage: bool,
     /// Plugins to enable (`name@marketplace`, spec 0027).
     plugins: Vec<String>,
@@ -280,6 +282,13 @@ impl AgentAdapter for ClaudeAdapter {
         })
     }
 
+    fn record_reader(&self, since_ms: i64) -> Option<Box<dyn RecordReader>> {
+        Some(Box::new(Transcript {
+            since_ms,
+            tally: Tally::default(),
+        }))
+    }
+
     fn interpret_models(&self, result: &ProbeResult) -> Result<Vec<AgentModel>, String> {
         let text = String::from_utf8_lossy(model_answer(result)?);
         let answer = text
@@ -358,7 +367,11 @@ impl AgentAdapter for ClaudeAdapter {
                 files,
                 initial_input: None,
             },
-            decoder: Box::new(ClaudeDecoder::new(req.cwd.clone(), options.approvals_inbox)),
+            decoder: Box::new(ClaudeDecoder::new(
+                req.cwd.clone(),
+                options.approvals_inbox,
+                req.resume.is_some(),
+            )),
         })
     }
 }
@@ -398,6 +411,7 @@ struct ClaudeDecoder {
     next_key: u64,
     /// Claude's task list, by task id: (subject, status).
     tasks: Vec<(String, String, String)>,
+    cost: Cost,
 }
 
 /// The screen must hold still this long (ms) before it counts.
@@ -408,7 +422,7 @@ const STILL_MS: i64 = 2500;
 const TRUST_KEY: &str = "trust";
 
 impl ClaudeDecoder {
-    const fn new(cwd: String, inbox: bool) -> Self {
+    const fn new(cwd: String, inbox: bool, resumed: bool) -> Self {
         Self {
             cwd,
             inbox,
@@ -420,6 +434,11 @@ impl ClaudeDecoder {
             trust: None,
             next_key: 1,
             tasks: Vec::new(),
+            cost: Cost {
+                resumed,
+                last: None,
+                spent: 0,
+            },
         }
     }
 
@@ -720,30 +739,92 @@ fn reply(reports: Vec<Report>) -> HookOutcome {
     }
 }
 
-/// Usage from the status line hook's input, when it carries any.
-fn usage_of(input: &Value) -> Option<UsageReport> {
-    let cost = input
-        .get("cost")
-        .and_then(|c| c.get("total_cost_usd"))
-        .and_then(Value::as_f64)
-        .filter(|c| c.is_finite() && *c >= 0.0);
-    let window = input.get("context_window").or_else(|| input.get("usage"));
-    let tokens = |key: &str| window.and_then(|w| w.get(key)).and_then(Value::as_u64);
-    let usage = UsageReport {
-        input_tokens: tokens("total_input_tokens").or_else(|| tokens("input_tokens")),
-        output_tokens: tokens("total_output_tokens").or_else(|| tokens("output_tokens")),
-        cache_read_tokens: tokens("cache_read_input_tokens"),
-        cache_write_tokens: tokens("cache_creation_input_tokens"),
+/// What the session cost so far, from the status line hook's input.
+fn session_cost(input: &Value) -> Option<u64> {
+    let cost = input.pointer("/cost/total_cost_usd")?.as_f64()?;
+    (cost.is_finite() && cost >= 0.0).then(|| {
         // Whole micro dollars; the float is exact enough at this scale.
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "a finite, non negative cost"
         )]
-        cost_micros: cost.map(|c| (c * 1_000_000.0).round() as u64),
-        currency: cost.map(|_| "USD".to_owned()),
-    };
-    (usage != UsageReport::default()).then_some(usage)
+        let micros = (cost * 1_000_000.0).round() as u64;
+        micros
+    })
+}
+
+/// What one run of a session cost. A resumed session goes on counting from
+/// what it cost before, which is not this run's.
+#[derive(Debug)]
+struct Cost {
+    /// The session goes back to before this run.
+    resumed: bool,
+    last: Option<u64>,
+    spent: u64,
+}
+
+impl Cost {
+    /// The session cost `total` so far: what did this run?
+    const fn seen(&mut self, total: u64) -> u64 {
+        self.spent += match self.last {
+            None if self.resumed => 0,
+            // A count that went down began again.
+            Some(last) if total >= last => total - last,
+            None | Some(_) => total,
+        };
+        self.last = Some(total);
+        self.spent
+    }
+}
+
+/// Adds up the tokens in a session's transcript: one `usage` per answer,
+/// written again as more of the answer comes in.
+struct Transcript {
+    since_ms: i64,
+    tally: Tally,
+}
+
+impl RecordReader for Transcript {
+    fn line(&mut self, line: &str) {
+        if !line.contains("\"usage\"") {
+            return;
+        }
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        let at = str_at(&entry, "timestamp").and_then(utc_ms);
+        if str_at(&entry, "type") != Some("assistant") || at.is_none_or(|at| at < self.since_ms) {
+            return;
+        }
+        let (Some(id), Some(usage)) = (
+            entry.pointer("/message/id").and_then(Value::as_str),
+            entry.pointer("/message/usage"),
+        ) else {
+            return;
+        };
+        let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+        self.tally.set(
+            id,
+            Tokens {
+                input: count("input_tokens"),
+                output: count("output_tokens"),
+                cache_read: count("cache_read_input_tokens"),
+                cache_write: count("cache_creation_input_tokens"),
+            },
+        );
+    }
+
+    fn usage(&self) -> UsageReport {
+        self.tally.total().into()
+    }
+}
+
+/// The transcript a hook's input names, with its subagents' beside it.
+fn transcript(input: &Value) -> Option<Report> {
+    let file = str_at(input, "transcript_path")?.to_owned();
+    let folder = file.strip_suffix(".jsonl").map(str::to_owned);
+    Some(Report::Record(SessionRecord { file, folder }))
 }
 
 /// A permission request as its one line, Claude's reason, and the detail.
@@ -956,8 +1037,10 @@ impl RunDecoder for ClaudeDecoder {
             hooks::SESSION_START => reply(
                 str_at(&input, "session_id")
                     .filter(|s| safe_word(s))
-                    .map(|id| vec![Report::SessionRef(id.to_owned())])
-                    .unwrap_or_default(),
+                    .map(|id| Report::SessionRef(id.to_owned()))
+                    .into_iter()
+                    .chain(transcript(&input))
+                    .collect(),
             ),
             hooks::PROMPT => {
                 self.turn = true;
@@ -1054,11 +1137,18 @@ impl RunDecoder for ClaudeDecoder {
                 "Summarising the conversation to free up context".to_owned(),
             )]),
             hooks::PERMISSION => self.permission(input),
-            // Usage and cost (spec 0023): the status line hook sees the session's
-            // running totals. The status line itself stays empty.
+            // Cost (spec 0023): the status line hook sees the session's running
+            // total. The status line itself stays empty. Its token counts are
+            // the size of the context, so the transcript gives the tokens.
             hooks::STATUS_LINE => reply(
-                usage_of(&input)
-                    .map(|u| vec![Report::Usage(u)])
+                session_cost(&input)
+                    .map(|total| {
+                        vec![Report::Usage(UsageReport {
+                            cost_micros: Some(self.cost.seen(total)),
+                            currency: Some("USD".to_owned()),
+                            ..UsageReport::default()
+                        })]
+                    })
                     .unwrap_or_default(),
             ),
             _ => reply(Vec::new()),
@@ -1292,7 +1382,7 @@ mod tests {
     }
 
     fn decoder() -> ClaudeDecoder {
-        ClaudeDecoder::new("/w/t".into(), true)
+        ClaudeDecoder::new("/w/t".into(), true, false)
     }
 
     fn hook(d: &mut ClaudeDecoder, name: &str, payload: Value) -> HookOutcome {
@@ -1712,6 +1802,62 @@ mod tests {
                 total: 2,
                 current: Some("Write".into())
             }))
+        );
+    }
+
+    #[test]
+    fn a_resumed_run_should_cost_only_what_it_added() {
+        let status = |d: &mut ClaudeDecoder, cost: f64| {
+            let out = hook(
+                d,
+                hooks::STATUS_LINE,
+                json!({ "cost": { "total_cost_usd": cost },
+                    "context_window": { "total_input_tokens": 268_494, "total_output_tokens": 703 } }),
+            );
+            match &out.reports[..] {
+                [Report::Usage(u)] => (u.cost_micros, u.output_tokens),
+                other => panic!("no usage: {other:?}"),
+            }
+        };
+        let mut first = ClaudeDecoder::new("/w/t".into(), true, false);
+        assert_eq!(status(&mut first, 4.416_089), (Some(4_416_089), None));
+        let mut again = ClaudeDecoder::new("/w/t".into(), true, true);
+        assert_eq!(
+            [4.416_089, 5.0, 7.168_591, 0.5].map(|c| status(&mut again, c).0),
+            [Some(0), Some(583_911), Some(2_752_502), Some(3_252_502)]
+        );
+    }
+
+    #[test]
+    fn a_transcript_should_count_each_answer_of_the_run_once() {
+        let since = utc_ms("2026-12-12T03:55:00Z").unwrap();
+        let mut reader = ClaudeAdapter.record_reader(since).unwrap();
+        let answer = |id: &str, at: &str, output: u64| {
+            json!({ "type": "assistant", "timestamp": at, "message": { "id": id, "usage": {
+                "input_tokens": 2, "output_tokens": output,
+                "cache_read_input_tokens": 100, "cache_creation_input_tokens": 10 } } })
+            .to_string()
+        };
+        for line in [
+            answer("before", "2026-12-12T00:22:45.240Z", 1293),
+            answer("a", "2026-12-12T03:55:08.653Z", 1),
+            answer("a", "2026-12-12T03:55:08.900Z", 1314),
+            json!({ "type": "user", "timestamp": "2026-12-12T03:56:00Z", "text": "\"usage\"" })
+                .to_string(),
+            answer("b", "2026-12-12T03:56:16.346Z", 259),
+            r#"{"type":"assistant","message":{"usage":"#.to_owned(),
+        ] {
+            reader.line(&line);
+        }
+        assert_eq!(
+            reader.usage(),
+            UsageReport {
+                input_tokens: Some(4),
+                output_tokens: Some(1573),
+                cache_read_tokens: Some(200),
+                cache_write_tokens: Some(20),
+                ..UsageReport::default()
+            }
         );
     }
 }

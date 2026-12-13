@@ -1170,6 +1170,10 @@ body:has(.sy-composer) .sy-toasts {
   font-weight: var(--sy-weight-medium);
 }
 
+.sy-table tfoot .sy-field-hint {
+  font-weight: 400;
+}
+
 .sy-table tfoot th {
   color: inherit;
   font-size: inherit;

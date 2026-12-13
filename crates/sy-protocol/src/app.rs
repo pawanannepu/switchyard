@@ -1379,14 +1379,18 @@ pub struct UsageRowInfo {
     pub label: String,
     /// Agent runs counted.
     pub runs: u64,
-    /// Runs whose agent reported usage.
+    /// Runs whose agent reported its tokens.
     pub reported_runs: u64,
-    /// Total running time, ms.
+    /// Runs whose agent reported its cost. Some report tokens only.
+    pub cost_runs: u64,
+    /// How long the runs were open, ms, the time they waited included.
     pub duration_ms: i64,
-    /// Input tokens.
+    /// How long the agents worked, ms.
+    pub working_ms: i64,
+    /// Input tokens that didn't come from a cache.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_tokens: Option<u64>,
-    /// Output tokens.
+    /// Output tokens, what the agents thought included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_tokens: Option<u64>,
     /// Cache read tokens.

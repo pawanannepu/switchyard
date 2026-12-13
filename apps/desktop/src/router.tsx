@@ -14,6 +14,7 @@ import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { ProjectSettingsScreen } from "./features/project/ProjectSettingsScreen.tsx";
 import { SettingsScreen } from "./features/settings/SettingsScreen.tsx";
 import { WorkspaceScreen } from "./features/workspace/WorkspaceScreen.tsx";
+import { Broken, NotFound } from "./shell/Broken.tsx";
 import { Shell } from "./shell/Shell.tsx";
 import { setPathReader } from "./shell/slots.tsx";
 
@@ -46,9 +47,12 @@ const task = createRoute({
 const workspace = createRoute({
   getParentRoute: () => root,
   path: "/workspace/$workspaceId",
+  validateSearch: (search: Record<string, unknown>): { tab?: string } =>
+    typeof search.tab === "string" ? { tab: search.tab } : {},
   component: function WorkspaceRoute() {
     const { workspaceId } = workspace.useParams();
-    return <WorkspaceScreen key={workspaceId} workspaceId={workspaceId} />;
+    const { tab } = workspace.useSearch();
+    return <WorkspaceScreen key={workspaceId} workspaceId={workspaceId} tab={tab ?? "terminal"} />;
   },
 });
 const inbox = createRoute({ getParentRoute: () => root, path: "/inbox", component: InboxScreen });
@@ -65,13 +69,32 @@ const loadCheck = createRoute({
 
 const routes = [board, project, projectSettings, task, workspace, inbox, agentsRoute, history, usage, settings];
 
+/** Where you were, for a page that reloads. A new window starts on the board. */
+const PLACE = "sy.place";
+function lastPlace(): string {
+  try {
+    return sessionStorage.getItem(PLACE) ?? "/";
+  } catch {
+    return "/";
+  }
+}
+
 // Memory history: the webview has no address bar; deep links (notification
 // clicks, the command palette) navigate by route.
 export const router = createRouter({
   routeTree: root.addChildren(__SWITCHYARD_DEVTOOLS__ ? [...routes, loadCheck] : routes),
-  history: createMemoryHistory({ initialEntries: ["/"] }),
+  history: createMemoryHistory({ initialEntries: [lastPlace()] }),
+  defaultErrorComponent: Broken,
+  defaultNotFoundComponent: NotFound,
 });
 
+router.subscribe("onResolved", ({ toLocation }) => {
+  try {
+    sessionStorage.setItem(PLACE, toLocation.href);
+  } catch {
+    // Then a reload starts on the board.
+  }
+});
 setPathReader(() => router.state.location.pathname);
 
 declare module "@tanstack/react-router" {

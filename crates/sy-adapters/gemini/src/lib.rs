@@ -4,20 +4,25 @@
 //! settings file in the run's launch dir, named by
 //! `GEMINI_CLI_SYSTEM_SETTINGS_PATH`, so your own settings files are never
 //! edited. Its permission prompts appear in its terminal; the `Notification`
-//! hook reports them as approval requests, answered by typing.
+//! hook reports them as approval requests, answered by typing. What its hooks
+//! don't say is read off its screen (`screen`).
+
+mod decoder;
+mod screen;
 
 use sy_adapter_api::serde_json::{self, Value, json};
 use sy_adapter_api::{
-    AdapterError, AgentAdapter, AgentEvent, ApprovalDetail, ApprovalRequest, Capabilities,
-    Decision, Detection, ExitInfo, ExitOutcome, FileChange, HookCall, HookOutcome, HookReply,
-    HookResponse, Launch, LaunchFile, LaunchPlan, LaunchRequest, LiveStatus, MessageRole, Probe,
-    ProbeOutcome, ProbeResult, Report, RunDecoder, SignedIn, StatusSource, StopPlan, Verdict,
-    hook_command,
+    AdapterError, AgentAdapter, AgentModel, Capabilities, Detection, HookReply, Launch, LaunchFile,
+    LaunchPlan, LaunchRequest, ModelQuery, Probe, ProbeOutcome, ProbeResult, SignedIn,
+    StatusSource, hook_command, model_answer, unique_models,
 };
+
+use crate::decoder::GeminiDecoder;
 
 const PROGRAM: &str = "gemini";
 const SETTINGS_FILE: &str = "gemini-settings.json";
-const MESSAGE_BYTES: usize = 16 * 1024;
+/// The id of the ACP request whose answer holds the models.
+const NEW_SESSION: u32 = 2;
 
 /// Drives Gemini CLI through its official CLI.
 #[derive(Debug, Default, Clone, Copy)]
@@ -45,7 +50,8 @@ fn settings(req: &LaunchRequest) -> Value {
     let quiet = HookReply::default();
     let entry = |hook: &str| {
         json!([{ "matcher": "*", "hooks": [{
-            "name": format!("switchyard-{hook}"),
+            // Its status line names every hook it runs, so one short name.
+            "name": "switchyard",
             "type": "command",
             "command": hook_command(&req.signal, hook, &quiet).shell,
         }] }])
@@ -76,6 +82,7 @@ fn settings(req: &LaunchRequest) -> Value {
             "SessionStart": entry("session_start"),
             "BeforeAgent": entry("prompt"),
             "AfterAgent": entry("stop"),
+            "BeforeTool": entry("pre_tool"),
             "AfterTool": entry("post_tool"),
             "Notification": entry("notify"),
         }
@@ -140,6 +147,58 @@ impl AgentAdapter for GeminiAdapter {
         }
     }
 
+    /// Gemini CLI lists its models only when a session opens over ACP (its
+    /// editor protocol on stdin and stdout). The session gets no prompt, MCP
+    /// servers or extensions, and ends when stdin closes.
+    fn model_query(&self, cwd: &str) -> Option<ModelQuery> {
+        let requests = [
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": 1, "clientCapabilities": {} } }),
+            json!({ "jsonrpc": "2.0", "id": NEW_SESSION, "method": "session/new",
+                "params": { "cwd": cwd, "mcpServers": [] } }),
+        ];
+        let args = [
+            "--acp",
+            "--allowed-mcp-server-names",
+            "switchyard-none",
+            "--extensions",
+            "none",
+        ];
+        Some(ModelQuery {
+            probe: Probe {
+                program: PROGRAM.to_owned(),
+                args: args.map(str::to_owned).to_vec(),
+                timeout_ms: 30_000,
+            },
+            stdin: requests.map(|r| format!("{r}\n")).concat().into_bytes(),
+        })
+    }
+
+    fn interpret_models(&self, result: &ProbeResult) -> Result<Vec<AgentModel>, String> {
+        let text = String::from_utf8_lossy(model_answer(result)?);
+        let answer = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|v| v.get("id") == Some(&json!(NEW_SESSION)))
+            .ok_or("gemini did not answer with its models")?;
+        if let Some(error) = answer.pointer("/error/message").and_then(Value::as_str) {
+            return Err(error.chars().take(300).collect());
+        }
+        let models = answer
+            .pointer("/result/models/availableModels")
+            .and_then(Value::as_array)
+            .ok_or("gemini did not answer with its models")?;
+        let text = |m: &Value, key: &str| m.get(key).and_then(Value::as_str).map(str::to_owned);
+        Ok(unique_models(models.iter().filter_map(|m| {
+            let id = text(m, "modelId").filter(|id| safe_word(id))?;
+            Some(AgentModel {
+                name: text(m, "name").filter(|n| *n != id),
+                description: text(m, "description").filter(|d| !d.is_empty()),
+                id,
+            })
+        })))
+    }
+
     fn launch(&self, req: &LaunchRequest) -> Result<Launch, AdapterError> {
         let model = text_option(&req.options, "model")?;
         if model.as_deref().is_some_and(|m| !safe_word(m)) {
@@ -174,9 +233,9 @@ impl AgentAdapter for GeminiAdapter {
             }
             args.extend(["--resume".to_owned(), session.clone()]);
         }
-        if !req.prompt.trim().is_empty() {
-            args.extend(["-i".to_owned(), req.prompt.clone()]);
-        }
+        // Not with `-i`: it would begin while it still asks whether you trust
+        // the folder. The decoder types it once Gemini CLI is ready.
+        let typed = Some(req.prompt.clone()).filter(|p| !p.trim().is_empty());
         Ok(Launch {
             plan: LaunchPlan {
                 program: PROGRAM.to_owned(),
@@ -193,191 +252,87 @@ impl AgentAdapter for GeminiAdapter {
                 }],
                 initial_input: None,
             },
-            decoder: Box::new(GeminiDecoder {
-                cwd: req.cwd.clone(),
-                next_key: 1,
-            }),
+            decoder: Box::new(GeminiDecoder::new(req.cwd.clone(), typed)),
         })
-    }
-}
-
-struct GeminiDecoder {
-    cwd: String,
-    next_key: u64,
-}
-
-fn reply(reports: Vec<Report>) -> HookOutcome {
-    HookOutcome {
-        reports,
-        response: HookResponse::Reply(HookReply::default()),
-    }
-}
-
-fn cut(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_owned();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &text[..end])
-}
-
-fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key).and_then(Value::as_str)
-}
-
-impl GeminiDecoder {
-    fn relative(&self, path: &str) -> String {
-        let base = format!("{}/", self.cwd.trim_end_matches('/'));
-        path.strip_prefix(&base).unwrap_or(path).to_owned()
-    }
-}
-
-impl RunDecoder for GeminiDecoder {
-    fn on_output(&mut self, _chunk: &[u8], _now_ms: i64) -> Vec<Report> {
-        Vec::new()
-    }
-
-    fn on_hook(&mut self, call: &HookCall, _now_ms: i64) -> HookOutcome {
-        let Ok(input) = serde_json::from_slice::<Value>(&call.stdin) else {
-            return reply(Vec::new());
-        };
-        match call.hook.as_str() {
-            "session_start" => reply(
-                str_at(&input, "session_id")
-                    .filter(|s| safe_word(s))
-                    .map(|s| vec![Report::SessionRef(s.to_owned())])
-                    .unwrap_or_default(),
-            ),
-            "prompt" => {
-                let mut r = vec![Report::Status(LiveStatus::Running)];
-                if let Some(p) = str_at(&input, "prompt") {
-                    r.push(Report::Event(AgentEvent::Message {
-                        role: MessageRole::User,
-                        text: cut(p, MESSAGE_BYTES),
-                    }));
-                }
-                reply(r)
-            }
-            "stop" => {
-                let mut r = vec![Report::Status(LiveStatus::WaitingInput)];
-                if let Some(t) = str_at(&input, "prompt_response")
-                    .or_else(|| str_at(&input, "response"))
-                    .filter(|t| !t.is_empty())
-                {
-                    r.push(Report::Event(AgentEvent::Message {
-                        role: MessageRole::Agent,
-                        text: cut(t, MESSAGE_BYTES),
-                    }));
-                }
-                reply(r)
-            }
-            "post_tool" => {
-                let mut r = vec![Report::Status(LiveStatus::Running)];
-                let tool = str_at(&input, "tool_name").unwrap_or_default();
-                let ti = input.get("tool_input").cloned().unwrap_or(Value::Null);
-                if tool == "run_shell_command"
-                    && let Some(cmd) = str_at(&ti, "command")
-                {
-                    r.push(Report::Event(AgentEvent::CommandRun {
-                        argv: vec![cut(cmd, 4096)],
-                        exit_code: None,
-                    }));
-                }
-                if matches!(tool, "write_file" | "replace" | "edit")
-                    && let Some(path) =
-                        str_at(&ti, "file_path").or_else(|| str_at(&ti, "absolute_path"))
-                {
-                    r.push(Report::Event(AgentEvent::FileChanged {
-                        path: self.relative(path),
-                        change: FileChange::Modified,
-                        from_path: None,
-                    }));
-                }
-                reply(r)
-            }
-            "notify" => {
-                let kind = str_at(&input, "notification_type").unwrap_or_default();
-                if kind != "ToolPermission" {
-                    return reply(vec![Report::Status(LiveStatus::WaitingInput)]);
-                }
-                let details = input.get("details").cloned().unwrap_or(Value::Null);
-                let message = str_at(&input, "message").unwrap_or("A tool needs permission");
-                let detail = match (
-                    str_at(&details, "command"),
-                    str_at(&details, "file_path").or_else(|| str_at(&details, "fileName")),
-                ) {
-                    (Some(command), _) => ApprovalDetail::Command {
-                        command: command.to_owned(),
-                        cwd: Some(self.cwd.clone()),
-                    },
-                    (None, Some(path)) => ApprovalDetail::FileEdit {
-                        path: path.to_owned(),
-                        diff: str_at(&details, "fileDiff").map(str::to_owned),
-                    },
-                    _ => ApprovalDetail::Other {
-                        tool: str_at(&details, "type").unwrap_or("tool").to_owned(),
-                        input: details.clone(),
-                    },
-                };
-                let key = format!("perm-{}", self.next_key);
-                self.next_key += 1;
-                reply(vec![
-                    Report::Status(LiveStatus::WaitingInput),
-                    Report::ApprovalRequested(ApprovalRequest {
-                        key,
-                        summary: cut(message, 400),
-                        detail,
-                        raw: input,
-                    }),
-                ])
-            }
-            _ => reply(Vec::new()),
-        }
-    }
-
-    fn on_tick(&mut self, _now_ms: i64) -> Vec<Report> {
-        Vec::new()
-    }
-
-    fn hold_reply(&mut self, _key: &str, _decision: &Decision) -> HookReply {
-        HookReply::default()
-    }
-
-    /// Enter accepts the highlighted "allow once"; Esc refuses.
-    fn input_reply(&mut self, _key: &str, decision: &Decision) -> Vec<u8> {
-        match decision.verdict {
-            Verdict::Approve => b"\r".to_vec(),
-            Verdict::Deny => b"\x1b".to_vec(),
-        }
-    }
-
-    fn stop(&mut self) -> StopPlan {
-        StopPlan {
-            input: b"\x03\x03".to_vec(),
-            grace_ms: 3000,
-        }
-    }
-
-    fn on_exit(&mut self, exit: &ExitInfo) -> ExitOutcome {
-        if exit.code == Some(0) {
-            ExitOutcome::Finished
-        } else {
-            ExitOutcome::Failed
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use sy_adapter_api::{PtySize, SignalEndpoint};
+    use sy_adapter_api::{ExitInfo, PtySize, SignalEndpoint};
 
     use super::*;
 
+    fn answered(stdout: &str) -> Result<Vec<AgentModel>, String> {
+        let query = GeminiAdapter.model_query("/d").unwrap();
+        GeminiAdapter.interpret_models(&ProbeResult {
+            probe: query.probe,
+            outcome: ProbeOutcome::Exited(ExitInfo {
+                code: Some(0),
+                signal: None,
+            }),
+            stdout: stdout.into(),
+            stderr: Vec::new(),
+        })
+    }
+
     #[test]
-    fn launch_should_pass_the_settings_path_and_the_prompt() {
+    fn models_should_come_from_the_new_sessions_answer() {
+        let stdin = GeminiAdapter.model_query("/d").unwrap().stdin;
+        let asked: Vec<Value> = String::from_utf8(stdin)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            (
+                &asked[0]["method"],
+                &asked[1]["method"],
+                &asked[1]["params"]["cwd"]
+            ),
+            (&json!("initialize"), &json!("session/new"), &json!("/d"))
+        );
+        let listed = answered(concat!(
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","models":{"availableModels":[{"modelId":"auto-gemini-3","name":"Auto (Gemini 3)","description":"Let Gemini CLI decide"},{"modelId":"gemini-2.5-pro","name":"gemini-2.5-pro"}],"currentModelId":"auto-gemini-3"}}}"#,
+            "\n",
+        ));
+        assert_eq!(
+            listed.unwrap(),
+            [
+                AgentModel {
+                    id: "auto-gemini-3".into(),
+                    name: Some("Auto (Gemini 3)".into()),
+                    description: Some("Let Gemini CLI decide".into()),
+                },
+                AgentModel {
+                    id: "gemini-2.5-pro".into(),
+                    name: None,
+                    description: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_session_should_give_geminis_own_reason() {
+        assert_eq!(
+            [
+                answered(
+                    r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Gemini API key is missing or not configured."}}"#
+                ),
+                answered(""),
+            ],
+            [
+                Err("Gemini API key is missing or not configured.".to_owned()),
+                Err("gemini did not answer with its models".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn launch_should_pass_the_settings_path_and_leave_the_prompt_to_the_decoder() {
         let l = GeminiAdapter
             .launch(&LaunchRequest {
                 run_id: "run_1".into(),
@@ -400,11 +355,8 @@ mod tests {
                 .windows(2)
                 .any(|w| w == ["--approval-mode", "auto_edit"])
         );
-        assert!(
-            l.plan
-                .args
-                .ends_with(&["-i".to_owned(), "fix it".to_owned()])
-        );
+        // Given with `-i` it would start while the trust question is open.
+        assert!(!l.plan.args.iter().any(|a| a.contains("fix it")));
         assert_eq!(l.plan.env_set[0].1, "/d/run_1/gemini-settings.json");
     }
 }

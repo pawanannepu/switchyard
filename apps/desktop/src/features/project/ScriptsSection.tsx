@@ -5,7 +5,17 @@ import type { ScriptsResult } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
 import { isString, isStringList, type Guard } from "../../engine/guards.ts";
 import { strings } from "../../strings.ts";
-import { Button, Icon, IconButton, TextArea, TextField, toast, toastError, useDraft } from "../../ui/index.ts";
+import {
+  Button,
+  Icon,
+  IconButton,
+  SettingsGroup,
+  TextArea,
+  TextField,
+  toast,
+  toastError,
+  useDraft,
+} from "../../ui/index.ts";
 import { setProjectSetting, useProjectSetting } from "./settings.ts";
 
 const t = strings.work.scripts;
@@ -66,9 +76,7 @@ export function ScriptsSection({ projectId }: { projectId: string }) {
   const repoScripts = repo ? [...repo.setup, ...repo.run].filter((s) => s.source === "repo") : [];
 
   return (
-    <section className="sy-stack" aria-labelledby="ps-scripts">
-      <h2 id="ps-scripts">{t.title}</h2>
-      <p className="sy-muted">{t.intro}</p>
+    <SettingsGroup id="ps-scripts" title={t.title} intro={t.intro}>
       <TextArea
         label={t.setup}
         hint={t.setupHint}
@@ -85,7 +93,7 @@ export function ScriptsSection({ projectId }: { projectId: string }) {
         <span className="sy-field-label">{t.run}</span>
         <span className="sy-field-hint">{t.runHint}</span>
         {rows.map((row, i) => (
-          <div key={row.key} className="sy-row" style={{ alignItems: "flex-end" }}>
+          <div key={row.key} className="sy-row">
             <div style={{ width: 160 }}>
               <TextField
                 label={`${t.name} ${String(i + 1)}`}
@@ -136,7 +144,7 @@ export function ScriptsSection({ projectId }: { projectId: string }) {
       </div>
       {repoScripts.length > 0 && (
         <div className="sy-stack" style={{ gap: "var(--sy-space-1)" }}>
-          <p className="sy-muted">{t.repoNote}</p>
+          <p className="sy-field-hint">{t.repoNote}</p>
           {repoScripts.map((s) => (
             <span key={`${s.name}-${s.command}`} className="sy-faint">
               <strong>{s.name}</strong> <code>{s.command}</code> · {t.fromRepo}
@@ -144,11 +152,11 @@ export function ScriptsSection({ projectId }: { projectId: string }) {
           ))}
         </div>
       )}
-      <div>
+      <div className="sy-group-end">
         <Button variant="primary" onClick={() => void save()}>
           {t.save}
         </Button>
       </div>
-    </section>
+    </SettingsGroup>
   );
 }

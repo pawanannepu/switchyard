@@ -9,6 +9,8 @@ This spec sets how switchyard looks and how its UI is built. Colors, type and sp
 
 Decided in one pass without a design conversation: every choice below is the recommended option, marked **Assumed** where you may want to revisit it.
 
+**Spec 0033 redesigned how it looks**: the token values, the status signs and names (its AC-2), the shell (AC-9 here: the engine's state moved from the status bar into the sidebar, and the smallest window is 760 x 480), and which motion there is. The rules below on tokens, primitives, the palette, the keymap and the catalog still hold. `apps/desktop/design.md` lists what exists now.
+
 ## Requirements
 
 **User stories**:

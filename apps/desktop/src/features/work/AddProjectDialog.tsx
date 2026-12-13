@@ -2,15 +2,22 @@
 // folder that has none (AC-14).
 
 import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Project } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
-import { inTauri, pickFolder } from "../../engine/host.ts";
 import { strings } from "../../strings.ts";
-import { Banner, Button, Dialog, Spinner, TextField, toast } from "../../ui/index.ts";
+import { Banner, Button, Dialog, TextField, toast } from "../../ui/index.ts";
 import { closeAddProject } from "./dialogs.ts";
 import { errorText } from "./errors.ts";
-import { INIT_DEFAULTS, InitFields, addLabel, initParams, storeProject, useFolder } from "./folderSetup.tsx";
+import {
+  FolderField,
+  INIT_DEFAULTS,
+  InitFields,
+  addLabel,
+  initParams,
+  storeProject,
+  useFolder,
+} from "./folderSetup.tsx";
 
 const t = strings.work.projects;
 
@@ -29,16 +36,10 @@ export function AddProjectDialog() {
   const pathError = state.status === "failed" ? state.error : null;
   const canSubmit = !busy && (state.status === "found" || (state.status === "failed" && !pathError));
 
-  const pathRef = useRef<HTMLInputElement>(null);
-  const chooseRef = useRef<HTMLButtonElement>(null);
-
-  const choose = async () => {
-    const chosen = await pickFolder(t.addTitle);
-    if (chosen) {
-      setPath(chosen);
-      setError(null);
-    }
-  };
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    formRef.current?.querySelector<HTMLElement>("[data-start]")?.focus();
+  }, []);
 
   const submit = async () => {
     setBusy(true);
@@ -70,7 +71,6 @@ export function AddProjectDialog() {
       title={t.addTitle}
       description={t.addIntro}
       onClose={closeAddProject}
-      initialFocus={inTauri ? chooseRef : pathRef}
       footer={
         <>
           <Button onClick={closeAddProject}>{strings.ui.common.cancel}</Button>
@@ -81,36 +81,21 @@ export function AddProjectDialog() {
       }
     >
       <form
+        ref={formRef}
         className="sy-stack"
         onSubmit={(e) => {
           e.preventDefault();
           if (canSubmit) void submit();
         }}
       >
-        <div className="sy-row" style={{ alignItems: "flex-start" }}>
-          <div style={{ flex: 1 }}>
-            <TextField
-              ref={pathRef}
-              label={t.path}
-              hint={t.pathHint}
-              error={pathError}
-              value={path}
-              placeholder="/Users/you/code/my-repo"
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(e) => {
-                setPath(e.target.value);
-                setError(null);
-              }}
-            />
-          </div>
-          {inTauri && (
-            <Button ref={chooseRef} onClick={() => void choose()} style={{ marginTop: 22 }}>
-              {t.choose}
-            </Button>
-          )}
-        </div>
-        {state.status === "checking" && <Spinner label={t.checking} />}
+        <FolderField
+          path={path}
+          state={state}
+          onChange={(p) => {
+            setPath(p);
+            setError(null);
+          }}
+        />
         {folder && preview && <InitFields path={folder.path} preview={preview} choice={init} onChange={setInit} />}
         <TextField
           label={t.name}

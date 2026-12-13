@@ -36,7 +36,7 @@ spec [0018](../specs/0018-editor-terminal-handoff.md) · code in `crates/sy-infr
 ### 22. Compare agents & pick a winner · in-progress
 Give the same task to several agents or models, compare their results side by side, then merge the winner.
 **Done when:** one task fans out to several agents or models, each in its own worktree; you see their diffs, status and time side by side; you pick a winner and merge it; the other worktrees and branches are cleaned up after a confirmation.
-spec [0019](../specs/0019-compare-pick-winner.md) · code in `crates/sy-core/src/tasks/mod.rs`, `apps/desktop/src/features/compare/`
+spec [0019](../specs/0019-compare-pick-winner.md), [0033](../specs/0033-interface-redesign.md) · code in `crates/sy-core/src/tasks/mod.rs`, `apps/desktop/src/features/compare/`
 - [x] Design it (spec): `/architect compare agents & pick a winner`
 - [x] Build it: `/develop compare agents & pick a winner`
   - [x] Several agent and model slots in New task (AC-1)

@@ -79,6 +79,10 @@ pub struct EngineInfo {
     pub protocol: ProtocolVersion,
     /// Agents (runs) currently running in this engine.
     pub running_agents: u32,
+    /// Workspaces that need you, counted like everywhere else (spec 0032,
+    /// AC-3). Optional, like `storage`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_you: Option<u32>,
     /// Local storage health. Optional, so the frozen stable shape still holds
     /// for clients that predate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -358,6 +362,9 @@ pub enum EventPayload {
         /// The run it resumes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resumes_run_id: Option<RunId>,
+        /// The script's name, unless an agent runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script: Option<String>,
     },
     /// A run changed status: the `run.status` notification's fields, without `event_id`.
     RunStatusChanged {
@@ -375,6 +382,10 @@ pub enum EventPayload {
         /// The exit code, when the process exited.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
+        /// More about why it ended, in a line, when more is known: what kept
+        /// it from starting, or the last thing a failed one said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_detail: Option<String>,
         /// When it changed, Unix ms UTC.
         at: i64,
     },
@@ -507,6 +518,11 @@ pub struct EventSinceParams {
     /// Only this run's events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<RunId>,
+    /// Read backwards instead: the newest matching events with an `id` below
+    /// this (and above `cursor`). `has_more` then means older ones match too;
+    /// pass the first event's id to get them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<i64>,
 }
 
 /// `event.since` result. Advance your cursor only from here, never from a
@@ -599,13 +615,61 @@ pub struct RunAttachParams {
     pub run_id: RunId,
 }
 
-/// `run.attach` result: the replay of the run's ring buffer.
+/// `run.attach` result: the run's terminal as it is now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RunAttachResult {
-    /// The latest output, up to 2 MiB, base64.
+    /// Bytes that draw it, scrollback included, on an empty terminal of
+    /// `cols` by `rows`, base64. Output that follows continues it.
     pub replay_b64: String,
     /// Total bytes the run has produced at the end of the replay. Drop any live byte below this.
     pub end_offset: u64,
+    /// The terminal's width, in character cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cols: Option<u16>,
+    /// The terminal's height, in character cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u16>,
+}
+
+/// `run.detach` params. Returns `{}`, also when you weren't attached.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunDetachParams {
+    /// The run to stop watching.
+    pub run_id: RunId,
+}
+
+/// `run.resized` notification, to the clients attached to the run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RunResized {
+    /// The run.
+    pub run_id: RunId,
+    /// The new width, in character cells.
+    pub cols: u16,
+    /// The new height, in character cells.
+    pub rows: u16,
+}
+
+/// `run.screen` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunScreenParams {
+    /// The run, live or ended.
+    pub run_id: RunId,
+}
+
+/// `run.screen` result: what the run's terminal showed last.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RunScreenResult {
+    /// The terminal's width, in character cells.
+    pub cols: u16,
+    /// The terminal's height, in character cells.
+    pub rows: u16,
+    /// A full screen program drew it, so this is its last frame. Otherwise
+    /// the scrollback is included.
+    pub full_screen: bool,
+    /// Bytes that draw it on an empty terminal of that size, base64.
+    pub data_b64: String,
 }
 
 /// `run.output` notification: one batch of live terminal bytes.
@@ -796,6 +860,14 @@ pub enum ApprovalKind {
     Fetch,
     /// Call an MCP tool.
     McpTool,
+    /// Answer questions.
+    Question,
+    /// Go ahead with a plan.
+    Plan,
+    /// Use a folder outside the workspace.
+    Folder,
+    /// Trust the folder it starts in.
+    Trust,
     /// Anything else.
     Other,
 }
@@ -842,9 +914,10 @@ pub struct Approval {
     /// One line for people, at most 200 characters.
     pub summary: String,
     /// The kind's fields (`command` and `cwd`, `path` and `diff`, `url`,
-    /// `server`, `tool` and `input`), plus the agent's `raw` payload and
-    /// `raw_truncated: true` when it was cut to fit 64 KiB. May hold secrets
-    /// the agent was about to use; mask it on display.
+    /// `server`, `tool` and `input`, `questions`, `plan`), why the agent asks
+    /// (`reason`) and what "always allow" would cover (`always`) when it said,
+    /// plus its `raw` payload and `raw_truncated: true` when that was cut to
+    /// fit 64 KiB. May hold secrets the agent was about to use.
     pub detail: serde_json::Value,
     /// Its state.
     pub status: ApprovalStatus,
@@ -862,6 +935,12 @@ pub struct Approval {
     /// The decision's message, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// Allowed from now on, not just this once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always: bool,
+    /// What was answered, for a question: one list per question.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<Vec<String>>,
 }
 
 /// A position in `approval.list`: the last approval a page returned.
@@ -904,6 +983,45 @@ pub struct ApprovalListResult {
     pub has_more: bool,
 }
 
+/// A decided approval with where it came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ApprovalRecord {
+    /// The approval.
+    pub approval: Approval,
+    /// The agent that asked.
+    pub agent_id: String,
+    /// Its task's title.
+    pub title: String,
+    /// Its project.
+    pub project_id: ProjectId,
+    /// The project's name.
+    pub project_name: String,
+}
+
+/// `approval.history` params.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalHistoryParams {
+    /// Only this workspace's approvals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<WorkspaceId>,
+    /// Only approvals decided before this one (a page's last approval).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<ApprovalId>,
+    /// Page size: absent or 0 means 100, capped at 500.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// `approval.history` result, newest decision first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ApprovalHistoryResult {
+    /// The page.
+    pub approvals: Vec<ApprovalRecord>,
+    /// True when older ones match after this page.
+    pub has_more: bool,
+}
+
 /// Your answer to an approval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -922,6 +1040,13 @@ pub struct ApprovalRespondParams {
     pub approval_id: ApprovalId,
     /// Allow or refuse.
     pub decision: ApprovalVerdict,
+    /// Also allow what the approval's `detail.always` names, from now on.
+    /// Only valid when it has one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always: bool,
+    /// The answers to a question: one list per question, none empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<Vec<String>>,
     /// A message for the agent, at most 4096 bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,

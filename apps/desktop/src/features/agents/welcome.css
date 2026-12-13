@@ -1,0 +1,63 @@
+/* First run setup (spec 0016, spec 0033). */
+
+/* Every step has the same size, so nothing jumps as you go on. */
+.sy-welcome {
+  width: min(620px, calc(100vw - 48px));
+}
+
+.sy-welcome .sy-dialog-header {
+  padding-top: var(--sy-space-5);
+}
+
+.sy-welcome .sy-dialog-header h2 {
+  font-size: var(--sy-text-xl);
+  letter-spacing: -0.01em;
+}
+
+.sy-welcome .sy-dialog-body {
+  min-height: min(388px, calc(100vh - 260px));
+}
+
+.sy-welcome-checks {
+  margin-bottom: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sy-welcome-agent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 10px;
+}
+
+/* Where you are in a few steps. */
+.sy-steps {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 6px;
+  margin: 0;
+  padding: var(--sy-space-4) var(--sy-space-5) 0;
+  list-style: none;
+  color: var(--sy-text-faint);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-steps > li::before {
+  display: block;
+  height: 3px;
+  margin-bottom: 7px;
+  border-radius: 2px;
+  background: var(--sy-border);
+  content: "";
+}
+
+.sy-steps > li[data-state="done"]::before,
+.sy-steps > li[data-state="current"]::before {
+  background: var(--sy-ink);
+}
+
+.sy-steps > li[data-state="current"] {
+  color: var(--sy-text);
+  font-weight: var(--sy-weight-medium);
+}

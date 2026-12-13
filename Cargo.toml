@@ -47,6 +47,7 @@ sy-adapter-fake = { path = "crates/sy-adapters/fake" }
 aho-corasick = "1.1.5"
 anyhow = "1.0.104"
 async-trait = "0.1.92"
+avt = "0.21.0"
 base64 = "0.23.1"
 dirs = "7.0.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
@@ -59,6 +60,7 @@ rustix = { version = "1.1.6", features = ["process", "net"] }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.10.9"
 signal-hook = "0.4.6"
 sysinfo = { version = "0.40.4", default-features = false, features = ["system", "user"] }
 tempfile = "3.27.0"
@@ -93,3 +95,7 @@ lto = true
 opt-level = 3
 panic = "unwind"
 strip = true
+
+# The engine draws everything agents print (spec 0032), also under `pnpm dev`.
+[profile.dev.package.avt]
+opt-level = 3

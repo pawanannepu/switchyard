@@ -1,31 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { strings } from "../src/strings.ts";
-import { BRIDGE_ENV, STOPPED_BRIDGE_ENV } from "./global-setup.ts";
+import { openApp } from "./app.ts";
+import { STOPPED_BRIDGE_ENV } from "./global-setup.ts";
 
-interface BridgeEnv {
-  port: string;
-  token: string;
-}
-
-function bridgeQuery(which: BridgeEnv = BRIDGE_ENV): string {
-  const port = process.env[which.port];
-  const token = process.env[which.token];
-  if (!port || !token) throw new Error("global setup did not start the dev bridge");
-  return `?bridge=${port}&token=${encodeURIComponent(token)}`;
-}
-
-async function openApp(page: Page, which: BridgeEnv = BRIDGE_ENV) {
-  await page.goto(`/${bridgeQuery(which)}`);
-  await expect(page.getByRole("heading", { level: 1, name: strings.ui.shell.board })).toBeVisible();
-}
-
-function mainNav(page: Page) {
-  return page.getByRole("navigation", { name: strings.nav.main });
-}
+const sidebar = (page: Page) => page.getByRole("complementary", { name: strings.ui.shell.sidebar });
 
 /** Open Settings and return its engine section (state, version, diagnostics). */
 async function openEngineSection(page: Page) {
-  await mainNav(page).getByRole("link", { name: strings.ui.shell.settings }).click();
+  await sidebar(page).getByRole("link", { name: strings.ui.shell.settings, exact: true }).click();
   return page.getByRole("region", { name: strings.connection.heading, exact: true });
 }
 
@@ -35,21 +17,21 @@ test("shows the engine's hello reply once connected through the bridge", async (
   await expect(section.getByRole("status")).toHaveText(strings.connection.connected);
   await expect(section.getByTestId("engine-version")).toHaveText(/^\d+\.\d+\.\d+/);
   // `PROTOCOL` in crates/sy-protocol/src/lib.rs (update this when the minor is raised).
-  await expect(section.getByTestId("engine-protocol")).toHaveText("1.3");
+  await expect(section.getByTestId("engine-protocol")).toHaveText("1.5");
   await expect(section.getByTestId("engine-pid")).toHaveText(/^\d+$/);
 });
 
 test("reaches the load check from the keyboard", async ({ page }) => {
   await openApp(page);
-  const nav = mainNav(page);
+  const nav = sidebar(page);
   const link = nav.getByRole("link", { name: strings.nav.loadCheck });
   // On macOS, WebKit's plain Tab skips links (unless full keyboard navigation
   // is on); Option+Tab is the built in way to reach them, so press that.
-  await nav.getByRole("link", { name: strings.ui.shell.settings }).focus();
+  await nav.getByRole("link", { name: strings.ui.shell.settings, exact: true }).focus();
   await page.keyboard.press("Alt+Tab");
   await expect(link).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 2, name: strings.load.heading })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: strings.load.heading })).toBeVisible();
 });
 
 test("opens the export dialog from Settings while the engine is stopped, shows the files and a log, and cancels", async ({
@@ -99,6 +81,12 @@ test("opens the export dialog from Settings while the engine is stopped, shows t
   await expect(dialog.getByRole("checkbox", { name: /logs\/engine\.log/ })).toBeChecked();
   await dialog.getByRole("button", { name: `${strings.diagnostics.view} logs/engine.log` }).click();
   await expect(dialog.getByTestId("bundle-viewer")).toContainText("engine started");
+
+  // Tab goes round inside the dialog and never reaches the page behind it.
+  for (let i = 0; i < 12; i += 1) {
+    await page.keyboard.press("Tab");
+    await expect(exportButton).not.toBeFocused();
+  }
 
   await dialog.getByRole("button", { name: strings.diagnostics.cancel }).click();
   await expect(dialog).toBeHidden();

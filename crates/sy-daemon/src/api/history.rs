@@ -68,6 +68,7 @@ pub async fn search(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError>
                 snippet: h.snippet,
                 workspaces: h.workspaces,
                 open_workspaces: h.open_workspaces,
+                merged_workspaces: h.merged_workspaces,
             })
             .collect(),
     })
@@ -173,11 +174,11 @@ async fn pause_or_continue(
     let pgid = run
         .pgid
         .ok_or_else(|| invalid("the agent's process isn't known yet"))?;
-    crate::pause::apply(&run.id, pgid, pause)
+    crate::pause::apply(&engine.agents, &run.id, pgid, pause)
         .map_err(|e| RpcError::new(ErrorCode::InternalError, e))?;
     engine.tasks.notify_workspace(&id);
     ok(&WorkspaceResult {
-        workspace: workspace_dto(&stores, &id).await?,
+        workspace: workspace_dto(engine, &stores, &id).await?,
     })
 }
 

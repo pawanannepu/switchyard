@@ -5,14 +5,14 @@ import type { HandoffApps, HandoffTarget } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
 import { saveSetting } from "../../engine/settings.ts";
 import { strings } from "../../strings.ts";
-import { Select, toast, toastError } from "../../ui/index.ts";
+import { SelectControl, SettingRow, SettingsGroup, toastError } from "../../ui/index.ts";
 
 const t = strings.work.handoff;
 
 export async function openWorkspaceIn(workspaceId: string, target: HandoffTarget): Promise<void> {
   try {
+    // The other app comes to the front, which says it all.
     await engine.call("workspace.open", { workspace_id: workspaceId, target });
-    toast(target === "editor" ? t.openEditor : t.openTerminal);
   } catch (e) {
     toastError(target === "editor" ? t.openEditor : t.openTerminal, e);
   }
@@ -35,39 +35,26 @@ export function HandoffSettings() {
         toastError(t.heading, e);
       });
   };
+  const choice = (label: string, setting: string, chosen: string | null | undefined, list: HandoffApps["editors"]) => (
+    <SettingRow label={label}>
+      {(id) => (
+        <SelectControl
+          id={id}
+          style={{ width: 220 }}
+          value={chosen ?? ""}
+          disabled={list.length === 0}
+          options={list.length > 0 ? list.map((a) => ({ value: a.id, label: a.name })) : [{ value: "", label: t.none }]}
+          onChange={(e) => {
+            save(setting, e.target.value);
+          }}
+        />
+      )}
+    </SettingRow>
+  );
   return (
-    <section className="sy-stack" aria-labelledby="settings-handoff">
-      <h2 id="settings-handoff">{t.heading}</h2>
-      <div className="sy-row" style={{ alignItems: "flex-start", gap: "var(--sy-space-4)" }}>
-        <div style={{ width: 260 }}>
-          <Select
-            label={t.editor}
-            value={apps.editor ?? ""}
-            options={
-              apps.editors.length
-                ? apps.editors.map((a) => ({ value: a.id, label: a.name }))
-                : [{ value: "", label: t.none }]
-            }
-            onChange={(e) => {
-              save("editor.app", e.target.value);
-            }}
-          />
-        </div>
-        <div style={{ width: 260 }}>
-          <Select
-            label={t.terminal}
-            value={apps.terminal ?? ""}
-            options={
-              apps.terminals.length
-                ? apps.terminals.map((a) => ({ value: a.id, label: a.name }))
-                : [{ value: "", label: t.none }]
-            }
-            onChange={(e) => {
-              save("editor.terminal", e.target.value);
-            }}
-          />
-        </div>
-      </div>
-    </section>
+    <SettingsGroup id="settings-handoff" title={t.heading}>
+      {choice(t.editor, "editor.app", apps.editor, apps.editors)}
+      {choice(t.terminal, "editor.terminal", apps.terminal, apps.terminals)}
+    </SettingsGroup>
   );
 }

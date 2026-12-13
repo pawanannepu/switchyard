@@ -23,7 +23,5 @@ export function openExport(opener: HTMLElement | null = null): void {
 }
 
 export function closeExport(): void {
-  const { opener } = useDiagnosticsStore.getState();
   useDiagnosticsStore.setState({ open: false, opener: null });
-  opener?.focus();
 }

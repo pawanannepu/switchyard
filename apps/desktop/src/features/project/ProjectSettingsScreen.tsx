@@ -5,8 +5,23 @@
 import { useEffect, useState } from "react";
 import { isBoolean, isString, isStringList } from "../../engine/guards.ts";
 import { useEngineStore } from "../../engine/store.ts";
+import { EngineDown } from "../../shell/EngineDown.tsx";
+import { Toolbar } from "../../shell/Toolbar.tsx";
 import { strings } from "../../strings.ts";
-import { Banner, Button, Spinner, Switch, TextArea, TextField, toast, toastError, useDraft } from "../../ui/index.ts";
+import {
+  Banner,
+  EmptyState,
+  Icon,
+  SettingRow,
+  SettingsGroup,
+  SettingsPage,
+  Spinner,
+  Switch,
+  TextArea,
+  toast,
+  toastError,
+  useDraft,
+} from "../../ui/index.ts";
 import { useWorkStore } from "../work/store.ts";
 import { projectSections } from "./sections.tsx";
 import { loadProjectSettings, setProjectSetting, useProjectSetting } from "./settings.ts";
@@ -30,26 +45,32 @@ export function TextSetting({
   const value = useProjectSetting(projectId, setting, isString);
   const [draft, setDraft] = useDraft(value, (v) => v ?? "");
   return (
-    <TextField
-      label={label}
-      hint={hint}
-      placeholder={placeholder}
-      value={draft}
-      spellCheck={false}
-      onChange={(e) => {
-        setDraft(e.target.value);
-      }}
-      onBlur={() => {
-        if (draft === (value ?? "")) return;
-        setProjectSetting(projectId, setting, draft.trim() ? draft.trim() : null)
-          .then(() => {
-            toast(t.saved);
-          })
-          .catch((e: unknown) => {
-            toastError(label, e);
-          });
-      }}
-    />
+    <SettingRow label={label} hint={hint}>
+      {(id) => (
+        <input
+          id={id}
+          className="sy-input sy-mono"
+          style={{ width: 200 }}
+          placeholder={placeholder}
+          value={draft}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => {
+            setDraft(e.target.value);
+          }}
+          onBlur={() => {
+            if (draft === (value ?? "")) return;
+            setProjectSetting(projectId, setting, draft.trim() ? draft.trim() : null)
+              .then(() => {
+                toast(t.saved);
+              })
+              .catch((e: unknown) => {
+                toastError(label, e);
+              });
+          }}
+        />
+      )}
+    </SettingRow>
   );
 }
 
@@ -70,16 +91,22 @@ export function SwitchSetting({
   const value = useProjectSetting(projectId, setting, isBoolean);
   const on = value === null || value === undefined ? defaultOn : value;
   return (
-    <Switch
-      label={label}
-      checked={on}
-      disabled={disabled}
-      onChange={(next) => {
-        setProjectSetting(projectId, setting, next).catch((e: unknown) => {
-          toastError(label, e);
-        });
-      }}
-    />
+    <SettingRow label={label}>
+      {(id) => (
+        <Switch
+          id={id}
+          label={label}
+          showLabel={false}
+          checked={on}
+          disabled={disabled}
+          onChange={(next) => {
+            setProjectSetting(projectId, setting, next).catch((e: unknown) => {
+              toastError(label, e);
+            });
+          }}
+        />
+      )}
+    </SettingRow>
   );
 }
 
@@ -88,9 +115,7 @@ function SandboxSection({ projectId }: { projectId: string }) {
   const writable = useProjectSetting(projectId, "sandbox.writable", isStringList);
   const [draft, setDraft] = useDraft(writable, (paths) => (paths ?? []).join("\n"));
   return (
-    <section className="sy-stack" aria-labelledby="ps-sandbox">
-      <h2 id="ps-sandbox">{t.sandbox}</h2>
-      <p className="sy-muted">{t.sandboxIntro}</p>
+    <SettingsGroup id="ps-sandbox" title={t.sandbox} intro={t.sandboxIntro}>
       {!available && <Banner tone="warning">{t.sandboxUnavailable}</Banner>}
       <SwitchSetting projectId={projectId} setting="sandbox.enabled" label={t.sandboxOn} disabled={!available} />
       <TextArea
@@ -112,12 +137,13 @@ function SandboxSection({ projectId }: { projectId: string }) {
           });
         }}
       />
-    </section>
+    </SettingsGroup>
   );
 }
 
 export function ProjectSettingsScreen({ projectId }: { projectId: string }) {
   const project = useWorkStore((s) => s.projects[projectId]);
+  const known = useWorkStore((s) => s.loaded);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     loadProjectSettings(projectId)
@@ -128,44 +154,52 @@ export function ProjectSettingsScreen({ projectId }: { projectId: string }) {
         toastError(t.open, e);
       });
   }, [projectId]);
-  if (!project) return <Spinner />;
+  if (!project) {
+    return (
+      <div className="sy-screen">
+        <Toolbar title={t.open} />
+        {known ? <EmptyState icon={<Icon.Folder size={28} />} title={t.gone} /> : <EngineDown />}
+      </div>
+    );
+  }
   return (
     <div className="sy-screen">
-      <header className="sy-screen-header">
-        <h1>{t.title(project.name)}</h1>
-        <span className="sy-faint sy-mono">{project.repo_path}</span>
-      </header>
-      <div className="sy-screen-body">
-        {!loaded ? (
-          <Spinner />
-        ) : (
-          <div className="sy-content sy-stack" style={{ gap: "var(--sy-space-7)" }}>
-            <section className="sy-stack" aria-labelledby="ps-general">
-              <h2 id="ps-general">{t.general}</h2>
-              <TextSetting
-                projectId={projectId}
-                setting="git.branch_prefix"
-                label={t.branchPrefix}
-                hint={t.branchPrefixHint}
-                placeholder="switchyard/"
-              />
-              <SwitchSetting
-                projectId={projectId}
-                setting="notifications.muted"
-                label={strings.work.notifications.mute}
-                defaultOn={false}
-              />
-            </section>
-            <SandboxSection projectId={projectId} />
-            {projectSections.map((Section, i) => (
-              <Section key={i} projectId={projectId} />
-            ))}
-            <div>
-              <Button onClick={() => void loadProjectSettings(projectId)}>{strings.work.diff.refresh}</Button>
-            </div>
-          </div>
-        )}
-      </div>
+      <Toolbar
+        title={t.title(project.name)}
+        detail={<span className="sy-truncate sy-selectable">{project.repo_path}</span>}
+      />
+      {!loaded ? (
+        <EmptyState icon={<Spinner />} title={strings.ui.common.loading} />
+      ) : (
+        <SettingsPage
+          label={strings.ui.shell.settingsIndex}
+          index={[
+            ["ps-general", t.general],
+            ["ps-sandbox", t.sandbox],
+            ...projectSections.map(({ id, title }) => [id, title] as const),
+          ]}
+        >
+          <SettingsGroup id="ps-general" title={t.general}>
+            <TextSetting
+              projectId={projectId}
+              setting="git.branch_prefix"
+              label={t.branchPrefix}
+              hint={t.branchPrefixHint}
+              placeholder="switchyard/"
+            />
+            <SwitchSetting
+              projectId={projectId}
+              setting="notifications.muted"
+              label={strings.work.notifications.mute}
+              defaultOn={false}
+            />
+          </SettingsGroup>
+          <SandboxSection projectId={projectId} />
+          {projectSections.map(({ id, Section }) => (
+            <Section key={id} projectId={projectId} />
+          ))}
+        </SettingsPage>
+      )}
     </div>
   );
 }

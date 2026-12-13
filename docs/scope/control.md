@@ -22,7 +22,7 @@ spec [0010](../specs/0010-worktree-sandbox-guard.md) · code in `crates/sy-infra
 ### 12. Approvals inbox · in-progress
 Every agent's permission requests in one place, so you can approve across all agents without hunting through terminals.
 **Done when:** permission requests from all running agents appear in one inbox with what's being asked and by which agent; you can approve or deny from there by keyboard; the answer reaches the agent through its official CLI; each project has a default permission mode.
-spec [0011](../specs/0011-approvals-inbox.md) · code in `apps/desktop/src/features/approvals/`, `crates/sy-daemon/src/launch.rs`
+spec [0011](../specs/0011-approvals-inbox.md), [0032](../specs/0032-agent-activity-screens-approvals.md), [0033](../specs/0033-interface-redesign.md) · code in `apps/desktop/src/features/approvals/`, `crates/sy-daemon/src/launch.rs`
 - [x] Design it (spec): `/architect approvals inbox`
 - [x] Build it: `/develop approvals inbox`
   - [x] Project permission mode and approval route at launch (AC-4)

@@ -231,6 +231,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "avt"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5388f4bc60842cc41e641528a61f70bf7c5c01ac5b9665704d87c1d495a6eedc"
+dependencies = [
+ "unicode-width",
+]
+
+[[package]]
 name = "base64"
 version = "0.21.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4397,6 +4406,7 @@ dependencies = [
 name = "sy-adapter-codex"
 version = "0.1.0"
 dependencies = [
+ "sha2 0.10.9",
  "sy-adapter-api",
 ]
 
@@ -4526,6 +4536,7 @@ name = "sy-infra"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "avt",
  "getrandom 0.4.3",
  "keyring",
  "portable-pty",
@@ -5565,6 +5576,12 @@ name = "unicode-segmentation"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "untrusted"

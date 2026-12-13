@@ -213,7 +213,11 @@ pub async fn restore(engine: &Arc<Engine>) {
             None => None,
         };
         let prompt = run.input.clone().unwrap_or_else(|| task.prompt.clone());
-        let mut start = StartRun::new(ws.clone(), prompt, sy_core::tasks::DEFAULT_SIZE);
+        let mut start = StartRun::new(
+            ws.clone(),
+            prompt,
+            sy_core::tasks::start_size(&engine.agents),
+        );
         start.input = run.input.clone();
         start.resume = resume;
         start.queued = Some(run.id.clone());

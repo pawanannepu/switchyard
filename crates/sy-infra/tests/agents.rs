@@ -87,6 +87,31 @@ fn a_death_by_signal_should_report_the_signal_number_and_no_code() {
     );
 }
 
+/// Pausing an agent (SIGSTOP) must never read as its end: macOS reports the
+/// stop to a `waitid` that only asked for exits.
+#[test]
+fn a_paused_child_should_not_read_as_exited_and_should_still_report_its_end() {
+    let child = spawn("/bin/sleep", &["30"], &[]);
+    sy_infra::signals::pause_group(child.pgid, true).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let process = std::sync::Arc::clone(&child.process);
+    std::thread::spawn(move || tx.send(process.wait().unwrap()));
+    assert_eq!(
+        rx.recv_timeout(Duration::from_millis(700)),
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "a paused process is not an ended one"
+    );
+    sy_infra::signals::pause_group(child.pgid, false).unwrap();
+    assert!(child.process.signal_group(GroupSignal::Kill));
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        ExitInfo {
+            code: None,
+            signal: Some(9)
+        }
+    );
+}
+
 #[test]
 fn a_child_should_lead_its_own_process_group_and_group_signals_should_stop_after_the_reap() {
     let child = spawn("/bin/sleep", &["30"], &[]);
@@ -456,7 +481,9 @@ mod probes_and_login {
             args: vec!["-c".into(), script.into()],
             cwd: "/tmp".into(),
             env: vec![("ONLY".into(), "this".into())],
+            stdin: Vec::new(),
             timeout,
+            output_bytes: PROBE_OUTPUT_BYTES,
         })
     }
 
@@ -505,13 +532,40 @@ mod probes_and_login {
     }
 
     #[test]
+    fn stdin_should_reach_the_program_and_then_close() {
+        let fed = |program: &str, stdin: Vec<u8>| {
+            SystemProcessRunner.run(ProbeRequest {
+                program: program.into(),
+                args: Vec::new(),
+                cwd: "/tmp".into(),
+                env: Vec::new(),
+                stdin,
+                timeout: Duration::from_secs(5),
+                output_bytes: 1024 * 1024,
+            })
+        };
+        let ok = ProbeOutcome::Exited(ExitInfo {
+            code: Some(0),
+            signal: None,
+        });
+        // More than a pipe holds, so it also proves neither side blocks.
+        let big = vec![b'x'; 300_000];
+        let echoed = fed("/bin/cat", big.clone());
+        assert_eq!((echoed.outcome, echoed.stdout == big), (ok.clone(), true));
+        // One that never reads it just exits.
+        assert_eq!(fed("/usr/bin/true", big).outcome, ok);
+    }
+
+    #[test]
     fn a_missing_program_should_be_a_spawn_error() {
         let run = SystemProcessRunner.run(ProbeRequest {
             program: "/nonexistent/tool".into(),
             args: Vec::new(),
             cwd: "/tmp".into(),
             env: Vec::new(),
+            stdin: Vec::new(),
             timeout: Duration::from_secs(1),
+            output_bytes: PROBE_OUTPUT_BYTES,
         });
         assert!(
             matches!(run.outcome, ProbeOutcome::SpawnError(_)),

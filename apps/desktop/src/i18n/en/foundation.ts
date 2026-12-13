@@ -1,10 +1,8 @@
 // Strings for the foundation screens: the engine, diagnostics, the load check.
 
+import { formatBytes } from "../format.ts";
+
 export const foundation = {
-  app: {
-    name: "switchyard",
-    tagline: "Run and manage many AI coding agents at once.",
-  },
   connection: {
     heading: "Engine",
     connecting: "Connecting to the engine…",
@@ -17,6 +15,9 @@ export const foundation = {
     pid: "Process id",
     running: "Agents running",
     logs: "Logs",
+    start: "Start the engine",
+    stoppedBody:
+      "Agents run inside the engine, so none is working now. Start it again, and they can go on where they left off.",
     restart: "Restart the engine",
     retry: "Try again",
     restartUnavailable: "Restart the engine from a terminal: this page is connected through the dev bridge.",
@@ -28,7 +29,7 @@ export const foundation = {
     preparing: "Preparing the bundle…",
     files: "Files in the bundle",
     alwaysIncluded: "always included",
-    size: (bytes: number) => (bytes < 1024 ? `${String(bytes)} B` : `${(bytes / 1024).toFixed(1)} KiB`),
+    size: formatBytes,
     view: "View",
     viewing: (path: string) => `Contents of ${path}`,
     showMore: "Show more",
@@ -54,9 +55,9 @@ export const foundation = {
     },
   },
   nav: {
-    home: "Home",
     loadCheck: "Load check",
     main: "Main",
+    more: "More",
   },
   load: {
     heading: "Load check",

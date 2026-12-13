@@ -9,9 +9,12 @@ import {
   Banner,
   Button,
   Checkbox,
+  EmptyState,
   Icon,
+  IconButton,
   Spinner,
   StatusBadge,
+  StatusMark,
   TextArea,
   TextField,
   confirm,
@@ -66,37 +69,36 @@ export function PullRequestTab({ workspaceId }: { workspaceId: string }) {
     }
   };
 
-  if (!status || !ws) return <Spinner />;
+  if (!status || !ws) return <EmptyState icon={<Spinner />} title={strings.ui.common.loading} />;
   const pr = status.pull_request;
   const remote = status.remotes.find((r) => r.name === "origin")?.name ?? status.remotes[0]?.name ?? "origin";
+  const open = ws.state === "ready";
+  const push = async () => {
+    const ok = await confirm({ title: t.pushTitle, body: t.pushBody(ws.branch, remote), confirmLabel: t.push });
+    if (!ok) return;
+    await engine.call("pr.push", { workspace_id: workspaceId, remote, confirm: true });
+    toast(t.pushed, "success");
+    load();
+  };
 
   return (
     <div className="sy-screen-body">
-      <div className="sy-content sy-stack" style={{ gap: "var(--sy-space-5)" }}>
+      <div className="sy-page">
         {!status.gh_installed && <Banner tone="info">{t.ghMissing}</Banner>}
         {status.gh_installed && !status.gh_signed_in && <Banner tone="warning">{t.ghSignedOut}</Banner>}
 
-        {pr ? (
-          <section className="sy-stack" aria-label={t.tab}>
+        {pr && (
+          <section className="sy-group" aria-labelledby="pr-title">
             <div className="sy-row">
-              <h2 style={{ flex: 1 }}>
-                #{pr.number} {pr.title}
+              <h2 id="pr-title" className="sy-spacer sy-wrap sy-selectable">
+                {pr.title} <span className="sy-faint">#{pr.number}</span>
               </h2>
               <StatusBadge
-                status={pr.state === "merged" ? "merged" : pr.state === "closed" ? "stopped" : "running"}
+                status={pr.state === "merged" ? "merged" : pr.state === "closed" ? "stopped" : "idle"}
                 label={(t.state as Record<string, string>)[pr.state] ?? pr.state}
               />
-              <Button
-                size="sm"
-                icon={<Icon.External />}
-                onClick={() => {
-                  openExternal(pr.url);
-                }}
-              >
-                {t.view}
-              </Button>
-              <Button
-                size="sm"
+              <IconButton
+                label={t.refresh}
                 icon={<Icon.Restart />}
                 disabled={busy !== null}
                 onClick={() =>
@@ -104,99 +106,107 @@ export function PullRequestTab({ workspaceId }: { workspaceId: string }) {
                     setStatus(await engine.call("pr.refresh", { workspace_id: workspaceId }));
                   })
                 }
+              />
+              <Button
+                icon={<Icon.External />}
+                onClick={() => {
+                  openExternal(pr.url);
+                }}
               >
-                {t.refresh}
+                {t.view}
               </Button>
             </div>
-            <h3>{t.checks}</h3>
-            {pr.checks.length === 0 ? (
-              <p className="sy-faint">{t.noChecks}</p>
-            ) : (
-              <table className="sy-table">
-                <tbody>
-                  {pr.checks.map((c) => (
-                    <tr key={c.name}>
-                      <td>
-                        <StatusBadge status={checkStatus(c.status)} label={c.status} />
-                      </td>
-                      <td style={{ width: "100%" }}>{c.name}</td>
-                      <td className="sy-num">
-                        <span className="sy-row" style={{ justifyContent: "flex-end" }}>
-                          {c.url && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              icon={<Icon.External />}
-                              onClick={() => {
-                                if (c.url) openExternal(c.url);
-                              }}
-                            >
-                              {t.log}
-                            </Button>
-                          )}
-                          {c.status === "fail" && ws.state === "ready" && (
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              disabled={busy !== null}
-                              onClick={() =>
-                                void run(t.fix, async () => {
-                                  await engine.call("pr.fix_check", { workspace_id: workspaceId, check: c.name });
-                                  toast(t.fixSent, "success");
-                                })
-                              }
-                            >
-                              {t.fix}
-                            </Button>
-                          )}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
-        ) : null}
-
-        {ws.state === "ready" && (
-          <section className="sy-stack" aria-label={t.commit}>
-            <p className="sy-muted">
-              {status.dirty ? t.uncommitted : ""} {t.ahead(status.commits_ahead)}
-            </p>
-            {status.dirty && (
-              <div className="sy-row" style={{ alignItems: "flex-end" }}>
-                <div style={{ flex: 1 }}>
-                  <TextField
-                    label={t.commitMessage}
-                    value={message}
-                    onChange={(e) => {
-                      setMessage(e.target.value);
-                    }}
+            <div className="sy-group-rows">
+              {pr.checks.length === 0 && <p className="sy-faint">{t.noChecks}</p>}
+              {pr.checks.map((c) => (
+                <div key={c.name} className="sy-item">
+                  <StatusMark
+                    status={checkStatus(c.status)}
+                    label={(t.check as Record<string, string>)[c.status] ?? c.status}
                   />
+                  <span className="sy-item-main sy-wrap">{c.name}</span>
+                  {c.url && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<Icon.External size={14} />}
+                      onClick={() => {
+                        if (c.url) openExternal(c.url);
+                      }}
+                    >
+                      {t.log}
+                    </Button>
+                  )}
+                  {c.status === "fail" && open && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        void run(t.fix, async () => {
+                          await engine.call("pr.fix_check", { workspace_id: workspaceId, check: c.name });
+                          toast(t.fixSent, "success");
+                        })
+                      }
+                    >
+                      {t.fix}
+                    </Button>
+                  )}
                 </div>
-                <Button
-                  disabled={!message.trim() || busy !== null}
-                  onClick={() =>
-                    void run(t.commit, async () => {
-                      const r = await engine.call("workspace.commit", { workspace_id: workspaceId, message });
-                      toast(r.committed ? t.committed : t.nothing, "success");
-                      load();
-                    })
-                  }
-                >
-                  {t.commit}
-                </Button>
-              </div>
-            )}
+              ))}
+            </div>
           </section>
         )}
 
-        {ws.state === "ready" && !pr && (
-          <section className="sy-stack" aria-label={t.create}>
-            <div className="sy-row">
+        {open && status.dirty && (
+          <section className="sy-group" aria-labelledby="pr-commit">
+            <h2 id="pr-commit">{t.commit}</h2>
+            <p className="sy-muted">{t.uncommitted}</p>
+            <div className="sy-row sy-group-field">
+              <input
+                className="sy-input"
+                aria-label={t.commitMessage}
+                placeholder={t.commitMessage}
+                autoComplete="off"
+                value={message}
+                onChange={(e) => {
+                  setMessage(e.target.value);
+                }}
+              />
               <Button
-                icon={<Icon.Agent />}
+                disabled={!message.trim() || busy !== null}
+                onClick={() =>
+                  void run(t.commit, async () => {
+                    const r = await engine.call("workspace.commit", { workspace_id: workspaceId, message });
+                    toast(r.committed ? t.committed : t.nothing, "success");
+                    load();
+                  })
+                }
+              >
+                {t.commit}
+              </Button>
+            </div>
+          </section>
+        )}
+
+        {open && pr && (
+          <div className="sy-row">
+            <span className="sy-muted sy-spacer">{t.ahead(status.commits_ahead)}</span>
+            <Button disabled={busy !== null || status.remotes.length === 0} onClick={() => void run(t.push, push)}>
+              {t.push}
+            </Button>
+          </div>
+        )}
+
+        {open && !pr && (
+          <section className="sy-group" aria-labelledby="pr-new">
+            <div className="sy-row">
+              <h2 id="pr-new" className="sy-spacer">
+                {t.create}
+              </h2>
+              <Button
+                size="sm"
+                icon={<Icon.Agent size={14} />}
                 disabled={busy !== null}
                 onClick={() =>
                   void run(t.draft, async () => {
@@ -210,75 +220,64 @@ export function PullRequestTab({ workspaceId }: { workspaceId: string }) {
                 {busy === t.draft ? t.drafting : t.draft}
               </Button>
             </div>
-            <TextField
-              label={t.title}
-              value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-              }}
-            />
-            <TextArea
-              label={t.body}
-              rows={10}
-              value={body}
-              onChange={(e) => {
-                setBody(e.target.value);
-              }}
-            />
-            <Checkbox
-              label={t.asDraft}
-              checked={draft}
-              onChange={(e) => {
-                setDraft(e.target.checked);
-              }}
-            />
-            <div className="sy-row">
-              <Button
-                disabled={busy !== null || status.remotes.length === 0}
-                onClick={() =>
-                  void run(t.push, async () => {
-                    const ok = await confirm({
-                      title: t.pushTitle,
-                      body: t.pushBody(ws.branch, remote),
-                      confirmLabel: t.push,
-                    });
-                    if (!ok) return;
-                    await engine.call("pr.push", { workspace_id: workspaceId, remote, confirm: true });
-                    toast(t.pushed, "success");
-                    load();
-                  })
-                }
-              >
-                {t.push}
-              </Button>
-              {status.gh_installed && status.gh_signed_in ? (
-                <Button
-                  variant="primary"
-                  disabled={busy !== null || !title.trim()}
-                  onClick={() =>
-                    void run(t.create, async () => {
-                      setStatus(
-                        await engine.call("pr.create", { workspace_id: workspaceId, title, body, draft, remote }),
-                      );
-                      toast(t.created, "success");
-                    })
-                  }
-                >
-                  {t.create}
+            <p className="sy-muted">{status.remotes.length === 0 ? t.noRemote : t.ahead(status.commits_ahead)}</p>
+            <div className="sy-stack sy-group-field">
+              <TextField
+                label={t.title}
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                }}
+              />
+              <TextArea
+                label={t.body}
+                rows={8}
+                value={body}
+                onChange={(e) => {
+                  setBody(e.target.value);
+                }}
+              />
+              <div className="sy-row">
+                <Checkbox
+                  label={t.asDraft}
+                  checked={draft}
+                  onChange={(e) => {
+                    setDraft(e.target.checked);
+                  }}
+                />
+                <span className="sy-spacer" />
+                <Button disabled={busy !== null || status.remotes.length === 0} onClick={() => void run(t.push, push)}>
+                  {t.push}
                 </Button>
-              ) : (
-                status.compare_url && (
+                {status.gh_installed && status.gh_signed_in ? (
                   <Button
                     variant="primary"
-                    icon={<Icon.External />}
-                    onClick={() => {
-                      if (status.compare_url) openExternal(status.compare_url);
-                    }}
+                    disabled={busy !== null || !title.trim() || status.remotes.length === 0}
+                    onClick={() =>
+                      void run(t.create, async () => {
+                        setStatus(
+                          await engine.call("pr.create", { workspace_id: workspaceId, title, body, draft, remote }),
+                        );
+                        toast(t.created, "success");
+                      })
+                    }
                   >
-                    {t.openOnWeb}
+                    {t.create}
                   </Button>
-                )
-              )}
+                ) : (
+                  status.compare_url && (
+                    <Button
+                      variant="primary"
+                      icon={<Icon.External />}
+                      onClick={() => {
+                        if (status.compare_url) openExternal(status.compare_url);
+                      }}
+                    >
+                      {t.openOnWeb}
+                    </Button>
+                  )
+                )}
+              </div>
             </div>
           </section>
         )}

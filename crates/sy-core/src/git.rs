@@ -151,6 +151,9 @@ pub trait Git: Send + Sync {
         base: &str,
         max_bytes: usize,
     ) -> Result<(String, bool), GitError>;
+    /// How much the work tree changed against `base`, untracked files
+    /// included. Cheap enough to ask for often.
+    fn diff_stat(&self, worktree: &str, base: &str) -> Result<DiffStat, GitError>;
     /// Untracked files that are not ignored.
     fn untracked(&self, worktree: &str) -> Result<Vec<String>, GitError>;
     /// The patch adding one untracked file, cut at `max_bytes`.
@@ -166,8 +169,12 @@ pub trait Git: Send + Sync {
     fn count_ahead(&self, repo: &str, from: &str, to: &str) -> Result<u32, GitError>;
     /// `git add -A` then commit, when anything changed. Returns whether it committed.
     fn commit_all(&self, worktree: &str, message: &str) -> Result<bool, GitError>;
-    /// `git merge-tree --write-tree <base> <branch>`.
-    fn merge_tree(&self, repo: &str, base: &str, branch: &str) -> Result<MergeTree, GitError>;
+    /// The work tree as it is now, uncommitted files included, as a commit on
+    /// top of `HEAD` that no branch points at. The work tree, its index and
+    /// every branch stay as they are.
+    fn snapshot(&self, worktree: &str) -> Result<String, GitError>;
+    /// `git merge-tree --write-tree <base> <theirs>`, both revisions.
+    fn merge_tree(&self, repo: &str, base: &str, theirs: &str) -> Result<MergeTree, GitError>;
     /// `git commit-tree` with these parents and message. Returns the commit.
     fn commit_tree(
         &self,
@@ -195,6 +202,14 @@ pub trait Git: Send + Sync {
     /// changes. Edits to files the commits also change are combined when they
     /// don't clash; otherwise nothing changes and the result names them.
     fn advance_checkout(&self, checkout: &str, from: &str, to: &str) -> Result<Advance, GitError>;
+    /// The uncommitted files of `checkout` that would block
+    /// [`Git::advance_checkout`]. Changes nothing.
+    fn advance_blockers(
+        &self,
+        checkout: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<String>, GitError>;
     /// `git apply` a patch to a work tree (`--reverse` to undo it; `cached`
     /// for the index only). Feature 20's hunk accept and reject.
     fn apply_patch(&self, worktree: &str, patch: &str, reverse: bool) -> Result<(), GitError>;
@@ -212,6 +227,17 @@ pub trait Git: Send + Sync {
     /// Remove a work tree's `index.lock` if it is older than `max_age_ms`
     /// (an agent killed mid commit, spec 0010). Returns whether one went.
     fn clear_stale_lock(&self, worktree: &str, max_age_ms: u64) -> Result<bool, GitError>;
+}
+
+/// How much changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DiffStat {
+    /// Files changed, added or removed.
+    pub files: u32,
+    /// Lines added.
+    pub additions: u32,
+    /// Lines removed.
+    pub deletions: u32,
 }
 
 /// git subcommands [`Git::read`] may run.
@@ -378,8 +404,8 @@ fn paths_from_header(line: &str) -> (Option<String>, Option<String>) {
     let Some(rest) = line.strip_prefix("diff --git ") else {
         return (None, None);
     };
-    if rest.starts_with('"') {
-        if let Some(end) = rest[1..].find("\" ").map(|i| i + 2) {
+    if let Some(inner) = rest.strip_prefix('"') {
+        if let Some(end) = inner.find("\" ").map(|i| i + 2) {
             let a = unquote_path(&rest[..end]);
             let b = unquote_path(rest[end..].trim());
             return (

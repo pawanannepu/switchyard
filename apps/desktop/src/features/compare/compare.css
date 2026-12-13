@@ -1,49 +1,77 @@
-/* Compare (spec 0019). */
+/* Compare (spec 0019; spec 0033). */
 
 .sy-compare {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(260px, 1fr);
-  gap: var(--sy-space-3);
-  overflow-x: auto;
+  grid-auto-columns: minmax(300px, 1fr);
+  gap: 14px;
   align-items: stretch;
+  min-height: 100%;
+  overflow-x: auto;
+  /* Room for the cards' own shadows. */
+  margin: -4px;
+  padding: 4px;
 }
 
 .sy-compare-col {
   display: flex;
   flex-direction: column;
-  gap: var(--sy-space-3);
+  gap: 14px;
   min-height: 320px;
-  padding: var(--sy-space-4);
-  border: 1px solid var(--sy-border);
-  border-radius: var(--sy-radius-lg);
+  padding: 14px 16px 16px;
+  border-radius: var(--sy-radius-xl);
   background: var(--sy-surface);
+  box-shadow: var(--sy-shadow-card);
 }
 
 .sy-compare-col[data-outcome="winner"] {
-  border-color: var(--sy-status-merged);
-  box-shadow: 0 0 0 1px var(--sy-status-merged);
-}
-
-.sy-compare-col[data-outcome="not_chosen"] {
-  opacity: 0.7;
+  box-shadow: 0 0 0 2px var(--sy-mark-merged);
 }
 
 .sy-compare-head {
   display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sy-compare-facts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 0;
+  border-radius: 8px;
+  background: var(--sy-surface-sunken);
+}
+
+.sy-compare-facts > div {
+  padding: 8px 12px 9px;
+}
+
+.sy-compare-facts dt {
+  color: var(--sy-text-faint);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-compare-facts dd {
+  margin: 1px 0 0;
+  font-weight: var(--sy-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.sy-compare-facts .sy-changes {
+  font-size: inherit;
+}
+
+.sy-compare-actions {
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--sy-space-2);
 }
 
-.sy-compare-agent {
-  font-size: var(--sy-text-lg);
-}
-
 .sy-compare-message {
-  max-height: 220px;
+  flex: 1;
   overflow: auto;
-  padding: var(--sy-space-2) var(--sy-space-3);
-  border-left: 3px solid var(--sy-border-strong);
-  background: var(--sy-surface-sunken);
   color: var(--sy-text-muted);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

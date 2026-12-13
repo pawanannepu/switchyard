@@ -93,6 +93,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0013_task_creator.sql"),
         rebuild: false,
     },
+    Migration {
+        name: "0014_run_frame.sql",
+        sql: include_str!("../../migrations/0014_run_frame.sql"),
+        rebuild: false,
+    },
 ];
 
 /// The newest schema version a list of migrations reaches.

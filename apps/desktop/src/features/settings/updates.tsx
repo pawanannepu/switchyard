@@ -7,7 +7,7 @@ import { inTauri } from "../../engine/host.ts";
 import { isBoolean } from "../../engine/guards.ts";
 import { saveSetting, useSetting } from "../../engine/settings.ts";
 import { strings } from "../../strings.ts";
-import { Banner, Button, Switch, confirm, toastError } from "../../ui/index.ts";
+import { Banner, Button, SettingRow, SettingsGroup, Switch, confirm, toastError } from "../../ui/index.ts";
 
 const t = strings.work.updates;
 const SETTING = "updates.check";
@@ -84,7 +84,7 @@ export function UpdateBanner() {
   }, [enabled]);
   if (!update || (phase !== "available" && phase !== "installing" && phase !== "installed")) return null;
   return (
-    <div style={{ padding: "var(--sy-space-2) var(--sy-space-4) 0" }}>
+    <div className="sy-update">
       <Banner
         tone="info"
         action={
@@ -109,23 +109,28 @@ export function UpdateSettings() {
   const enabled = useSetting(SETTING, isBoolean);
   const phase = useUpdates((s) => s.phase);
   return (
-    <section className="sy-stack" aria-labelledby="settings-updates">
-      <h2 id="settings-updates">{t.heading}</h2>
-      {!inTauri ? (
-        <p className="sy-muted">{t.unavailable}</p>
-      ) : (
+    <SettingsGroup id="settings-updates" title={t.heading} intro={inTauri ? t.verified : t.unavailable}>
+      {inTauri && (
         <>
-          <p className="sy-muted">{t.verified}</p>
-          <Switch
-            label={t.auto}
-            checked={enabled !== false}
-            onChange={(v) => {
-              saveSetting(SETTING, v).catch((e: unknown) => {
-                toastError(t.auto, e);
-              });
-            }}
-          />
-          <div className="sy-row">
+          <SettingRow label={t.auto}>
+            {(id) => (
+              <Switch
+                id={id}
+                label={t.auto}
+                showLabel={false}
+                checked={enabled !== false}
+                onChange={(v) => {
+                  saveSetting(SETTING, v).catch((e: unknown) => {
+                    toastError(t.auto, e);
+                  });
+                }}
+              />
+            )}
+          </SettingRow>
+          <div className="sy-setting">
+            <span className="sy-setting-text sy-muted" role="status">
+              {phase === "current" ? t.current : ""}
+            </span>
             <Button
               disabled={phase === "checking"}
               onClick={() =>
@@ -136,10 +141,9 @@ export function UpdateSettings() {
             >
               {phase === "checking" ? t.checking : t.check}
             </Button>
-            {phase === "current" && <span className="sy-muted">{t.current}</span>}
           </div>
         </>
       )}
-    </section>
+    </SettingsGroup>
   );
 }

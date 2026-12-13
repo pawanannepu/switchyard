@@ -7,7 +7,7 @@ Running tasks, their environments, recovery, history and prompts. Back to the [i
 ### 8. Core task loop · in-progress
 The thinnest real thread through every layer: add a local repo as a project, run one task with Claude Code in its own worktree, watch it live, review the diff, merge or discard. This is also the walking skeleton.
 **Done when:** you add a git repo as a project; a task creates a new worktree and branch and starts Claude Code there through its installed CLI; output streams live into the workspace terminal with its status; you can read the full diff, then merge into the base branch or discard, both behind a confirmation; the agent never writes to your main checkout.
-spec [0007](../specs/0007-core-task-loop.md) · code in `crates/sy-core/src/tasks/`, `crates/sy-core/src/git.rs`, `crates/sy-infra/src/git.rs`, `crates/sy-adapters/claude/`, `crates/sy-daemon/src/api/`, `apps/desktop/src/features/{work,board,workspace}/`
+spec [0007](../specs/0007-core-task-loop.md), [0032](../specs/0032-agent-activity-screens-approvals.md), [0033](../specs/0033-interface-redesign.md) · code in `crates/sy-core/src/tasks/`, `crates/sy-core/src/git.rs`, `crates/sy-infra/src/git.rs`, `crates/sy-adapters/claude/`, `crates/sy-daemon/src/api/`, `apps/desktop/src/features/{work,board,workspace}/`
 - [x] Design it (spec): `/architect core task loop`
 - [x] Build it: `/develop core task loop`
   - [x] Protocol, migration 0004 and the AppStore port (AC-1, AC-2, AC-5, AC-7)
@@ -25,7 +25,7 @@ spec [0007](../specs/0007-core-task-loop.md) · code in `crates/sy-core/src/task
 ### 9. Parallel workspace board · in-progress
 Many workspaces side by side, each with its own terminal and live status, so you can see everything running at a glance.
 **Done when:** you can run several tasks at once, each in its own workspace; a board shows every workspace's status (running, waiting for input, finished, failed); you can switch between them by keyboard; the UI stays responsive with a dozen agents streaming at once.
-spec [0008](../specs/0008-parallel-workspace-board.md) · code in `apps/desktop/src/features/board/`, `apps/desktop/src/shell/slots.tsx`
+spec [0008](../specs/0008-parallel-workspace-board.md), [0032](../specs/0032-agent-activity-screens-approvals.md), [0033](../specs/0033-interface-redesign.md) · code in `apps/desktop/src/features/board/`, `apps/desktop/src/shell/slots.tsx`
 - [x] Design it (spec): `/architect parallel workspace board`
 - [x] Build it: `/develop parallel workspace board`
   - [x] Grouped board, filters, keyboard navigation (AC-1, AC-2, AC-3, AC-6)
@@ -39,7 +39,7 @@ spec [0008](../specs/0008-parallel-workspace-board.md) · code in `apps/desktop/
 ### 10. Attention notifications · in-progress
 Tell you the moment an agent needs you, so you don't have to watch every terminal.
 **Done when:** you get an OS notification when an agent is waiting for input, finishes or fails; clicking it opens that workspace; the board shows an attention badge; you can mute notifications per project.
-spec [0009](../specs/0009-attention-notifications.md) · code in `crates/sy-daemon/src/api/attention.rs`, `apps/desktop/src-tauri/src/notify.rs`, `crates/sy-client/src/relay.rs`, `apps/desktop/src/features/settings/`
+spec [0009](../specs/0009-attention-notifications.md), [0032](../specs/0032-agent-activity-screens-approvals.md) · code in `crates/sy-daemon/src/api/attention.rs`, `apps/desktop/src-tauri/src/notify.rs`, `crates/sy-client/src/relay.rs`, `apps/desktop/src/features/settings/`
 - [x] Design it (spec): `/architect attention notifications`
 - [x] Build it: `/develop attention notifications`
   - [x] Protocol: attention, mark seen, project settings, host navigate (AC-2, AC-4 to AC-6)
@@ -104,7 +104,7 @@ spec [0020](../specs/0020-crash-safe-resume.md) · code in `crates/sy-daemon/src
 ### 30. Task history & lifecycle controls · in-progress
 A persistent, searchable record of every task, plus full control over a task's life.
 **Done when:** every task keeps its conversation, commands run and files changed; you can search and reopen past tasks; you can pause, stop, resume and restart a task from its workspace or the board.
-spec [0025](../specs/0025-task-history-lifecycle.md) · code in `crates/sy-infra/migrations/0010_search.sql`, `crates/sy-daemon/src/api/history.rs`, `crates/sy-daemon/src/pause.rs`, `apps/desktop/src/features/history/`, `apps/desktop/src/features/workspace/ActivityTab.tsx`
+spec [0025](../specs/0025-task-history-lifecycle.md), [0033](../specs/0033-interface-redesign.md) · code in `crates/sy-infra/migrations/0010_search.sql`, `crates/sy-daemon/src/api/history.rs`, `crates/sy-daemon/src/pause.rs`, `apps/desktop/src/features/history/`, `apps/desktop/src/features/workspace/ActivityTab.tsx`
 - [x] Design it (spec): `/architect task history & lifecycle controls`
 - [x] Build it: `/develop task history & lifecycle controls`
   - [x] Migration 10 search index, search and unarchive (AC-1, AC-2)

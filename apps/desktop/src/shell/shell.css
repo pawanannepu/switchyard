@@ -1,58 +1,89 @@
-/* The app shell: sidebar, main area and status bar (spec 0006, AC-9). */
+/* The app shell: the sidebar, the toolbar and the frame of every screen
+   (spec 0006, AC-9; spec 0033). */
 
 .sy-shell {
-  display: grid;
-  grid-template-columns: var(--sy-sidebar-width) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) var(--sy-statusbar-height);
+  display: flex;
   height: 100vh;
-  min-width: 900px;
+  min-width: 720px;
 }
 
+.sy-skip {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 70;
+  padding: 6px 12px;
+  border-radius: var(--sy-radius-md);
+  background: var(--sy-surface-raised);
+  box-shadow: var(--sy-shadow-raised);
+}
+
+.sy-skip:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
+/* ---- Sidebar ---- */
 .sy-sidebar {
-  grid-row: 1 / 2;
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--sy-border);
-  background: var(--sy-surface-sunken);
+  background: var(--sy-sidebar);
 }
 
-.sy-sidebar-head {
+.sy-sidebar-top {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: var(--sy-space-2);
-  height: 44px;
-  padding: 0 var(--sy-space-3) 0 var(--sy-space-4);
-  -webkit-user-select: none;
-  user-select: none;
+  justify-content: flex-end;
+  height: var(--sy-toolbar-height);
+  padding: 0 var(--sy-space-3);
 }
 
-.sy-brand {
-  font-size: var(--sy-text-lg);
-  font-weight: var(--sy-weight-bold);
-  letter-spacing: -0.01em;
+.sy-sidebar-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 10px;
 }
 
 .sy-nav {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: var(--sy-space-1) var(--sy-space-2);
+}
+
+.sy-nav ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .sy-nav-link {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: var(--sy-space-2);
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
   height: 28px;
-  padding: 0 var(--sy-space-2);
+  padding: 0 8px;
+  border: none;
   border-radius: var(--sy-radius-md);
+  background: none;
   color: var(--sy-text);
+  text-align: left;
   text-decoration: none;
+  cursor: default;
 }
 
 .sy-nav-link:hover {
   background: var(--sy-surface-hover);
+}
+
+.sy-nav-link:active {
+  background: var(--sy-surface-pressed);
 }
 
 .sy-nav-link[data-status="active"] {
@@ -60,123 +91,300 @@
   font-weight: var(--sy-weight-medium);
 }
 
-.sy-nav-link svg {
+.sy-nav-link:focus-visible {
+  outline-offset: -2px;
+}
+
+.sy-nav-link > svg:not(.sy-mark) {
+  flex: none;
   color: var(--sy-text-muted);
 }
 
-.sy-nav-count {
-  margin-left: auto;
-  min-width: 18px;
-  padding: 0 5px;
-  border-radius: var(--sy-radius-pill);
-  background: var(--sy-status-waiting-bg);
-  color: var(--sy-status-waiting);
-  font-size: var(--sy-text-xs);
-  font-weight: var(--sy-weight-bold);
-  text-align: center;
+.sy-nav-link .sy-kbd {
+  opacity: 0;
 }
 
-.sy-sidebar-section {
-  display: flex;
-  align-items: center;
-  padding: var(--sy-space-4) var(--sy-space-3) var(--sy-space-1) var(--sy-space-4);
+.sy-nav-link:hover .sy-kbd,
+.sy-nav-link:focus-visible .sy-kbd {
+  opacity: 1;
 }
 
-.sy-sidebar-projects {
+.sy-nav-projects {
   flex: 1;
+  margin: var(--sy-space-3) -10px 0;
+  padding: 0 10px var(--sy-space-3);
   overflow: auto;
   min-height: 0;
+  overscroll-behavior: contain;
 }
 
-.sy-main {
-  grid-row: 1 / 2;
+.sy-nav-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 2px 0 8px;
+  background: var(--sy-sidebar);
+}
+
+.sy-nav-project + .sy-nav-project {
+  margin-top: 6px;
+}
+
+.sy-nav-project-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.sy-nav-fold {
+  position: absolute;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--sy-text-faint);
+  cursor: default;
+}
+
+.sy-nav-fold:hover {
+  background: var(--sy-surface-hover);
+  color: var(--sy-text);
+}
+
+.sy-nav-fold svg {
+  transition: transform var(--sy-dur-fast) var(--sy-ease-out);
+}
+
+.sy-nav-fold[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.sy-nav-project-head .sy-nav-link {
+  padding-left: 26px;
+  font-weight: var(--sy-weight-medium);
+}
+
+.sy-nav-muted {
+  display: grid;
+  flex: none;
+  color: var(--sy-text-faint);
+}
+
+/* What you can do with a project shows where its count was. */
+.sy-nav-project-head .sy-badge {
+  margin-left: auto;
+}
+
+.sy-nav-project-actions {
+  position: absolute;
+  right: 2px;
+  display: flex;
+  opacity: 0;
+}
+
+.sy-nav-project-head:hover .sy-nav-project-actions,
+.sy-nav-project-head:focus-within .sy-nav-project-actions {
+  opacity: 1;
+}
+
+.sy-nav-project-head:hover .sy-badge,
+.sy-nav-project-head:focus-within .sy-badge {
+  opacity: 0;
+}
+
+.sy-nav-project-head:hover .sy-nav-link,
+.sy-nav-project-head:focus-within .sy-nav-link {
+  padding-right: 56px;
+}
+
+.sy-nav-ws {
+  padding-left: 27px;
+  color: var(--sy-text-muted);
+}
+
+.sy-nav-ws:hover,
+.sy-nav-ws[data-status="active"] {
+  color: var(--sy-text);
+}
+
+.sy-nav-none {
+  padding: 4px 8px 4px 27px;
+  color: var(--sy-text-faint);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-nav-projects > .sy-nav-none {
+  padding-left: 8px;
+}
+
+.sy-unread {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sy-accent);
+}
+
+.sy-nav-more {
+  flex: none;
+  padding: var(--sy-space-2) 0;
+  border-top: 1px solid var(--sy-border-soft);
+}
+
+.sy-engine {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 18px;
+  border-top: 1px solid var(--sy-border-soft);
+  color: var(--sy-text-muted);
+  font-size: var(--sy-text-sm);
+  text-decoration: none;
+  cursor: default;
+}
+
+.sy-engine:hover {
+  color: var(--sy-text);
+}
+
+.sy-engine:focus-visible {
+  outline-offset: -2px;
+}
+
+.sy-engine-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sy-mark-waiting);
+}
+
+.sy-engine-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+[data-state="connected"] > .sy-engine-dot {
+  background: var(--sy-mark-finished);
+}
+
+[data-state="stopped"] > .sy-engine-dot,
+[data-state="failed"] > .sy-engine-dot {
+  border-radius: 2px;
+  background: var(--sy-mark-failed);
+}
+
+.sy-update {
+  flex: none;
+  padding: 8px 10px 0;
+}
+
+/* ---- Screens ---- */
+.sy-main {
+  display: flex;
+  flex: 1;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
   background: var(--sy-bg);
+  outline: none;
 }
 
-.sy-statusbar {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: var(--sy-space-4);
-  padding: 0 var(--sy-space-3);
-  border-top: 1px solid var(--sy-border);
-  background: var(--sy-surface-sunken);
-  color: var(--sy-text-muted);
-  font-size: var(--sy-text-sm);
-}
-
-.sy-statusbar button {
-  height: 20px;
-  font-size: var(--sy-text-sm);
-}
-
-.sy-conn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.sy-conn-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--sy-status-queued);
-}
-
-.sy-conn[data-state="connected"] .sy-conn-dot {
-  background: var(--sy-status-finished);
-}
-
-.sy-conn[data-state="stopped"] .sy-conn-dot,
-.sy-conn[data-state="failed"] .sy-conn-dot {
-  background: var(--sy-status-failed);
-}
-
-.sy-conn[data-state="connecting"] .sy-conn-dot,
-.sy-conn[data-state="incompatible"] .sy-conn-dot {
-  background: var(--sy-status-waiting);
-}
-
-/* A screen inside the main area: a header bar then content. */
 .sy-screen {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-height: 0;
-  height: 100%;
 }
 
-.sy-screen-header {
+.sy-toolbar {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--sy-space-2);
-  min-height: 44px;
-  padding: var(--sy-space-2) var(--sy-space-4);
-  border-bottom: 1px solid var(--sy-border);
-  background: var(--sy-surface);
+  height: var(--sy-toolbar-height);
+  padding: 0 var(--sy-space-3) 0 var(--sy-space-5);
+  border-bottom: 1px solid var(--sy-border-soft);
+  background: var(--sy-bg);
 }
 
-.sy-screen-header h1 {
+.sy-toolbar[data-alone="true"] {
+  padding-left: var(--sy-space-3);
+}
+
+/* Close, minimize and zoom lie over the page's corner in the app. */
+:root[data-window="mac"] .sy-toolbar[data-alone="true"] {
+  padding-left: 88px;
+}
+
+.sy-toolbar > .sy-mark {
+  margin-right: 2px;
+}
+
+.sy-toolbar-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.sy-toolbar-title h1 {
+  overflow: hidden;
   font-size: var(--sy-text-lg);
+  line-height: 19px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sy-toolbar-detail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--sy-text-muted);
+  font-size: var(--sy-text-sm);
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.sy-toolbar-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sy-space-2);
 }
 
 .sy-screen-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: var(--sy-space-4);
+  padding: var(--sy-space-5);
 }
 
 .sy-screen-body[data-flush="true"] {
-  padding: 0;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
+  padding: 0;
+  overflow: hidden;
 }
 
-.sy-content {
-  max-width: 880px;
+/* A reading width, for pages of settings and text. */
+.sy-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sy-space-7);
+  max-width: 760px;
+  margin: 0 auto;
+  padding-bottom: var(--sy-space-8);
 }

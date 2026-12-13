@@ -9,6 +9,8 @@ This is the first real thread through every layer. You add a local git repositor
 
 Decided in one pass without a design conversation; choices marked **Assumed** are the recommended option.
 
+**Changed by spec 0032**: what Claude Code reports (AC-6: a finished turn is "Your turn", not "Needs you", and its trust question is an approval you answer in the app), merging (AC-9: whether it can succeed is checked before the agent is stopped, and a workspace with nothing to merge is refused), messages (AC-12). **Changed by spec 0033**: the screens of AC-13.
+
 ## Requirements
 
 **User stories**:
@@ -65,5 +67,5 @@ Decided in one pass without a design conversation; choices marked **Assumed** ar
 ## Consequences
 
 **Positive**: a real end to end loop; the main checkout is safe by construction.
-**Negative**: interactive Claude never "finishes" on its own; a finished turn reads as Needs you. The first run in each worktree may show Claude's trust prompt.
+**Negative**: interactive Claude never "finishes" on its own; a finished turn reads as Your turn (spec 0032). The first run in each worktree asks whether you trust the folder.
 **Neutral**: `AppStore` bypasses the degraded write queue; product writes fail fast while storage is degraded.

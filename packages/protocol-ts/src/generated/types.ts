@@ -8,6 +8,13 @@
  */
 export type Actor = "user" | "engine" | "policy" | "agent";
 /**
+ * Identifies a project (one git repository).
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ProjectId".
+ */
+export type ProjectId = string;
+/**
  * Identifies one run (one agent process and its terminal).
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
@@ -41,7 +48,8 @@ export type ApprovalId = string;
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
  * via the `definition` "ApprovalKind".
  */
-export type ApprovalKind = "command" | "file_edit" | "fetch" | "mcp_tool" | "other";
+export type ApprovalKind =
+  "command" | "file_edit" | "fetch" | "mcp_tool" | "question" | "plan" | "folder" | "trust" | "other";
 /**
  * An approval's state. Every state but `pending` is final.
  *
@@ -62,7 +70,8 @@ export type ApprovalVerdict = "approve" | "deny";
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
  * via the `definition` "AttentionReason".
  */
-export type AttentionReason = "waiting_input" | "approval" | "finished" | "failed";
+export type AttentionReason =
+  "waiting_input" | "approval" | "question" | "turn_done" | "agent_error" | "finished" | "failed";
 /**
  * Which kind of client is connecting.
  *
@@ -123,7 +132,11 @@ export type DisplayStatus =
   | "preparing"
   | "starting"
   | "running"
+  | "needs_approval"
+  | "needs_answer"
+  | "agent_error"
   | "waiting_input"
+  | "turn_done"
   | "finished"
   | "failed"
   | "stopped"
@@ -179,13 +192,6 @@ export type Event = {
    */
   workspace_id?: WorkspaceId | null;
 } & Event1;
-/**
- * Identifies a project (one git repository).
- *
- * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
- * via the `definition` "ProjectId".
- */
-export type ProjectId = string;
 /**
  * Identifies a task (the intent: a prompt worked on in one or more workspaces).
  *
@@ -321,6 +327,10 @@ export type Event1 =
          */
         resumes_run_id?: RunId | null;
         /**
+         * The script's name, unless an agent runs.
+         */
+        script?: string | null;
+        /**
          * Always `queued`.
          */
         status: "queued" | "starting" | "running" | "waiting_input" | "finished" | "failed" | "stopped" | "lost";
@@ -333,6 +343,11 @@ export type Event1 =
          * When it changed, Unix ms UTC.
          */
         at: number;
+        /**
+         * More about why it ended, in a line, when more is known: what kept
+         * it from starting, or the last thing a failed one said.
+         */
+        end_detail?: string | null;
         /**
          * Why it ended, on a terminal status (`exited`, `user_stop`, `engine_restart`, `spawn_failed`, `limit_exceeded`, `supervisor_error`, ...).
          */
@@ -415,13 +430,13 @@ export type Event1 =
       kind: "approval_requested";
       payload: {
         /**
-         * The approval.
+         * Identifies an approval (`apr_` plus 32 hex digits).
          */
         approval_id: string;
         /**
          * What it asks for.
          */
-        kind: "command" | "file_edit" | "fetch" | "mcp_tool" | "other";
+        kind: "command" | "file_edit" | "fetch" | "mcp_tool" | "question" | "plan" | "folder" | "trust" | "other";
         /**
          * One line for people.
          */
@@ -432,7 +447,7 @@ export type Event1 =
       kind: "approval_decided";
       payload: {
         /**
-         * The approval.
+         * Identifies an approval (`apr_` plus 32 hex digits).
          */
         approval_id: string;
         /**
@@ -609,6 +624,10 @@ export type EventPayload =
          */
         resumes_run_id?: RunId | null;
         /**
+         * The script's name, unless an agent runs.
+         */
+        script?: string | null;
+        /**
          * Always `queued`.
          */
         status: "queued" | "starting" | "running" | "waiting_input" | "finished" | "failed" | "stopped" | "lost";
@@ -621,6 +640,11 @@ export type EventPayload =
          * When it changed, Unix ms UTC.
          */
         at: number;
+        /**
+         * More about why it ended, in a line, when more is known: what kept
+         * it from starting, or the last thing a failed one said.
+         */
+        end_detail?: string | null;
         /**
          * Why it ended, on a terminal status (`exited`, `user_stop`, `engine_restart`, `spawn_failed`, `limit_exceeded`, `supervisor_error`, ...).
          */
@@ -703,13 +727,13 @@ export type EventPayload =
       kind: "approval_requested";
       payload: {
         /**
-         * The approval.
+         * Identifies an approval (`apr_` plus 32 hex digits).
          */
         approval_id: string;
         /**
          * What it asks for.
          */
-        kind: "command" | "file_edit" | "fetch" | "mcp_tool" | "other";
+        kind: "command" | "file_edit" | "fetch" | "mcp_tool" | "question" | "plan" | "folder" | "trust" | "other";
         /**
          * One line for people.
          */
@@ -720,7 +744,7 @@ export type EventPayload =
       kind: "approval_decided";
       payload: {
         /**
-         * The approval.
+         * Identifies an approval (`apr_` plus 32 hex digits).
          */
         approval_id: string;
         /**
@@ -776,6 +800,40 @@ export type FileChange = "added" | "modified" | "deleted" | "renamed";
  * via the `definition` "HandoffTarget".
  */
 export type HandoffTarget = "editor" | "terminal";
+/**
+ * A command the app's menu bar offers. Its wire name is the id the UI
+ * registered the command under.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "HostCommandId".
+ */
+export type HostCommandId =
+  | "task.new"
+  | "project.add"
+  | "nav.settings"
+  | "terminal.find"
+  | "palette.open"
+  | "help.shortcuts"
+  | "view.sidebar"
+  | "board.view-terminals"
+  | "nav.home"
+  | "nav.inbox"
+  | "nav.history"
+  | "nav.usage"
+  | "nav.agents"
+  | "ws.next"
+  | "ws.previous"
+  | "ws.focus-message"
+  | "ws.focus-terminal"
+  | "ws.interrupt"
+  | "ws.pause"
+  | "ws.stop"
+  | "ws.resume"
+  | "ws.restart"
+  | "ws.open-editor"
+  | "ws.open-terminal"
+  | "ws.merge"
+  | "ws.discard";
 /**
  * State of the host's engine connection.
  *
@@ -1041,7 +1099,11 @@ export interface AgentCtlWorkspaceInfo {
     | "preparing"
     | "starting"
     | "running"
+    | "needs_approval"
+    | "needs_answer"
+    | "agent_error"
     | "waiting_input"
+    | "turn_done"
     | "finished"
     | "failed"
     | "stopped"
@@ -1195,6 +1257,65 @@ export interface AgentListResult {
   agents: AgentInfo[];
 }
 /**
+ * A model an agent says it can use.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentModel".
+ */
+export interface AgentModel {
+  /**
+   * One line about it, when the agent gave one.
+   */
+  description?: string | null;
+  /**
+   * What the agent's `model` option takes.
+   */
+  id: string;
+  /**
+   * Its name for people, when the agent gave one other than the id.
+   */
+  name?: string | null;
+}
+/**
+ * `agent.models` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentModelsParams".
+ */
+export interface AgentModelsParams {
+  /**
+   * The agent to ask.
+   */
+  agent_id: string;
+  /**
+   * Ask with this project's variables set, as its agent runs have them
+   * (an API key there can decide which models the agent has).
+   */
+  project_id?: ProjectId | null;
+}
+/**
+ * `agent.models` result: the agent's own answer at this moment, never a
+ * list switchyard ships.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "AgentModelsResult".
+ */
+export interface AgentModelsResult {
+  /**
+   * The models it can use now, in the agent's order.
+   */
+  models: AgentModel[];
+  /**
+   * Why there is no list, in one line for people. Absent when there is one.
+   */
+  problem?: string | null;
+  /**
+   * Whether the agent's command passes a chosen model on. False for a
+   * generic agent whose config has no `{model}`.
+   */
+  takes_model: boolean;
+}
+/**
  * Params naming one agent.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
@@ -1312,6 +1433,14 @@ export interface AgentUpdateParams {
  */
 export interface Approval {
   /**
+   * Allowed from now on, not just this once.
+   */
+  always?: boolean;
+  /**
+   * What was answered, for a question: one list per question.
+   */
+  answers?: string[][];
+  /**
    * When it left `pending`.
    */
   decided_at?: number | null;
@@ -1325,9 +1454,10 @@ export interface Approval {
   decided_by_ref?: string | null;
   /**
    * The kind's fields (`command` and `cwd`, `path` and `diff`, `url`,
-   * `server`, `tool` and `input`), plus the agent's `raw` payload and
-   * `raw_truncated: true` when it was cut to fit 64 KiB. May hold secrets
-   * the agent was about to use; mask it on display.
+   * `server`, `tool` and `input`, `questions`, `plan`), why the agent asks
+   * (`reason`) and what "always allow" would cover (`always`) when it said,
+   * plus its `raw` payload and `raw_truncated: true` when that was cut to
+   * fit 64 KiB. May hold secrets the agent was about to use.
    */
   detail: {
     [k: string]: unknown | undefined;
@@ -1339,7 +1469,7 @@ export interface Approval {
   /**
    * What it asks for.
    */
-  kind: "command" | "file_edit" | "fetch" | "mcp_tool" | "other";
+  kind: "command" | "file_edit" | "fetch" | "mcp_tool" | "question" | "plan" | "folder" | "trust" | "other";
   /**
    * The decision's message, if any.
    */
@@ -1380,6 +1510,134 @@ export interface ApprovalCursor {
    * Its `requested_at`.
    */
   requested_at: number;
+}
+/**
+ * `approval.history` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ApprovalHistoryParams".
+ */
+export interface ApprovalHistoryParams {
+  /**
+   * Only approvals decided before this one (a page's last approval).
+   */
+  before?: ApprovalId | null;
+  /**
+   * Page size: absent or 0 means 100, capped at 500.
+   */
+  limit?: number | null;
+  /**
+   * Only this workspace's approvals.
+   */
+  workspace_id?: WorkspaceId | null;
+}
+/**
+ * `approval.history` result, newest decision first.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ApprovalHistoryResult".
+ */
+export interface ApprovalHistoryResult {
+  /**
+   * The page.
+   */
+  approvals: ApprovalRecord[];
+  /**
+   * True when older ones match after this page.
+   */
+  has_more: boolean;
+}
+/**
+ * A decided approval with where it came from.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ApprovalRecord".
+ */
+export interface ApprovalRecord {
+  /**
+   * The agent that asked.
+   */
+  agent_id: string;
+  approval: Approval1;
+  /**
+   * Identifies a project (one git repository).
+   */
+  project_id: string;
+  /**
+   * The project's name.
+   */
+  project_name: string;
+  /**
+   * Its task's title.
+   */
+  title: string;
+}
+/**
+ * The approval.
+ */
+export interface Approval1 {
+  /**
+   * Allowed from now on, not just this once.
+   */
+  always?: boolean;
+  /**
+   * What was answered, for a question: one list per question.
+   */
+  answers?: string[][];
+  /**
+   * When it left `pending`.
+   */
+  decided_at?: number | null;
+  /**
+   * Who decided (`approved` and `denied` only).
+   */
+  decided_by?: DecidedBy | null;
+  /**
+   * Where they decided: `inbox` (`approval.respond`) or `terminal`.
+   */
+  decided_by_ref?: string | null;
+  /**
+   * The kind's fields (`command` and `cwd`, `path` and `diff`, `url`,
+   * `server`, `tool` and `input`, `questions`, `plan`), why the agent asks
+   * (`reason`) and what "always allow" would cover (`always`) when it said,
+   * plus its `raw` payload and `raw_truncated: true` when that was cut to
+   * fit 64 KiB. May hold secrets the agent was about to use.
+   */
+  detail: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * Its id.
+   */
+  id: string;
+  /**
+   * What it asks for.
+   */
+  kind: "command" | "file_edit" | "fetch" | "mcp_tool" | "question" | "plan" | "folder" | "trust" | "other";
+  /**
+   * The decision's message, if any.
+   */
+  message?: string | null;
+  /**
+   * When it was asked, Unix ms UTC.
+   */
+  requested_at: number;
+  /**
+   * Identifies one run (one agent process and its terminal).
+   */
+  run_id: string;
+  /**
+   * Its state.
+   */
+  status: "pending" | "approved" | "denied" | "expired" | "cancelled";
+  /**
+   * One line for people, at most 200 characters.
+   */
+  summary: string;
+  /**
+   * Identifies a workspace (one worktree, branch and agent working on a task).
+   */
+  workspace_id: string;
 }
 /**
  * `approval.list` params. Filters combine with `after` (AND).
@@ -1433,7 +1691,7 @@ export interface ApprovalListResult {
  * via the `definition` "ApprovalNotification".
  */
 export interface ApprovalNotification {
-  approval: Approval1;
+  approval: Approval2;
   /**
    * Its journal event id; `null` only while storage is degraded.
    */
@@ -1442,7 +1700,15 @@ export interface ApprovalNotification {
 /**
  * A permission request from a run.
  */
-export interface Approval1 {
+export interface Approval2 {
+  /**
+   * Allowed from now on, not just this once.
+   */
+  always?: boolean;
+  /**
+   * What was answered, for a question: one list per question.
+   */
+  answers?: string[][];
   /**
    * When it left `pending`.
    */
@@ -1457,9 +1723,10 @@ export interface Approval1 {
   decided_by_ref?: string | null;
   /**
    * The kind's fields (`command` and `cwd`, `path` and `diff`, `url`,
-   * `server`, `tool` and `input`), plus the agent's `raw` payload and
-   * `raw_truncated: true` when it was cut to fit 64 KiB. May hold secrets
-   * the agent was about to use; mask it on display.
+   * `server`, `tool` and `input`, `questions`, `plan`), why the agent asks
+   * (`reason`) and what "always allow" would cover (`always`) when it said,
+   * plus its `raw` payload and `raw_truncated: true` when that was cut to
+   * fit 64 KiB. May hold secrets the agent was about to use.
    */
   detail: {
     [k: string]: unknown | undefined;
@@ -1471,7 +1738,7 @@ export interface Approval1 {
   /**
    * What it asks for.
    */
-  kind: "command" | "file_edit" | "fetch" | "mcp_tool" | "other";
+  kind: "command" | "file_edit" | "fetch" | "mcp_tool" | "question" | "plan" | "folder" | "trust" | "other";
   /**
    * The decision's message, if any.
    */
@@ -1505,7 +1772,16 @@ export interface Approval1 {
  */
 export interface ApprovalRespondParams {
   /**
-   * The approval to answer (it must be `pending`).
+   * Also allow what the approval's `detail.always` names, from now on.
+   * Only valid when it has one.
+   */
+  always?: boolean;
+  /**
+   * The answers to a question: one list per question, none empty.
+   */
+  answers?: string[][];
+  /**
+   * Identifies an approval (`apr_` plus 32 hex digits).
    */
   approval_id: string;
   /**
@@ -1525,12 +1801,20 @@ export interface ApprovalRespondParams {
  * via the `definition` "ApprovalRespondResult".
  */
 export interface ApprovalRespondResult {
-  approval: Approval2;
+  approval: Approval3;
 }
 /**
  * A permission request from a run.
  */
-export interface Approval2 {
+export interface Approval3 {
+  /**
+   * Allowed from now on, not just this once.
+   */
+  always?: boolean;
+  /**
+   * What was answered, for a question: one list per question.
+   */
+  answers?: string[][];
   /**
    * When it left `pending`.
    */
@@ -1545,9 +1829,10 @@ export interface Approval2 {
   decided_by_ref?: string | null;
   /**
    * The kind's fields (`command` and `cwd`, `path` and `diff`, `url`,
-   * `server`, `tool` and `input`), plus the agent's `raw` payload and
-   * `raw_truncated: true` when it was cut to fit 64 KiB. May hold secrets
-   * the agent was about to use; mask it on display.
+   * `server`, `tool` and `input`, `questions`, `plan`), why the agent asks
+   * (`reason`) and what "always allow" would cover (`always`) when it said,
+   * plus its `raw` payload and `raw_truncated: true` when that was cut to
+   * fit 64 KiB. May hold secrets the agent was about to use.
    */
   detail: {
     [k: string]: unknown | undefined;
@@ -1559,7 +1844,7 @@ export interface Approval2 {
   /**
    * What it asks for.
    */
-  kind: "command" | "file_edit" | "fetch" | "mcp_tool" | "other";
+  kind: "command" | "file_edit" | "fetch" | "mcp_tool" | "question" | "plan" | "folder" | "trust" | "other";
   /**
    * The decision's message, if any.
    */
@@ -1584,6 +1869,26 @@ export interface Approval2 {
    * Identifies a workspace (one worktree, branch and agent working on a task).
    */
   workspace_id: string;
+}
+/**
+ * How much a worktree changed against its base commit.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "ChangeStats".
+ */
+export interface ChangeStats {
+  /**
+   * Lines added.
+   */
+  additions: number;
+  /**
+   * Lines removed.
+   */
+  deletions: number;
+  /**
+   * Files changed, added or removed.
+   */
+  files: number;
 }
 /**
  * One CI check.
@@ -1916,6 +2221,11 @@ export interface EngineInfo {
    */
   login_env?: LoginEnvInfo | null;
   /**
+   * Workspaces that need you, counted like everywhere else (spec 0032,
+   * AC-3). Optional, like `storage`.
+   */
+  needs_you?: number | null;
+  /**
    * The engine's process id.
    */
   pid: number;
@@ -1999,7 +2309,7 @@ export interface EnvDeleteParams {
    */
   name: string;
   /**
-   * The project.
+   * Identifies a project (one git repository).
    */
   project_id: string;
 }
@@ -2077,7 +2387,7 @@ export interface EnvSetParams {
    */
   name: string;
   /**
-   * The project.
+   * Identifies a project (one git repository).
    */
   project_id: string;
   /**
@@ -2100,6 +2410,12 @@ export interface EnvSetParams {
  * via the `definition` "EventSinceParams".
  */
 export interface EventSinceParams {
+  /**
+   * Read backwards instead: the newest matching events with an `id` below
+   * this (and above `cursor`). `has_more` then means older ones match too;
+   * pass the first event's id to get them.
+   */
+  before?: number | null;
   /**
    * Return events with `id` above this; 0 for the start. Negative is invalid.
    */
@@ -2406,6 +2722,10 @@ export interface HistorySearchResult {
  */
 export interface TaskHitInfo {
   /**
+   * Those that were merged. The others were discarded.
+   */
+  merged_workspaces: number;
+  /**
    * Those still open.
    */
   open_workspaces: number;
@@ -2463,6 +2783,44 @@ export interface Task {
    * Short title.
    */
   title: string;
+}
+/**
+ * `host.command` notification: a command was chosen in the menu bar.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "HostCommand".
+ */
+export interface HostCommand {
+  /**
+   * Which one.
+   */
+  id:
+    | "task.new"
+    | "project.add"
+    | "nav.settings"
+    | "terminal.find"
+    | "palette.open"
+    | "help.shortcuts"
+    | "view.sidebar"
+    | "board.view-terminals"
+    | "nav.home"
+    | "nav.inbox"
+    | "nav.history"
+    | "nav.usage"
+    | "nav.agents"
+    | "ws.next"
+    | "ws.previous"
+    | "ws.focus-message"
+    | "ws.focus-terminal"
+    | "ws.interrupt"
+    | "ws.pause"
+    | "ws.stop"
+    | "ws.resume"
+    | "ws.restart"
+    | "ws.open-editor"
+    | "ws.open-terminal"
+    | "ws.merge"
+    | "ws.discard";
 }
 /**
  * `host.connection` notification, sent by the app host (or dev bridge) to the UI
@@ -3343,20 +3701,41 @@ export interface RunAttachParams {
   run_id: string;
 }
 /**
- * `run.attach` result: the replay of the run's ring buffer.
+ * `run.attach` result: the run's terminal as it is now.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
  * via the `definition` "RunAttachResult".
  */
 export interface RunAttachResult {
   /**
+   * The terminal's width, in character cells.
+   */
+  cols?: number | null;
+  /**
    * Total bytes the run has produced at the end of the replay. Drop any live byte below this.
    */
   end_offset: number;
   /**
-   * The latest output, up to 2 MiB, base64.
+   * Bytes that draw it, scrollback included, on an empty terminal of
+   * `cols` by `rows`, base64. Output that follows continues it.
    */
   replay_b64: string;
+  /**
+   * The terminal's height, in character cells.
+   */
+  rows?: number | null;
+}
+/**
+ * `run.detach` params. Returns `{}`, also when you weren't attached.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "RunDetachParams".
+ */
+export interface RunDetachParams {
+  /**
+   * Identifies one run (one agent process and its terminal).
+   */
+  run_id: string;
 }
 /**
  * `run.input` params. The decoded payload is capped at 64 KiB.
@@ -3460,6 +3839,26 @@ export interface RunResizeParams {
   run_id: string;
 }
 /**
+ * `run.resized` notification, to the clients attached to the run.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "RunResized".
+ */
+export interface RunResized {
+  /**
+   * The new width, in character cells.
+   */
+  cols: number;
+  /**
+   * The new height, in character cells.
+   */
+  rows: number;
+  /**
+   * Identifies one run (one agent process and its terminal).
+   */
+  run_id: string;
+}
+/**
  * `run.resync_needed` notification: this client fell behind; attach again.
  *
  * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
@@ -3470,6 +3869,43 @@ export interface RunResyncNeeded {
    * Identifies one run (one agent process and its terminal).
    */
   run_id: string;
+}
+/**
+ * `run.screen` params.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "RunScreenParams".
+ */
+export interface RunScreenParams {
+  /**
+   * Identifies one run (one agent process and its terminal).
+   */
+  run_id: string;
+}
+/**
+ * `run.screen` result: what the run's terminal showed last.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "RunScreenResult".
+ */
+export interface RunScreenResult {
+  /**
+   * The terminal's width, in character cells.
+   */
+  cols: number;
+  /**
+   * Bytes that draw it on an empty terminal of that size, base64.
+   */
+  data_b64: string;
+  /**
+   * A full screen program drew it, so this is its last frame. Otherwise
+   * the scrollback is included.
+   */
+  full_screen: boolean;
+  /**
+   * The terminal's height, in character cells.
+   */
+  rows: number;
 }
 /**
  * A run that started (or was already running).
@@ -4008,6 +4444,10 @@ export interface Workspace {
    */
   branch: string;
   /**
+   * What changed in the worktree so far, when known.
+   */
+  changes?: ChangeStats | null;
+  /**
    * Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).
    */
   ci?: string | null;
@@ -4023,6 +4463,11 @@ export interface Workspace {
    * The workspace whose agent created it, when an agent did (spec 0028).
    */
   created_by_workspace?: WorkspaceId | null;
+  /**
+   * One line about the status: what the agent runs, asks, is stuck on, or
+   * said last.
+   */
+  detail?: string | null;
   /**
    * Why preparation failed, when it did.
    */
@@ -4044,9 +4489,22 @@ export interface Workspace {
    */
   merged_commit?: string | null;
   /**
+   * It can't go on without you. Everything that counts workspaces that
+   * need you counts exactly these.
+   */
+  needs_you?: boolean;
+  /**
    * Comparison result.
    */
   outcome?: WorkspaceOutcome | null;
+  /**
+   * Approvals and questions that wait for you.
+   */
+  pending_approvals?: number;
+  /**
+   * How far the agent is through its own task list.
+   */
+  progress?: TaskProgress | null;
   /**
    * Identifies a project (one git repository).
    */
@@ -4067,7 +4525,11 @@ export interface Workspace {
     | "preparing"
     | "starting"
     | "running"
+    | "needs_approval"
+    | "needs_answer"
+    | "agent_error"
     | "waiting_input"
+    | "turn_done"
     | "finished"
     | "failed"
     | "stopped"
@@ -4076,6 +4538,10 @@ export interface Workspace {
     | "merged"
     | "discarded"
     | "paused";
+  /**
+   * When the status began, Unix ms, while an agent is live.
+   */
+  status_since?: number | null;
   /**
    * Identifies a task (the intent: a prompt worked on in one or more workspaces).
    */
@@ -4088,6 +4554,26 @@ export interface Workspace {
    * The worktree's path.
    */
   worktree_path: string;
+}
+/**
+ * An agent's own task list, counted.
+ *
+ * This interface was referenced by `ProtocolCatalog`'s JSON-Schema
+ * via the `definition` "TaskProgress".
+ */
+export interface TaskProgress {
+  /**
+   * The task it works on.
+   */
+  current?: string | null;
+  /**
+   * Tasks done.
+   */
+  done: number;
+  /**
+   * Tasks in all.
+   */
+  total: number;
 }
 /**
  * `task.delete` params.
@@ -4292,7 +4778,7 @@ export interface WorkspaceAttention {
   /**
    * Why.
    */
-  reason: "waiting_input" | "approval" | "finished" | "failed";
+  reason: "waiting_input" | "approval" | "question" | "turn_done" | "agent_error" | "finished" | "failed";
   /**
    * The task title.
    */
@@ -4446,6 +4932,10 @@ export interface Workspace1 {
    */
   branch: string;
   /**
+   * What changed in the worktree so far, when known.
+   */
+  changes?: ChangeStats | null;
+  /**
    * Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).
    */
   ci?: string | null;
@@ -4461,6 +4951,11 @@ export interface Workspace1 {
    * The workspace whose agent created it, when an agent did (spec 0028).
    */
   created_by_workspace?: WorkspaceId | null;
+  /**
+   * One line about the status: what the agent runs, asks, is stuck on, or
+   * said last.
+   */
+  detail?: string | null;
   /**
    * Why preparation failed, when it did.
    */
@@ -4482,9 +4977,22 @@ export interface Workspace1 {
    */
   merged_commit?: string | null;
   /**
+   * It can't go on without you. Everything that counts workspaces that
+   * need you counts exactly these.
+   */
+  needs_you?: boolean;
+  /**
    * Comparison result.
    */
   outcome?: WorkspaceOutcome | null;
+  /**
+   * Approvals and questions that wait for you.
+   */
+  pending_approvals?: number;
+  /**
+   * How far the agent is through its own task list.
+   */
+  progress?: TaskProgress | null;
   /**
    * Identifies a project (one git repository).
    */
@@ -4505,7 +5013,11 @@ export interface Workspace1 {
     | "preparing"
     | "starting"
     | "running"
+    | "needs_approval"
+    | "needs_answer"
+    | "agent_error"
     | "waiting_input"
+    | "turn_done"
     | "finished"
     | "failed"
     | "stopped"
@@ -4514,6 +5026,10 @@ export interface Workspace1 {
     | "merged"
     | "discarded"
     | "paused";
+  /**
+   * When the status began, Unix ms, while an agent is live.
+   */
+  status_since?: number | null;
   /**
    * Identifies a task (the intent: a prompt worked on in one or more workspaces).
    */
@@ -4833,6 +5349,10 @@ export interface Workspace2 {
    */
   branch: string;
   /**
+   * What changed in the worktree so far, when known.
+   */
+  changes?: ChangeStats | null;
+  /**
    * Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).
    */
   ci?: string | null;
@@ -4848,6 +5368,11 @@ export interface Workspace2 {
    * The workspace whose agent created it, when an agent did (spec 0028).
    */
   created_by_workspace?: WorkspaceId | null;
+  /**
+   * One line about the status: what the agent runs, asks, is stuck on, or
+   * said last.
+   */
+  detail?: string | null;
   /**
    * Why preparation failed, when it did.
    */
@@ -4869,9 +5394,22 @@ export interface Workspace2 {
    */
   merged_commit?: string | null;
   /**
+   * It can't go on without you. Everything that counts workspaces that
+   * need you counts exactly these.
+   */
+  needs_you?: boolean;
+  /**
    * Comparison result.
    */
   outcome?: WorkspaceOutcome | null;
+  /**
+   * Approvals and questions that wait for you.
+   */
+  pending_approvals?: number;
+  /**
+   * How far the agent is through its own task list.
+   */
+  progress?: TaskProgress | null;
   /**
    * Identifies a project (one git repository).
    */
@@ -4892,7 +5430,11 @@ export interface Workspace2 {
     | "preparing"
     | "starting"
     | "running"
+    | "needs_approval"
+    | "needs_answer"
+    | "agent_error"
     | "waiting_input"
+    | "turn_done"
     | "finished"
     | "failed"
     | "stopped"
@@ -4901,6 +5443,10 @@ export interface Workspace2 {
     | "merged"
     | "discarded"
     | "paused";
+  /**
+   * When the status began, Unix ms, while an agent is live.
+   */
+  status_since?: number | null;
   /**
    * Identifies a task (the intent: a prompt worked on in one or more workspaces).
    */
@@ -4998,6 +5544,10 @@ export interface Workspace3 {
    */
   branch: string;
   /**
+   * What changed in the worktree so far, when known.
+   */
+  changes?: ChangeStats | null;
+  /**
    * Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).
    */
   ci?: string | null;
@@ -5013,6 +5563,11 @@ export interface Workspace3 {
    * The workspace whose agent created it, when an agent did (spec 0028).
    */
   created_by_workspace?: WorkspaceId | null;
+  /**
+   * One line about the status: what the agent runs, asks, is stuck on, or
+   * said last.
+   */
+  detail?: string | null;
   /**
    * Why preparation failed, when it did.
    */
@@ -5034,9 +5589,22 @@ export interface Workspace3 {
    */
   merged_commit?: string | null;
   /**
+   * It can't go on without you. Everything that counts workspaces that
+   * need you counts exactly these.
+   */
+  needs_you?: boolean;
+  /**
    * Comparison result.
    */
   outcome?: WorkspaceOutcome | null;
+  /**
+   * Approvals and questions that wait for you.
+   */
+  pending_approvals?: number;
+  /**
+   * How far the agent is through its own task list.
+   */
+  progress?: TaskProgress | null;
   /**
    * Identifies a project (one git repository).
    */
@@ -5057,7 +5625,11 @@ export interface Workspace3 {
     | "preparing"
     | "starting"
     | "running"
+    | "needs_approval"
+    | "needs_answer"
+    | "agent_error"
     | "waiting_input"
+    | "turn_done"
     | "finished"
     | "failed"
     | "stopped"
@@ -5066,6 +5638,10 @@ export interface Workspace3 {
     | "merged"
     | "discarded"
     | "paused";
+  /**
+   * When the status began, Unix ms, while an agent is live.
+   */
+  status_since?: number | null;
   /**
    * Identifies a task (the intent: a prompt worked on in one or more workspaces).
    */
@@ -5127,6 +5703,10 @@ export interface Workspace4 {
    */
   branch: string;
   /**
+   * What changed in the worktree so far, when known.
+   */
+  changes?: ChangeStats | null;
+  /**
    * Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).
    */
   ci?: string | null;
@@ -5142,6 +5722,11 @@ export interface Workspace4 {
    * The workspace whose agent created it, when an agent did (spec 0028).
    */
   created_by_workspace?: WorkspaceId | null;
+  /**
+   * One line about the status: what the agent runs, asks, is stuck on, or
+   * said last.
+   */
+  detail?: string | null;
   /**
    * Why preparation failed, when it did.
    */
@@ -5163,9 +5748,22 @@ export interface Workspace4 {
    */
   merged_commit?: string | null;
   /**
+   * It can't go on without you. Everything that counts workspaces that
+   * need you counts exactly these.
+   */
+  needs_you?: boolean;
+  /**
    * Comparison result.
    */
   outcome?: WorkspaceOutcome | null;
+  /**
+   * Approvals and questions that wait for you.
+   */
+  pending_approvals?: number;
+  /**
+   * How far the agent is through its own task list.
+   */
+  progress?: TaskProgress | null;
   /**
    * Identifies a project (one git repository).
    */
@@ -5186,7 +5784,11 @@ export interface Workspace4 {
     | "preparing"
     | "starting"
     | "running"
+    | "needs_approval"
+    | "needs_answer"
+    | "agent_error"
     | "waiting_input"
+    | "turn_done"
     | "finished"
     | "failed"
     | "stopped"
@@ -5195,6 +5797,10 @@ export interface Workspace4 {
     | "merged"
     | "discarded"
     | "paused";
+  /**
+   * When the status began, Unix ms, while an agent is live.
+   */
+  status_since?: number | null;
   /**
    * Identifies a task (the intent: a prompt worked on in one or more workspaces).
    */

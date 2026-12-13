@@ -231,7 +231,7 @@ pub trait LoginEnv: Send + Sync {
     fn resolve(&self, env: &LoginEnvSnapshot, program: &str) -> Option<String>;
 }
 
-/// One detection probe to run (spec 0003, AC-3).
+/// One detection probe or model query to run (spec 0003, AC-3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeRequest {
     /// The program's absolute path (already resolved and allowed).
@@ -242,11 +242,15 @@ pub struct ProbeRequest {
     pub cwd: String,
     /// The whole environment; nothing else is inherited.
     pub env: Vec<(String, String)>,
+    /// What it reads on stdin, which then closes. Empty is a null stdin.
+    pub stdin: Vec<u8>,
     /// Kill it (and its process group) after this long.
     pub timeout: Duration,
+    /// Keep at most this many bytes of its stdout, and of its stderr.
+    pub output_bytes: usize,
 }
 
-/// How a probe went, with what it wrote (each capped at [`PROBE_OUTPUT_BYTES`]).
+/// How a probe went, with what it wrote (each capped at [`ProbeRequest::output_bytes`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeRun {
     /// `Exited`, `TimedOut` or `SpawnError`.
@@ -260,7 +264,11 @@ pub struct ProbeRun {
 /// Most bytes of a probe's stdout, and of its stderr, that are kept.
 pub const PROBE_OUTPUT_BYTES: usize = 64 * 1024;
 
-/// Runs detection probes: no TTY, stdin null, output capped. Blocking.
+/// Most bytes of a model query's stdout, and of its stderr, that are kept (a
+/// model catalog runs to hundreds of KiB).
+pub const MODEL_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Runs detection probes and model queries: no TTY, output capped. Blocking.
 pub trait ProcessRunner: Send + Sync {
     /// Run one probe to its end or its timeout.
     fn run(&self, req: ProbeRequest) -> ProbeRun;

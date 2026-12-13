@@ -50,6 +50,12 @@ export default defineConfig(
     languageOptions: { globals: globals.node },
   },
 
+  // The OpenCode adapter fills these in when it writes the plugin for a run.
+  {
+    files: ["crates/sy-adapters/opencode/src/plugin.js"],
+    languageOptions: { globals: { __ARGV__: "readonly", __INBOX__: "readonly" } },
+  },
+
   // The React UI.
   {
     files: ["apps/desktop/src/**/*.{ts,tsx}"],

@@ -153,7 +153,6 @@ async fn status(
         .find(|(n, _)| n == "origin")
         .or(remotes.first())
         .and_then(|(_, url)| compare_url(url, &ws.branch, &project.base_branch));
-    let remotes = remotes;
     Ok(PrStatus {
         pull_request,
         remotes: remotes
@@ -180,6 +179,7 @@ pub async fn commit(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError>
     if message.is_empty() || message.len() > 64 * 1024 {
         return Err(invalid("write a commit message"));
     }
+    let _turn = engine.tasks.turn(&workspace_id(&p.workspace_id)?).await;
     let (_, ws, _, _) = context(engine, &p.workspace_id).await?;
     require_open(&ws)?;
     let git = Arc::clone(engine.tasks.git());

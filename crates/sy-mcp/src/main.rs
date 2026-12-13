@@ -12,7 +12,7 @@
 )]
 
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use sy_client::{CallError, Connection};
@@ -60,7 +60,7 @@ fn text_result(text: String, is_error: bool) -> Value {
     json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
 }
 
-async fn engine(socket: &PathBuf) -> Result<Connection, String> {
+async fn engine(socket: &Path) -> Result<Connection, String> {
     let (conn, _notifications) = Connection::connect(socket)
         .await
         .map_err(|e| format!("switchyard isn't reachable: {e}"))?;

@@ -283,9 +283,17 @@ pub enum DisplayStatus {
     Starting,
     /// The agent is working.
     Running,
-    /// The agent needs you.
+    /// The agent waits for your permission.
+    NeedsApproval,
+    /// The agent asked something only you can answer.
+    NeedsAnswer,
+    /// The agent's last turn ended on an error, such as an expired key.
+    AgentError,
+    /// The agent waits for you, and nothing says why.
     WaitingInput,
-    /// The agent finished.
+    /// The agent finished its turn and is ready for your reply or review.
+    TurnDone,
+    /// The agent finished and ended.
     Finished,
     /// The agent or its preparation failed.
     Failed,
@@ -343,6 +351,29 @@ pub struct RunSummary {
     pub script_id: Option<String>,
 }
 
+/// An agent's own task list, counted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TaskProgress {
+    /// Tasks done.
+    pub done: u32,
+    /// Tasks in all.
+    pub total: u32,
+    /// The task it works on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+}
+
+/// How much a worktree changed against its base commit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChangeStats {
+    /// Files changed, added or removed.
+    pub files: u32,
+    /// Lines added.
+    pub additions: u32,
+    /// Lines removed.
+    pub deletions: u32,
+}
+
 /// A workspace with what the board shows about it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Workspace {
@@ -377,6 +408,26 @@ pub struct Workspace {
     pub error: Option<String>,
     /// The derived status.
     pub status: DisplayStatus,
+    /// It can't go on without you. Everything that counts workspaces that
+    /// need you counts exactly these.
+    #[serde(default)]
+    pub needs_you: bool,
+    /// One line about the status: what the agent runs, asks, is stuck on, or
+    /// said last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// When the status began, Unix ms, while an agent is live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_since: Option<i64>,
+    /// Approvals and questions that wait for you.
+    #[serde(default)]
+    pub pending_approvals: u32,
+    /// How far the agent is through its own task list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<TaskProgress>,
+    /// What changed in the worktree so far, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<ChangeStats>,
     /// The newest agent run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_run: Option<RunSummary>,
@@ -638,6 +689,12 @@ pub enum AttentionReason {
     WaitingInput,
     /// The agent asked for permission.
     Approval,
+    /// The agent asked a question.
+    Question,
+    /// The agent finished its turn.
+    TurnDone,
+    /// The agent's turn ended on an error.
+    AgentError,
     /// The agent finished.
     Finished,
     /// The agent failed.
@@ -711,6 +768,97 @@ pub fn is_project_settable_key(key: &str) -> bool {
 pub struct HostNavigate {
     /// The workspace to open.
     pub workspace_id: WorkspaceId,
+}
+
+/// A command the app's menu bar offers. Its wire name is the id the UI
+/// registered the command under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum HostCommandId {
+    /// Start a task.
+    #[serde(rename = "task.new")]
+    NewTask,
+    /// Add a project.
+    #[serde(rename = "project.add")]
+    AddProject,
+    /// Open the settings.
+    #[serde(rename = "nav.settings")]
+    Settings,
+    /// Find text in the terminal on screen.
+    #[serde(rename = "terminal.find")]
+    Find,
+    /// Open the command palette.
+    #[serde(rename = "palette.open")]
+    Palette,
+    /// List the keyboard shortcuts.
+    #[serde(rename = "help.shortcuts")]
+    Shortcuts,
+    /// Show or hide the sidebar.
+    #[serde(rename = "view.sidebar")]
+    Sidebar,
+    /// Show the board as cards or as terminals.
+    #[serde(rename = "board.view-terminals")]
+    Terminals,
+    /// Go to the board.
+    #[serde(rename = "nav.home")]
+    Board,
+    /// Go to what needs you.
+    #[serde(rename = "nav.inbox")]
+    Inbox,
+    /// Go to the history.
+    #[serde(rename = "nav.history")]
+    History,
+    /// Go to the usage.
+    #[serde(rename = "nav.usage")]
+    Usage,
+    /// Go to the agents.
+    #[serde(rename = "nav.agents")]
+    Agents,
+    /// Go to the next open workspace.
+    #[serde(rename = "ws.next")]
+    NextWorkspace,
+    /// Go to the previous open workspace.
+    #[serde(rename = "ws.previous")]
+    PreviousWorkspace,
+    /// Go to the message box.
+    #[serde(rename = "ws.focus-message")]
+    Message,
+    /// Go to the terminal.
+    #[serde(rename = "ws.focus-terminal")]
+    Terminal,
+    /// Interrupt the agent's turn.
+    #[serde(rename = "ws.interrupt")]
+    Interrupt,
+    /// Pause the agent, or let it go on.
+    #[serde(rename = "ws.pause")]
+    Pause,
+    /// Stop the agent.
+    #[serde(rename = "ws.stop")]
+    Stop,
+    /// Resume the agent's conversation.
+    #[serde(rename = "ws.resume")]
+    Resume,
+    /// Start the agent again.
+    #[serde(rename = "ws.restart")]
+    Restart,
+    /// Open the worktree in the editor.
+    #[serde(rename = "ws.open-editor")]
+    OpenEditor,
+    /// Open the worktree in the terminal app.
+    #[serde(rename = "ws.open-terminal")]
+    OpenTerminal,
+    /// Merge the workspace.
+    #[serde(rename = "ws.merge")]
+    Merge,
+    /// Discard the workspace.
+    #[serde(rename = "ws.discard")]
+    Discard,
+}
+
+/// `host.command` notification: a command was chosen in the menu bar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HostCommand {
+    /// Which one.
+    pub id: HostCommandId,
 }
 
 // ---- scripts (spec 0012) ----
@@ -851,6 +999,45 @@ pub struct AgentUpdateParams {
 pub struct AgentRef {
     /// The agent id.
     pub agent_id: String,
+}
+
+/// `agent.models` params.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentModelsParams {
+    /// The agent to ask.
+    pub agent_id: String,
+    /// Ask with this project's variables set, as its agent runs have them
+    /// (an API key there can decide which models the agent has).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ProjectId>,
+}
+
+/// A model an agent says it can use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentModel {
+    /// What the agent's `model` option takes.
+    pub id: String,
+    /// Its name for people, when the agent gave one other than the id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// One line about it, when the agent gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// `agent.models` result: the agent's own answer at this moment, never a
+/// list switchyard ships.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentModelsResult {
+    /// The models it can use now, in the agent's order.
+    pub models: Vec<AgentModel>,
+    /// Why there is no list, in one line for people. Absent when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// Whether the agent's command passes a chosen model on. False for a
+    /// generic agent whose config has no `{model}`.
+    pub takes_model: bool,
 }
 
 /// `agent.config` result, and `agent.add` and `agent.update` results.
@@ -1399,6 +1586,8 @@ pub struct TaskHitInfo {
     pub workspaces: u32,
     /// Those still open.
     pub open_workspaces: u32,
+    /// Those that were merged. The others were discarded.
+    pub merged_workspaces: u32,
 }
 
 /// `history.search` result.
@@ -1654,6 +1843,7 @@ pub(crate) fn register(generator: &mut schemars::SchemaGenerator) {
     generator.subschema_for::<ProjectSettingsResult>();
     generator.subschema_for::<ProjectSettingSetParams>();
     generator.subschema_for::<HostNavigate>();
+    generator.subschema_for::<HostCommand>();
     generator.subschema_for::<ScriptSource>();
     generator.subschema_for::<ScriptInfo>();
     generator.subschema_for::<ScriptsResult>();
@@ -1668,6 +1858,9 @@ pub(crate) fn register(generator: &mut schemars::SchemaGenerator) {
     generator.subschema_for::<AgentUpdateParams>();
     generator.subschema_for::<AgentRef>();
     generator.subschema_for::<AgentConfigResult>();
+    generator.subschema_for::<AgentModelsParams>();
+    generator.subschema_for::<AgentModel>();
+    generator.subschema_for::<AgentModelsResult>();
     generator.subschema_for::<GitCheck>();
     generator.subschema_for::<SystemCheck>();
     generator.subschema_for::<WorkspaceHunkParams>();

@@ -1,9 +1,10 @@
 //! Short lived helper processes: detection probes and the login shell
 //! capture (spec 0003, AC-3 and AC-16). Each runs from an argument array,
-//! with stdin null, no TTY, in its own process group, with its output capped
-//! and a timeout that kills the whole group.
+//! with stdin null (or the given bytes, then closed), no TTY, in its own
+//! process group, with its output capped and a timeout that kills the whole
+//! group.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process_group};
 use sy_adapter_api::{ExitInfo, ProbeOutcome};
-use sy_core::agents::ports::{PROBE_OUTPUT_BYTES, ProbeRequest, ProbeRun, ProcessRunner};
+use sy_core::agents::ports::{ProbeRequest, ProbeRun, ProcessRunner};
 
 /// How often the wait loop checks for the exit.
 const POLL: Duration = Duration::from_millis(10);
@@ -55,8 +56,18 @@ fn kill_group(child: &Child) {
 
 /// Run `cmd` with stdin null in a new process group; kill the group after
 /// `timeout`. Stdout and stderr keep at most `cap` bytes each.
-pub(crate) fn run_capped(mut cmd: Command, timeout: Duration, cap: usize) -> Captured {
-    cmd.stdin(Stdio::null())
+pub(crate) fn run_capped(cmd: Command, timeout: Duration, cap: usize) -> Captured {
+    run_fed(cmd, Vec::new(), timeout, cap)
+}
+
+/// [`run_capped`], with `input` on stdin, which then closes.
+fn run_fed(mut cmd: Command, input: Vec<u8>, timeout: Duration, cap: usize) -> Captured {
+    let stdin = if input.is_empty() {
+        Stdio::null()
+    } else {
+        Stdio::piped()
+    };
+    cmd.stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
@@ -70,6 +81,13 @@ pub(crate) fn run_capped(mut cmd: Command, timeout: Duration, cap: usize) -> Cap
             };
         }
     };
+    if let Some(mut pipe) = child.stdin.take() {
+        // Its own thread: a child that never reads must not block this one.
+        // A child that exits without reading breaks the pipe, which is fine.
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&input);
+        });
+    }
     let stdout = child.stdout.take().map(|p| drain(p, cap));
     let stderr = child.stderr.take().map(|p| drain(p, cap));
     let deadline = Instant::now() + timeout;
@@ -117,7 +135,7 @@ impl ProcessRunner for SystemProcessRunner {
             .current_dir(&req.cwd)
             .env_clear()
             .envs(req.env.iter().map(|(k, v)| (k, v)));
-        let captured = run_capped(cmd, req.timeout, PROBE_OUTPUT_BYTES);
+        let captured = run_fed(cmd, req.stdin, req.timeout, req.output_bytes);
         ProbeRun {
             outcome: captured.outcome,
             stdout: captured.stdout,

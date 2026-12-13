@@ -22,15 +22,12 @@ pub async fn pick_folder(app: AppHandle, title: Option<String>) -> Result<Option
         .map(|p| p.to_string_lossy().into_owned()))
 }
 
-/// Open an https link in your browser (a pull request, a CI log; spec 0024).
-/// Anything but a plain https URL is refused.
+/// Open a link in your browser: a pull request, a CI log (spec 0024), or one
+/// an agent printed (spec 0032). Anything but a plain http(s) URL is refused.
 #[tauri::command]
 pub fn open_external(url: String) -> Result<(), String> {
-    let ok = url.starts_with("https://")
-        && url.len() <= 4096
-        && !url.chars().any(|c| c.is_control() || c.is_whitespace());
-    if !ok {
-        return Err("only https links open".into());
+    if !is_web_link(&url) {
+        return Err("only http and https links open".into());
     }
     #[cfg(target_os = "macos")]
     let program = "/usr/bin/open";
@@ -43,4 +40,35 @@ pub fn open_external(url: String) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+fn is_web_link(url: &str) -> bool {
+    let host = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"));
+    host.is_some_and(|h| !h.is_empty())
+        && url.len() <= 4096
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_web_link;
+
+    #[test]
+    fn only_web_links_should_open() {
+        for ok in ["https://github.com/a/b/pull/1", "http://localhost:5173/"] {
+            assert!(is_web_link(ok), "{ok}");
+        }
+        for bad in [
+            "file:///etc/passwd",
+            "vscode://open",
+            "-a Calculator",
+            "https://",
+            "https://a.b/ -a Calculator",
+            "https://a.b/\n",
+        ] {
+            assert!(!is_web_link(bad), "{bad}");
+        }
+    }
 }

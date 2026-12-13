@@ -10,10 +10,16 @@ pub const ENGINE_DRAIN: &str = "engine.drain";
 pub const ENGINE_SHUTDOWN: &str = "engine.shutdown";
 /// Start receiving a run's output, with a replay of what came before.
 pub const RUN_ATTACH: &str = "run.attach";
+/// Stop receiving a run's output.
+pub const RUN_DETACH: &str = "run.detach";
 /// Send keystrokes or pasted text to a run's terminal.
 pub const RUN_INPUT: &str = "run.input";
 /// Resize a run's terminal.
 pub const RUN_RESIZE: &str = "run.resize";
+/// Engine notification: a run's terminal changed size (to attached clients).
+pub const RUN_RESIZED: &str = "run.resized";
+/// What a run's terminal showed last, live or ended.
+pub const RUN_SCREEN: &str = "run.screen";
 /// Read a page of a run's saved output from its log file.
 pub const RUN_LOG_READ: &str = "run.log_read";
 /// Stop a run: its graceful input, then SIGHUP, then SIGKILL.
@@ -34,10 +40,14 @@ pub const RUN_RESYNC_NEEDED: &str = "run.resync_needed";
 pub const AGENT_LIST: &str = "agent.list";
 /// Run a detection pass (or join the running one) and answer when it ends.
 pub const AGENT_DETECT: &str = "agent.detect";
+/// Ask an agent's own CLI which models it can use now.
+pub const AGENT_MODELS: &str = "agent.models";
 /// Capture the login environment again, then rerun detection in the background.
 pub const ENV_REFRESH: &str = "env.refresh";
 /// Approvals by state and run, keyset paged.
 pub const APPROVAL_LIST: &str = "approval.list";
+/// Decided approvals, newest first, with where they came from.
+pub const APPROVAL_HISTORY: &str = "approval.history";
 /// Answer a pending approval: approve or deny, with an optional message.
 pub const APPROVAL_RESPOND: &str = "approval.respond";
 /// Engine notification: a run asked for your permission (to every connection after hello).
@@ -87,6 +97,8 @@ pub const WORKSPACE_MERGE: &str = "workspace.merge";
 pub const WORKSPACE_DISCARD: &str = "workspace.discard";
 /// Tell a workspace's agent something (live, or by resuming).
 pub const WORKSPACE_FOLLOW_UP: &str = "workspace.follow_up";
+/// Interrupt the turn a workspace's agent is in, leaving it running.
+pub const WORKSPACE_INTERRUPT: &str = "workspace.interrupt";
 /// Engine notification: a workspace changed.
 pub const WORKSPACE_CHANGED: &str = "workspace.changed";
 /// Engine notification: a workspace needs you (unless muted).
@@ -99,6 +111,8 @@ pub const PROJECT_SETTINGS: &str = "project.settings";
 pub const PROJECT_SETTING_SET: &str = "project.setting_set";
 /// Host notification: open this workspace (after a notification).
 pub const HOST_NAVIGATE: &str = "host.navigate";
+/// App host to UI: run a command chosen in the menu bar.
+pub const HOST_COMMAND: &str = "host.command";
 /// A workspace's setup and run scripts.
 pub const WORKSPACE_SCRIPTS: &str = "workspace.scripts";
 /// Start a run script in a workspace.
@@ -299,8 +313,11 @@ pub const ALL: &[MethodSpec] = &[
     stable(req(ENGINE_DRAIN, "Empty", "Empty")),
     stable(req(ENGINE_SHUTDOWN, "Empty", "Empty")),
     req(RUN_ATTACH, "RunAttachParams", "RunAttachResult"),
+    req(RUN_DETACH, "RunDetachParams", "Empty"),
     req(RUN_INPUT, "RunInputParams", "Empty"),
     req(RUN_RESIZE, "RunResizeParams", "Empty"),
+    req(RUN_SCREEN, "RunScreenParams", "RunScreenResult"),
+    event(RUN_RESIZED, "RunResized", Direction::EngineToClient),
     req(RUN_LOG_READ, "RunLogReadParams", "RunLogReadResult"),
     req(RUN_STOP, "RunStopParams", "Empty"),
     req(EVENT_SINCE, "EventSinceParams", "EventSinceResult"),
@@ -319,8 +336,14 @@ pub const ALL: &[MethodSpec] = &[
     ),
     req(AGENT_LIST, "Empty", "AgentListResult"),
     req(AGENT_DETECT, "AgentDetectParams", "AgentListResult"),
+    req(AGENT_MODELS, "AgentModelsParams", "AgentModelsResult"),
     req(ENV_REFRESH, "Empty", "EnvRefreshResult"),
     req(APPROVAL_LIST, "ApprovalListParams", "ApprovalListResult"),
+    req(
+        APPROVAL_HISTORY,
+        "ApprovalHistoryParams",
+        "ApprovalHistoryResult",
+    ),
     req(
         APPROVAL_RESPOND,
         "ApprovalRespondParams",
@@ -378,6 +401,7 @@ pub const ALL: &[MethodSpec] = &[
         "WorkspaceFollowUpParams",
         "WorkspaceFollowUpResult",
     ),
+    req(WORKSPACE_INTERRUPT, "WorkspaceRef", "WorkspaceResult"),
     event(
         WORKSPACE_CHANGED,
         "WorkspaceResult",
@@ -396,6 +420,7 @@ pub const ALL: &[MethodSpec] = &[
         "ProjectSettingsResult",
     ),
     event(HOST_NAVIGATE, "HostNavigate", Direction::HostToClient),
+    event(HOST_COMMAND, "HostCommand", Direction::HostToClient),
     req(WORKSPACE_SCRIPTS, "WorkspaceRef", "ScriptsResult"),
     req(
         WORKSPACE_RUN_SCRIPT,

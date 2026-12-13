@@ -5,12 +5,15 @@ use std::sync::Arc;
 use serde_json::Value;
 use sy_adapter_generic::{GenericAdapter, GenericConfig};
 use sy_protocol::{
-    AgentAddParams, AgentConfigResult, AgentRef, AgentUpdateParams, Empty, ErrorCode, RpcError,
+    AgentAddParams, AgentConfigResult, AgentModel, AgentModelsParams, AgentModelsResult, AgentRef,
+    AgentUpdateParams, Empty, ErrorCode, RpcError,
 };
 
-use super::{invalid, stores};
+use super::{invalid, project_id, stores};
 use crate::dispatch::{ok, params, store_error};
 use crate::engine::Engine;
+use crate::envvars::EnvSource;
+use crate::launch::EnvTarget;
 
 fn not_found(id: &str) -> RpcError {
     RpcError::new(ErrorCode::AgentNotFound, format!("no generic agent {id}"))
@@ -134,6 +137,48 @@ pub async fn config(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError>
     ok(&AgentConfigResult {
         agent_id: p.agent_id,
         config: serde_json::from_str(&text).unwrap_or(Value::Null),
+    })
+}
+
+/// `agent.models`: the agent's own CLI answers, with the project's variables
+/// set as its runs have them.
+pub async fn models(
+    engine: &Arc<Engine>,
+    p: AgentModelsParams,
+) -> Result<AgentModelsResult, RpcError> {
+    let env = match &p.project_id {
+        None => Vec::new(),
+        Some(id) => {
+            let (id, stores) = (project_id(id)?, stores(engine)?);
+            engine
+                .env
+                .variables(&stores, &id, EnvTarget::Agents)
+                .await
+                .map_err(|e| RpcError::new(ErrorCode::InternalError, e))?
+        }
+    };
+    let list = engine
+        .detector
+        .models(&p.agent_id, env)
+        .await
+        .ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::AgentNotFound,
+                format!("no agent adapter {}", p.agent_id),
+            )
+        })?;
+    Ok(AgentModelsResult {
+        models: list
+            .models
+            .into_iter()
+            .map(|m| AgentModel {
+                id: m.id,
+                name: m.name,
+                description: m.description,
+            })
+            .collect(),
+        problem: list.problem,
+        takes_model: list.takes_model,
     })
 }
 

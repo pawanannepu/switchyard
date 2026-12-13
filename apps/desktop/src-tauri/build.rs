@@ -7,7 +7,8 @@
 fn main() {
     // Declaring the app's commands turns on ACL checks for them, so the webview
     // can call only what capabilities/default.json grants: the three relay
-    // commands, UI logging, and the diagnostics bundle (spec 0005).
+    // commands, UI logging, the diagnostics bundle (spec 0005), and the small
+    // things only the host can do (pick a folder, the menu bar, updates).
     let manifest = tauri_build::AppManifest::new().commands(&[
         "engine_subscribe",
         "engine_send",
@@ -22,6 +23,7 @@ fn main() {
         "diagnostics_discard",
         "pick_folder",
         "focus_workspace",
+        "menu_state",
         "open_external",
         "update_check",
         "update_install",

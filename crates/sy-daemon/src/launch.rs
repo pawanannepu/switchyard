@@ -14,7 +14,7 @@ use sy_core::ids::RunId;
 use sy_core::model::{JsonValue, Project, RunKind, RunStatus, Workspace};
 use sy_core::ports::{ListQuery, RunFilter};
 use sy_core::scripts::{self, ProjectScripts, REPO_CONFIG, ScriptAdapter, ScriptDef};
-use sy_core::tasks::{DEFAULT_SIZE, LaunchHooks, Stores};
+use sy_core::tasks::{LaunchHooks, Stores, start_size};
 
 /// The OS sandbox for agent processes, where there is one (spec 0010).
 pub fn sandbox() -> Option<Arc<dyn Sandbox>> {
@@ -298,7 +298,8 @@ impl EngineHooks {
     ) -> Result<RunId, String> {
         let project = self.project(stores, ws).await?;
         let settings = self.settings(stores, ws).await?;
-        let mut run = StartRun::new(ws.clone(), script.command.clone(), DEFAULT_SIZE);
+        let size = start_size(&self.agents);
+        let mut run = StartRun::new(ws.clone(), script.command.clone(), size);
         run.kind = kind;
         run.input = Some(script.name.clone());
         run.options = Some(json!({}));

@@ -7,6 +7,8 @@
 
 Every permission request from every running agent lands in one inbox: what is asked (a command, a file edit, a URL, an MCP tool), by which agent, in which workspace. You approve or deny from there by keyboard, optionally with a message, and the answer goes back to the agent through its own CLI's hook (spec 0003's approval machinery). Each project picks a default permission mode, which the agent gets at launch. Decided in one pass; choices marked **Assumed** are the recommended option.
 
+**Changed by specs 0032 and 0033**: the screen is **Needs you** and lists everything that waits for you, not requests alone: questions you answer in place, errors, failures and interrupted agents too. A request shows why it is made, what "always allow" would cover and what led up to it, and decided ones stay readable (spec 0032, AC-12 to AC-15; spec 0033, AC-15). The banner of AC-5 is the bar at the bottom of the workspace (spec 0033, AC-17).
+
 ## Requirements
 
 - **AC-1**: The Approvals screen lists pending approvals oldest first with the agent, workspace title, project, kind, summary and the detail (command with its folder, a file edit's diff, a URL, an MCP server and tool with input). New requests appear live (`approval.requested`), answered ones leave (`approval.decided`).

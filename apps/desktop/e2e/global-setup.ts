@@ -11,7 +11,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createEngineClient, webSocketTransport } from "@switchyard/protocol";
 
 const root = resolve(import.meta.dirname, "../../..");
-const bin = (name: string) => join(root, "target/debug", name);
+// Where the build below puts its binaries: cargo honours this variable too.
+const target = process.env.CARGO_TARGET_DIR ?? join(root, "target");
+const bin = (name: string) => join(target, "debug", name);
 const STARTUP_TIMEOUT_MS = 30_000;
 
 /** What the tests read from `process.env`. */

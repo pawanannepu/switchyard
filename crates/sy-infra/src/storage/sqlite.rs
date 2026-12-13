@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
+use sy_adapter_api::PtySize;
 use sy_core::ids::{ApprovalId, ProjectId, RunId, TaskId, WorkspaceId};
 use sy_core::model::{
     Actor, AdapterEvent, Approval, ApprovalDecision, ApprovalKind, ApprovalStatus, DecidedBy,
@@ -31,6 +32,7 @@ use sy_core::ports::{
     Page, RunFilter, RunProcess, Store, StoreError, TrackedProcess, TrimCandidate,
     approval_page_size, page_size,
 };
+use sy_core::terminal::Frame;
 use tokio::sync::{mpsc, oneshot};
 
 use super::{OpenError, StoragePaths, backup, migrate, open_private_file};
@@ -468,7 +470,7 @@ fn workspace_row(r: &Row<'_>) -> rusqlite::Result<Workspace> {
     })
 }
 
-const RUN_COLUMNS: &str = "id, workspace_id, kind, input, resumes_run_id, agent_session_ref, status, exit_code, end_reason, pid, pgid, pid_started_at, queued_at, started_at, ended_at, log_bytes, log_state";
+const RUN_COLUMNS: &str = "id, workspace_id, kind, input, resumes_run_id, agent_session_ref, status, exit_code, end_reason, pid, pgid, pid_started_at, queued_at, started_at, ended_at, log_bytes, log_state, end_detail";
 
 fn run_row(r: &Row<'_>) -> rusqlite::Result<Run> {
     let resumes: Option<String> = r.get(4)?;
@@ -494,6 +496,7 @@ fn run_row(r: &Row<'_>) -> rusqlite::Result<Run> {
         ended_at: r.get(14)?,
         log_bytes: u64::try_from(log_bytes).unwrap_or(0),
         log_state: parse_text(&r.get::<_, String>(16)?, LogState::parse)?,
+        end_detail: r.get(17)?,
     })
 }
 
@@ -660,10 +663,14 @@ fn approval_row(r: &Row<'_>) -> rusqlite::Result<Approval> {
             )
         })
     };
-    let message = response
-        .map(|text| as_json(11, &text))
-        .transpose()?
-        .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_owned));
+    let response = response.map(|text| as_json(11, &text)).transpose()?;
+    let of = |key: &str| response.as_ref().and_then(|v| v.get(key));
+    let message = of("message").and_then(Value::as_str).map(str::to_owned);
+    let always = of("always").and_then(Value::as_bool).unwrap_or(false);
+    let answers = of("answers")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
     Ok(Approval {
         id: parse_id(r.get(0)?, ApprovalId::parse)?,
         run_id: parse_id(r.get(1)?, RunId::parse)?,
@@ -679,6 +686,8 @@ fn approval_row(r: &Row<'_>) -> rusqlite::Result<Approval> {
             .transpose()?,
         decided_by_ref: r.get(10)?,
         message,
+        always,
+        answers,
     })
 }
 
@@ -714,13 +723,20 @@ fn decide_in(
     now: i64,
 ) -> Result<(Approval, Event), StoreError> {
     let next = current.decide(decision, now)?;
-    // `response` is `{ message? }` for your decisions, and only a message otherwise.
+    // `response` is `{ message?, always?, answers? }` for your decisions, and
+    // only a message otherwise.
     let response = (next.decided_by.is_some() || next.message.is_some()).then(|| {
-        match &next.message {
-            Some(m) => json!({ "message": m }),
-            None => json!({}),
+        let mut response = json!({});
+        if let Some(message) = &next.message {
+            response["message"] = json!(message);
         }
-        .to_string()
+        if next.always {
+            response["always"] = json!(true);
+        }
+        if !next.answers.is_empty() {
+            response["answers"] = json!(next.answers);
+        }
+        response.to_string()
     });
     let changed = tx
         .prepare_cached(
@@ -1010,6 +1026,9 @@ impl Store for SqliteStore {
                         kind: run.kind,
                         status: run.status,
                         resumes_run_id: run.resumes_run_id.clone(),
+                        script: (run.kind != RunKind::Agent)
+                            .then(|| run.input.clone())
+                            .flatten(),
                     },
                 },
             )?];
@@ -1043,7 +1062,7 @@ impl Store for SqliteStore {
                 });
             };
             tx.prepare_cached(
-                "UPDATE run SET status = ?2, started_at = ?3, ended_at = ?4, end_reason = ?5, exit_code = ?6, log_bytes = ?7
+                "UPDATE run SET status = ?2, started_at = ?3, ended_at = ?4, end_reason = ?5, exit_code = ?6, log_bytes = ?7, end_detail = ?8
                  WHERE id = ?1",
             )
             .and_then(|mut st| {
@@ -1055,6 +1074,7 @@ impl Store for SqliteStore {
                     next.end_reason.map(EndReason::as_str),
                     next.exit_code,
                     i64::try_from(next.log_bytes).unwrap_or(i64::MAX),
+                    next.end_detail,
                 ])
             })
             .map_err(map_err)?;
@@ -1073,6 +1093,7 @@ impl Store for SqliteStore {
                         status: next.status,
                         end_reason: next.end_reason,
                         exit_code: next.exit_code,
+                        end_detail: next.end_detail.clone(),
                         at: now,
                     },
                 },
@@ -1106,7 +1127,7 @@ impl Store for SqliteStore {
             for current in live {
                 let next = current.lose(at)?;
                 tx.prepare_cached(
-                    "UPDATE run SET status = ?2, ended_at = ?3, end_reason = ?4, exit_code = NULL WHERE id = ?1",
+                    "UPDATE run SET status = ?2, ended_at = ?3, end_reason = ?4, exit_code = NULL, end_detail = NULL WHERE id = ?1",
                 )
                 .and_then(|mut st| {
                     st.execute(params![
@@ -1132,6 +1153,7 @@ impl Store for SqliteStore {
                             status: next.status,
                             end_reason: next.end_reason,
                             exit_code: None,
+                            end_detail: None,
                             at,
                         },
                     },
@@ -1283,10 +1305,15 @@ impl Store for SqliteStore {
                     values.push(value.to_owned());
                 }
             }
-            sql.push_str(" ORDER BY id LIMIT ?");
+            let backwards = filter.before;
+            sql.push_str(match backwards {
+                Some(_) => " AND id < ? ORDER BY id DESC LIMIT ?",
+                None => " ORDER BY id LIMIT ?",
+            });
             let mut st = db.conn.prepare_cached(&sql).map_err(map_err)?;
             let mut bound: Vec<&dyn rusqlite::ToSql> = vec![&cursor];
             bound.extend(values.iter().map(|v| v as &dyn rusqlite::ToSql));
+            bound.extend(backwards.iter().map(|v| v as &dyn rusqlite::ToSql));
             let fetch = i64::from(limit) + 1;
             bound.push(&fetch);
             let mut events = st
@@ -1295,6 +1322,9 @@ impl Store for SqliteStore {
                 .map_err(map_err)?;
             let has_more = events.len() > limit as usize;
             events.truncate(limit as usize);
+            if backwards.is_some() {
+                events.reverse();
+            }
             let next_cursor = events.last().map_or(cursor, |e| e.id);
             Ok(EventPage {
                 events,
@@ -1861,6 +1891,59 @@ impl Store for SqliteStore {
                 "UPDATE run SET pid = ?2, pgid = ?3, pid_started_at = ?4 WHERE id = ?1",
                 &[&process.pid, &process.pgid, &process.pid_started_at],
             )
+        })
+        .await
+    }
+
+    async fn save_run_frame(&self, run: &RunId, frame: Frame) -> Result<(), StoreError> {
+        let run = run.clone();
+        self.call("save_run_frame", move |db| {
+            let now = db.clock.now_ms();
+            db.conn
+                .prepare_cached(
+                    "INSERT INTO run_frame (run_id, cols, rows, full_screen, frame, saved_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT (run_id) DO UPDATE SET cols = excluded.cols, rows = excluded.rows,
+                       full_screen = excluded.full_screen, frame = excluded.frame, saved_at = excluded.saved_at
+                     WHERE length(excluded.frame) > 0 OR length(run_frame.frame) = 0",
+                )
+                .and_then(|mut st| {
+                    st.execute(params![
+                        run.as_str(),
+                        frame.size.cols,
+                        frame.size.rows,
+                        frame.full_screen,
+                        frame.data,
+                        now
+                    ])
+                })
+                .map(|_| ())
+                .map_err(map_err)
+        })
+        .await
+    }
+
+    async fn run_frame(&self, run: &RunId) -> Result<Option<Frame>, StoreError> {
+        let run = run.clone();
+        self.call("run_frame", move |db| {
+            db.conn
+                .prepare_cached(
+                    "SELECT cols, rows, full_screen, frame FROM run_frame WHERE run_id = ?1",
+                )
+                .and_then(|mut st| {
+                    st.query_row([run.as_str()], |r| {
+                        Ok(Frame {
+                            size: PtySize {
+                                cols: r.get(0)?,
+                                rows: r.get(1)?,
+                            },
+                            full_screen: r.get(2)?,
+                            data: r.get(3)?,
+                        })
+                    })
+                    .optional()
+                })
+                .map_err(map_err)
         })
         .await
     }

@@ -159,6 +159,35 @@ pub struct LimitHit {
     pub observed: u64,
 }
 
+impl LimitHit {
+    /// Why the run was stopped, in a line.
+    pub fn why(&self) -> String {
+        match self.kind {
+            LimitKind::Idle => format!("No output for {}", duration(self.threshold)),
+            LimitKind::Time => format!("Worked for {}, its limit", duration(self.threshold)),
+            LimitKind::Output => {
+                format!(
+                    "Printed more than {} MB",
+                    self.threshold.div_ceil(1_000_000)
+                )
+            }
+        }
+    }
+}
+
+/// A duration in its two largest units, such as `1 h 30 min`.
+fn duration(ms: u64) -> String {
+    let seconds = ms / 1000;
+    let (h, min, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match (h, min, s) {
+        (0, 0, s) => format!("{s} s"),
+        (0, min, 0) => format!("{min} min"),
+        (0, min, s) => format!("{min} min {s} s"),
+        (h, 0, _) => format!("{h} h"),
+        (h, min, _) => format!("{h} h {min} min"),
+    }
+}
+
 /// What the PTY reader thread shares with the driver: every byte it read
 /// and when it last read any, on the lossless reader path (never the
 /// droppable decoder lane), so dropped decoder chunks never fool the idle or
@@ -515,6 +544,32 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), v.clone()))
             .collect()
+    }
+
+    #[test]
+    fn a_limit_should_say_in_plain_words_what_was_reached() {
+        let why = |kind, threshold| {
+            LimitHit {
+                kind,
+                threshold,
+                observed: threshold,
+            }
+            .why()
+        };
+        assert_eq!(why(LimitKind::Idle, 30 * 60_000), "No output for 30 min");
+        assert_eq!(why(LimitKind::Idle, 90_000), "No output for 1 min 30 s");
+        assert_eq!(
+            why(LimitKind::Time, 2 * 3_600_000),
+            "Worked for 2 h, its limit"
+        );
+        assert_eq!(
+            why(LimitKind::Time, 5_400_000),
+            "Worked for 1 h 30 min, its limit"
+        );
+        assert_eq!(
+            why(LimitKind::Output, 50_000_000),
+            "Printed more than 50 MB"
+        );
     }
 
     #[test]

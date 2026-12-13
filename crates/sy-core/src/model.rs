@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use sy_adapter_api::serde_json;
 
+use crate::agents::activity::Activity;
 use crate::ids::{ApprovalId, ProjectId, RunId, TaskId, WorkspaceId};
 
 /// A JSON value: a setting's value, stored in a JSON column and carried in
@@ -404,6 +405,8 @@ pub struct Run {
     pub exit_code: Option<i32>,
     /// Why it ended, once terminal.
     pub end_reason: Option<EndReason>,
+    /// More about why it ended, in a line, when more is known.
+    pub end_detail: Option<String>,
     /// Process id, once launched.
     pub pid: Option<i64>,
     /// Process group id, once launched.
@@ -438,7 +441,7 @@ pub struct NewRun {
 }
 
 /// How a run ended: required on a transition into a terminal status, refused otherwise.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunEnd {
     /// Why it ended.
     pub reason: EndReason,
@@ -446,10 +449,13 @@ pub struct RunEnd {
     pub exit_code: Option<i32>,
     /// The final length of the run's output log.
     pub log_bytes: u64,
+    /// More about why, in a line: what kept it from starting, or the last
+    /// thing a failed one said.
+    pub detail: Option<String>,
 }
 
 /// Input for `Store::transition_run`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunTransition {
     /// The target status.
     pub to: RunStatus,
@@ -516,6 +522,7 @@ impl Run {
             next.end_reason = Some(end.reason);
             next.exit_code = end.exit_code;
             next.log_bytes = end.log_bytes;
+            next.end_detail = end.detail;
         }
         Ok(Some(next))
     }
@@ -536,6 +543,7 @@ impl Run {
         next.ended_at = Some(at);
         next.end_reason = Some(EndReason::EngineRestart);
         next.exit_code = None;
+        next.end_detail = None;
         Ok(next)
     }
 }
@@ -847,6 +855,9 @@ pub enum EventKind {
         /// The run it resumes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resumes_run_id: Option<RunId>,
+        /// The script's name, unless an agent runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script: Option<String>,
     },
     /// A run changed status. The same fields as the `run.status` notification, without `event_id`.
     RunStatusChanged {
@@ -864,6 +875,9 @@ pub enum EventKind {
         /// The exit code, when the process exited.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
+        /// More about why it ended, in a line, when more is known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_detail: Option<String>,
         /// When it changed, Unix ms UTC.
         at: i64,
     },
@@ -1029,6 +1043,14 @@ text_enum!(
         Fetch = "fetch",
         /// Call an MCP tool.
         McpTool = "mcp_tool",
+        /// Answer questions.
+        Question = "question",
+        /// Go ahead with a plan.
+        Plan = "plan",
+        /// Use a folder outside the workspace.
+        Folder = "folder",
+        /// Trust the folder it starts in.
+        Trust = "trust",
         /// Anything else.
         Other = "other",
     }
@@ -1101,6 +1123,10 @@ pub struct Approval {
     pub decided_by_ref: Option<String>,
     /// The decision's message (`response.message`).
     pub message: Option<String>,
+    /// Allowed from now on, not just this once (`response.always`).
+    pub always: bool,
+    /// What you answered, for a question (`response.answers`).
+    pub answers: Vec<Vec<String>>,
 }
 
 /// An approval to create (`pending`).
@@ -1126,6 +1152,8 @@ pub struct ApprovalDecision {
     decided_by: Option<DecidedBy>,
     decided_by_ref: Option<&'static str>,
     message: Option<String>,
+    always: bool,
+    answers: Vec<Vec<String>>,
 }
 
 impl ApprovalDecision {
@@ -1140,6 +1168,34 @@ impl ApprovalDecision {
             decided_by: Some(DecidedBy::User),
             decided_by_ref: Some(via),
             message,
+            always: false,
+            answers: Vec::new(),
+        }
+    }
+
+    /// The same decision, also allowing it from now on.
+    #[must_use]
+    pub fn with_always(mut self, always: bool) -> Self {
+        self.always = always;
+        self
+    }
+
+    /// The same decision, with a question's answers.
+    #[must_use]
+    pub fn with_answers(mut self, answers: Vec<Vec<String>>) -> Self {
+        self.answers = answers;
+        self
+    }
+
+    /// Answered in the agent's own terminal, in a way nothing reports.
+    pub const fn elsewhere() -> Self {
+        Self {
+            status: ApprovalStatus::Cancelled,
+            decided_by: None,
+            decided_by_ref: Some(DECIDED_IN_TERMINAL),
+            message: None,
+            always: false,
+            answers: Vec::new(),
         }
     }
 
@@ -1150,17 +1206,20 @@ impl ApprovalDecision {
             decided_by: None,
             decided_by_ref: None,
             message: None,
+            always: false,
+            answers: Vec::new(),
         }
     }
 
-    /// Its run ended or was stopped first, or an answer in the terminal
-    /// couldn't be read.
+    /// Its run ended or was stopped first.
     pub const fn cancelled(message: Option<String>) -> Self {
         Self {
             status: ApprovalStatus::Cancelled,
             decided_by: None,
             decided_by_ref: None,
             message,
+            always: false,
+            answers: Vec::new(),
         }
     }
 
@@ -1182,6 +1241,16 @@ impl ApprovalDecision {
     /// The message.
     pub fn message(&self) -> Option<&str> {
         self.message.as_deref()
+    }
+
+    /// Allowed from now on.
+    pub const fn always(&self) -> bool {
+        self.always
+    }
+
+    /// A question's answers.
+    pub fn answers(&self) -> &[Vec<String>] {
+        &self.answers
     }
 }
 
@@ -1215,6 +1284,8 @@ impl Approval {
             decided_by: decision.decided_by,
             decided_by_ref: decision.decided_by_ref.map(str::to_owned),
             message: decision.message.clone(),
+            always: decision.always,
+            answers: decision.answers.clone(),
             ..self.clone()
         })
     }
@@ -1285,12 +1356,20 @@ impl Event {
 /// The status shown for a workspace or task. Declaration order is urgency, most urgent first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DisplayStatus {
-    /// An agent is waiting for you.
+    /// An agent waits for your permission.
+    NeedsApproval,
+    /// An agent asked something only you can answer.
+    NeedsAnswer,
+    /// An agent's last turn ended on an error.
+    AgentError,
+    /// An agent is waiting for you, and nothing says why.
     WaitingInput,
     /// A run failed.
     Failed,
     /// A run is working.
     Running,
+    /// You paused it.
+    Paused,
     /// A run is starting.
     Starting,
     /// A run is queued.
@@ -1299,6 +1378,8 @@ pub enum DisplayStatus {
     Preparing,
     /// A run was lost to an engine restart.
     Lost,
+    /// The agent finished its turn: your move.
+    TurnDone,
     /// The newest run finished.
     Finished,
     /// The newest run was stopped.
@@ -1309,6 +1390,22 @@ pub enum DisplayStatus {
     Merged,
     /// Discarded.
     Discarded,
+}
+
+impl DisplayStatus {
+    /// The agent can't go on without you (spec 0032, AC-3). Everything that
+    /// counts workspaces that need you uses this, and nothing else.
+    pub const fn needs_you(self) -> bool {
+        matches!(
+            self,
+            Self::NeedsApproval
+                | Self::NeedsAnswer
+                | Self::AgentError
+                | Self::WaitingInput
+                | Self::Failed
+                | Self::Lost
+        )
+    }
 }
 
 impl From<RunStatus> for DisplayStatus {
@@ -1328,8 +1425,16 @@ impl From<RunStatus> for DisplayStatus {
 
 /// A workspace's shown status: its state unless `ready`, else the status of
 /// its newest `agent` run (by `queued_at`, then id), else `idle`.
-/// `runs` may hold any of the workspace's runs, in any order.
-pub fn workspace_display_status(state: WorkspaceState, runs: &[Run]) -> DisplayStatus {
+/// `runs` may hold any of the workspace's runs, in any order. A live run's
+/// `activity` says what its stored status only hints at.
+pub fn workspace_display_status(
+    state: WorkspaceState,
+    runs: &[Run],
+    activity: Option<&Activity>,
+) -> DisplayStatus {
+    if let (WorkspaceState::Ready, Some(activity)) = (state, activity) {
+        return activity.display();
+    }
     match state {
         WorkspaceState::Preparing => DisplayStatus::Preparing,
         WorkspaceState::Merged => DisplayStatus::Merged,
@@ -1362,6 +1467,7 @@ mod tests {
             status,
             exit_code: None,
             end_reason: None,
+            end_detail: None,
             pid: None,
             pgid: None,
             pid_started_at: None,
@@ -1377,6 +1483,7 @@ mod tests {
         reason: EndReason::Exited,
         exit_code: Some(0),
         log_bytes: 42,
+        detail: None,
     };
 
     fn change(to: RunStatus) -> RunTransition {
@@ -1627,7 +1734,7 @@ mod tests {
         script.kind = RunKind::Setup;
         script.queued_at = 3;
         assert_eq!(
-            workspace_display_status(WorkspaceState::Ready, &[new, script, old]),
+            workspace_display_status(WorkspaceState::Ready, &[new, script, old], None),
             DisplayStatus::Running
         );
     }
@@ -1635,7 +1742,7 @@ mod tests {
     #[test]
     fn ready_workspace_with_no_agent_run_should_be_idle() {
         assert_eq!(
-            workspace_display_status(WorkspaceState::Ready, &[]),
+            workspace_display_status(WorkspaceState::Ready, &[], None),
             DisplayStatus::Idle
         );
     }
@@ -1648,7 +1755,7 @@ mod tests {
             WorkspaceState::Merged,
             WorkspaceState::Discarded,
         ]
-        .map(|s| workspace_display_status(s, &runs));
+        .map(|s| workspace_display_status(s, &runs, None));
         assert_eq!(
             shown,
             [
@@ -1675,6 +1782,7 @@ mod tests {
             kind: RunKind::Agent,
             status: RunStatus::Queued,
             resumes_run_id: None,
+            script: None,
         };
         assert_eq!(
             serde_json::to_value(&kind).unwrap(),
@@ -1803,6 +1911,7 @@ mod tests {
             status,
             end_reason: None,
             exit_code: None,
+            end_detail: None,
             at: 1,
         };
         for &s in RunStatus::ALL {

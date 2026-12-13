@@ -5,6 +5,7 @@
 //! user only local socket. See docs/specs/0001-stack-architecture/index.md.
 
 mod api;
+mod changes;
 mod config;
 #[cfg(feature = "devtools")]
 mod dev;
@@ -27,6 +28,7 @@ mod wire;
 use std::io::IsTerminal;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use sy_client::EnginePaths;
@@ -143,7 +145,9 @@ fn run(paths: EnginePaths, log: &sy_log::LogGuard) -> anyhow::Result<ExitCode> {
         .enable_all()
         .build()?;
     runtime.block_on(server::run(paths, config, adapters, open_file_limit))?;
-    drop(runtime);
+    // Everything that must finish has. What is left asks agents for their
+    // version or counts changes, and nobody waits for the answer any more.
+    runtime.shutdown_timeout(Duration::from_secs(1));
     // Released last, after the socket is gone, so the next engine starts clean.
     drop(lock);
     Ok(ExitCode::SUCCESS)

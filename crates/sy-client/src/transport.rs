@@ -5,19 +5,24 @@
 use std::io;
 use std::path::Path;
 
-use sy_protocol::MAX_LINE_BYTES;
+use sy_protocol::{MAX_ENGINE_LINE_BYTES, MAX_LINE_BYTES};
 pub use tokio_util::codec::LinesCodecError;
 use tokio_util::codec::{FramedRead, LinesCodec};
 
 #[cfg(unix)]
 pub use tokio::net::{UnixListener as Listener, UnixStream as Stream};
 
-/// Reads newline delimited messages, closing on any line over 1 MiB.
+/// Reads newline delimited messages, failing on any line over its limit.
 pub type LineReader<R> = FramedRead<R, LinesCodec>;
 
-/// Wraps `read` in a [`LineReader`].
+/// The engine's end: lines from a client, up to [`MAX_LINE_BYTES`].
 pub fn line_reader<R: tokio::io::AsyncRead>(read: R) -> LineReader<R> {
     FramedRead::new(read, LinesCodec::new_with_max_length(MAX_LINE_BYTES))
+}
+
+/// A client's end: lines from the engine, up to [`MAX_ENGINE_LINE_BYTES`].
+pub fn engine_line_reader<R: tokio::io::AsyncRead>(read: R) -> LineReader<R> {
+    FramedRead::new(read, LinesCodec::new_with_max_length(MAX_ENGINE_LINE_BYTES))
 }
 
 /// The effective user id of this process.

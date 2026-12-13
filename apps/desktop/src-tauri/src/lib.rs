@@ -16,10 +16,12 @@ mod pick;
 mod quit;
 mod tray;
 mod update;
+mod window;
 
 use std::sync::Arc;
 
 use sy_client::EnginePaths;
+use tauri::webview::PageLoadEvent;
 use tauri::{Manager, RunEvent, WindowEvent};
 
 /// The label of the app's one window.
@@ -80,6 +82,7 @@ pub fn run() -> Result<(), RunError> {
     let paths = EnginePaths::resolve().map_err(RunError::Paths)?;
     paths.ensure_dirs().map_err(RunError::Paths)?;
     let _log_guard = logging::init(&paths.logs_dir);
+    let place = window::Memory::new(&paths);
     let link = Arc::new(engine::EngineLink::new(paths));
     let clock: Arc<dyn clock::Clock> = Arc::new(clock::SystemClock);
     let diag = Arc::new(diagnostics::Diagnostics::new(Arc::clone(&clock)));
@@ -94,6 +97,7 @@ pub fn run() -> Result<(), RunError> {
         .manage(Arc::clone(&notifier))
         .manage(Arc::clone(&diag))
         .manage(ui_log)
+        .manage(place)
         .menu(menu::build)
         .on_menu_event(menu::on_event)
         .invoke_handler(tauri::generate_handler![
@@ -111,17 +115,30 @@ pub fn run() -> Result<(), RunError> {
             pick::pick_folder,
             pick::open_external,
             notify::focus_workspace,
+            menu::menu_state,
             update::update_check,
             update::update_install,
             update::update_restart
         ])
+        .on_page_load(|webview, page| {
+            if page.event() == PageLoadEvent::Finished {
+                window::reveal(webview.app_handle());
+            }
+        })
         .setup(move |app| {
+            window::restore(app.handle());
             update::on_start(&link);
             tray::create(app)?;
             notify::request_permission(app.handle());
             {
                 let (notifier, handle) = (Arc::clone(&notifier), app.handle().clone());
-                link.set_tap(Arc::new(move |line: &str| notifier.on_line(&handle, line)));
+                let counts = Arc::downgrade(&link);
+                link.set_tap(Arc::new(move |line: &str| {
+                    if let Some(link) = counts.upgrade() {
+                        link.on_line(line);
+                    }
+                    notifier.on_line(&handle, line);
+                }));
             }
             diagnostics::spawn_expiry(diag);
             link.connect(app.handle().clone());
@@ -131,10 +148,14 @@ pub fn run() -> Result<(), RunError> {
             WindowEvent::CloseRequested { api, .. } => {
                 // Closing the window never stops the engine or its agents.
                 api.prevent_close();
+                window::remember(window.app_handle());
                 let _ = window.hide();
             }
             WindowEvent::Focused(focused) => {
                 let app = window.app_handle();
+                if !focused {
+                    window::remember(app);
+                }
                 if let Some(notifier) = app.try_state::<Arc<notify::Notifier>>() {
                     notifier.set_window_focused(*focused);
                     if *focused {
@@ -148,7 +169,10 @@ pub fn run() -> Result<(), RunError> {
         .map_err(RunError::Tauri)?;
 
     app.run(|app, event| match event {
-        RunEvent::ExitRequested { api, .. } => quit::on_exit_requested(app, &api),
+        RunEvent::ExitRequested { api, .. } => {
+            window::remember(app);
+            quit::on_exit_requested(app, &api);
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             show_main_window(app);

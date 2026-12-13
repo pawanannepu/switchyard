@@ -5,7 +5,18 @@ import { useEffect, useState } from "react";
 import type { EnvTargets, EnvVarInfo } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
 import { strings } from "../../strings.ts";
-import { Button, Checkbox, Icon, IconButton, Select, TextField, confirm, toast, toastError } from "../../ui/index.ts";
+import {
+  Button,
+  Checkbox,
+  Icon,
+  IconButton,
+  Select,
+  SettingsGroup,
+  TextField,
+  confirm,
+  toast,
+  toastError,
+} from "../../ui/index.ts";
 
 const t = strings.work.env;
 
@@ -76,9 +87,7 @@ export function EnvSection({ projectId }: { projectId: string }) {
   }));
 
   return (
-    <section className="sy-stack" aria-labelledby="ps-env">
-      <h2 id="ps-env">{t.title}</h2>
-      <p className="sy-muted">{t.intro}</p>
+    <SettingsGroup id="ps-env" title={t.title} intro={t.intro}>
       {vars.length === 0 ? (
         <p className="sy-faint">{t.none}</p>
       ) : (
@@ -101,9 +110,8 @@ export function EnvSection({ projectId }: { projectId: string }) {
                   {v.secret ? (
                     <span className="sy-row">
                       <span aria-label={t.secret}>{t.masked}</span>
-                      <span className="sy-status">
-                        <Icon.Key size={12} />
-                        {t.secret}
+                      <span className="sy-faint" title={t.secretHint}>
+                        <Icon.Key size={12} label={t.secret} />
                       </span>
                     </span>
                   ) : (
@@ -142,8 +150,7 @@ export function EnvSection({ projectId }: { projectId: string }) {
       )}
       {draft ? (
         <form
-          className="sy-card sy-stack"
-          style={{ padding: "var(--sy-space-4)" }}
+          className="sy-stack"
           onSubmit={(e) => {
             e.preventDefault();
             void save();
@@ -214,7 +221,8 @@ export function EnvSection({ projectId }: { projectId: string }) {
       ) : (
         <div>
           <Button
-            icon={<Icon.Plus />}
+            size="sm"
+            icon={<Icon.Plus size={14} />}
             onClick={() => {
               setDraft({ ...EMPTY });
             }}
@@ -223,6 +231,6 @@ export function EnvSection({ projectId }: { projectId: string }) {
           </Button>
         </div>
       )}
-    </section>
+    </SettingsGroup>
   );
 }

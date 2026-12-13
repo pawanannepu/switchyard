@@ -144,6 +144,22 @@ export interface SelectOption {
   disabled?: boolean;
 }
 
+/** The menu alone, for a place that names it with a label of its own. */
+export const SelectControl = forwardRef<
+  HTMLSelectElement,
+  SelectHTMLAttributes<HTMLSelectElement> & { options: readonly SelectOption[] }
+>(function SelectControl({ options, className, ...rest }, ref) {
+  return (
+    <select ref={ref} className={`sy-select${className ? ` ${className}` : ""}`} {...rest}>
+      {options.map((o) => (
+        <option key={o.value} value={o.value} disabled={o.disabled ?? false}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+});
+
 export type SelectProps = FieldFrame &
   Omit<SelectHTMLAttributes<HTMLSelectElement>, "id"> & { options: readonly SelectOption[] };
 
@@ -155,19 +171,14 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
   const described = describedBy(id, hint, error);
   return (
     <Frame id={id} label={label} hint={hint} error={error} hideLabel={hideLabel ?? false}>
-      <select
+      <SelectControl
         ref={ref}
         id={id}
-        className={`sy-select${className ? ` ${className}` : ""}`}
+        options={options}
+        {...(className ? { className } : {})}
         {...(described ? { "aria-describedby": described } : {})}
         {...rest}
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value} disabled={o.disabled ?? false}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      />
     </Frame>
   );
 });
@@ -192,16 +203,19 @@ export interface SwitchProps {
   disabled?: boolean;
   /** Show the label text beside the switch (default true). */
   showLabel?: boolean;
+  /** Given when a label elsewhere points at it. */
+  id?: string;
 }
 
 /** A toggle with role switch. Space and Enter flip it, like a button. */
-export function Switch({ label, checked, onChange, disabled = false, showLabel = true }: SwitchProps) {
+export function Switch({ label, checked, onChange, disabled = false, showLabel = true, id }: SwitchProps) {
   return (
     <button
       type="button"
       role="switch"
+      id={id}
       aria-checked={checked}
-      aria-label={showLabel ? undefined : label}
+      aria-label={showLabel || id !== undefined ? undefined : label}
       disabled={disabled}
       className="sy-switch"
       onClick={() => {

@@ -5,21 +5,51 @@
 //! A pass runs every adapter's probes, in registration order. At most one
 //! pass is in flight: [`Detector::detect`] joins a running pass instead of
 //! starting another, and returns when it ends.
+//!
+//! [`Detector::models`] asks one agent which models it can use, the same
+//! way: its own CLI answers, and nothing is remembered.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use sy_adapter_api::{AgentAdapter, Capabilities, Detection, ProbeOutcome, ProbeResult};
+use sy_adapter_api::{
+    AgentAdapter, AgentModel, Capabilities, Detection, Probe, ProbeOutcome, ProbeResult,
+};
 use tokio::sync::watch;
 
 use super::launch::{AllowedProgram, allowed_program};
-use super::ports::{LoginEnv, LoginEnvSnapshot, ProbeRequest, ProcessRunner, RuntimeDir};
+use super::ports::{
+    LoginEnv, LoginEnvSnapshot, MODEL_OUTPUT_BYTES, PROBE_OUTPUT_BYTES, ProbeRequest,
+    ProcessRunner, RuntimeDir,
+};
 use crate::adapters::AdapterRegistry;
 use crate::ports::Clock;
 
 /// The longest a probe may run; an adapter may ask for less.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The longest a model query may run; an adapter may ask for less. Longer
+/// than a probe's: an agent may refresh its list over the network first.
+pub const MODELS_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What one agent said about its models.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelList {
+    /// The models it can use now, in its own order.
+    pub models: Vec<AgentModel>,
+    /// Why there is no list, in one line for people.
+    pub problem: Option<String>,
+    /// Whether a launch passes a chosen model on.
+    pub takes_model: bool,
+}
+
+/// How one command runs.
+struct Limits<'a> {
+    stdin: &'a [u8],
+    longest: Duration,
+    output_bytes: usize,
+}
 
 /// One adapter's last detection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +154,60 @@ impl Detector {
         rx
     }
 
+    /// Ask the agent's CLI which models it can use now. `extra_env` is set on
+    /// top of the login environment (a project's variables, which its runs
+    /// get too). `None` when no adapter has this id.
+    pub async fn models(
+        &self,
+        agent_id: &str,
+        extra_env: Vec<(String, String)>,
+    ) -> Option<ModelList> {
+        let adapter = self.deps.adapters.get(agent_id)?;
+        let answer = |models, problem| ModelList {
+            models,
+            problem,
+            takes_model: adapter.takes_model(),
+        };
+        let Some(query) = adapter.model_query(&self.deps.runtime.root()) else {
+            let name = adapter.display_name();
+            return Some(answer(
+                Vec::new(),
+                Some(format!("{name} has no command that lists its models")),
+            ));
+        };
+        let env = self.deps.login.snapshot().await;
+        let resolved = self
+            .resolve(adapter.as_ref(), &env, &query.probe.program)
+            .await;
+        let mut vars = env.exposed();
+        vars.retain(|(k, _)| !extra_env.iter().any(|(name, _)| name == k));
+        vars.extend(extra_env);
+        let result = self
+            .run(
+                query.probe,
+                resolved,
+                vars,
+                Limits {
+                    stdin: &query.stdin,
+                    longest: MODELS_TIMEOUT,
+                    output_bytes: MODEL_OUTPUT_BYTES,
+                },
+            )
+            .await;
+        Some(match adapter.interpret_models(&result) {
+            Ok(models) if models.is_empty() => answer(
+                models,
+                Some(format!("{} listed no models", adapter.display_name())),
+            ),
+            Ok(models) => answer(models, None),
+            Err(problem) => {
+                // The reason is the agent's own text: shown to you, never logged.
+                tracing::info!(agent = agent_id, "the agent gave no model list");
+                answer(Vec::new(), Some(problem))
+            }
+        })
+    }
+
     async fn pass(&self) {
         let env = self.deps.login.snapshot().await;
         let mut found = HashMap::new();
@@ -152,40 +236,19 @@ impl Detector {
         adapter: &dyn AgentAdapter,
         env: &Arc<LoginEnvSnapshot>,
     ) -> (Vec<ProbeResult>, Option<String>) {
-        let programs = adapter.programs();
         let mut results = Vec::new();
         let mut first_path = None;
         for (i, probe) in adapter.detection_probes().into_iter().enumerate() {
-            let resolved = match allowed_program(&programs, &probe.program) {
-                None => {
-                    tracing::warn!(
-                        agent = adapter.id(),
-                        "refused a probe of a program the adapter did not list"
-                    );
-                    Err(ProbeOutcome::Refused)
-                }
-                Some(AllowedProgram::Absolute(path)) => Ok(path),
-                Some(AllowedProgram::Bare(name)) => {
-                    let (login, env) = (Arc::clone(&self.deps.login), Arc::clone(env));
-                    tokio::task::spawn_blocking(move || login.resolve(&env, &name))
-                        .await
-                        .ok()
-                        .flatten()
-                        .ok_or(ProbeOutcome::NotFound)
-                }
-            };
+            let resolved = self.resolve(adapter, env, &probe.program).await;
             if i == 0 {
                 first_path = resolved.as_ref().ok().cloned();
             }
-            let result = match resolved {
-                Err(outcome) => ProbeResult {
-                    probe,
-                    outcome,
-                    stdout: Vec::new(),
-                    stderr: Vec::new(),
-                },
-                Ok(program) => self.run(probe, program, env).await,
+            let limits = Limits {
+                stdin: &[],
+                longest: PROBE_TIMEOUT,
+                output_bytes: PROBE_OUTPUT_BYTES,
             };
+            let result = self.run(probe, resolved, env.exposed(), limits).await;
             if matches!(result.outcome, ProbeOutcome::TimedOut) {
                 tracing::warn!(agent = adapter.id(), "a detection probe timed out");
             }
@@ -194,47 +257,76 @@ impl Detector {
         (results, first_path)
     }
 
+    /// The path of a program the adapter may run, or why there is none.
+    async fn resolve(
+        &self,
+        adapter: &dyn AgentAdapter,
+        env: &Arc<LoginEnvSnapshot>,
+        program: &str,
+    ) -> Result<String, ProbeOutcome> {
+        match allowed_program(&adapter.programs(), program) {
+            None => {
+                tracing::warn!(
+                    agent = adapter.id(),
+                    "refused a probe of a program the adapter did not list"
+                );
+                Err(ProbeOutcome::Refused)
+            }
+            Some(AllowedProgram::Absolute(path)) => Ok(path),
+            Some(AllowedProgram::Bare(name)) => {
+                let (login, env) = (Arc::clone(&self.deps.login), Arc::clone(env));
+                tokio::task::spawn_blocking(move || login.resolve(&env, &name))
+                    .await
+                    .ok()
+                    .flatten()
+                    .ok_or(ProbeOutcome::NotFound)
+            }
+        }
+    }
+
+    /// Run `probe` at its resolved path, or report why it has none.
     async fn run(
         &self,
-        probe: sy_adapter_api::Probe,
-        program: String,
-        env: &LoginEnvSnapshot,
+        probe: Probe,
+        resolved: Result<String, ProbeOutcome>,
+        mut vars: Vec<(String, String)>,
+        limits: Limits<'_>,
     ) -> ProbeResult {
-        let mut vars: Vec<(String, String)> = env
-            .exposed()
-            .into_iter()
-            .filter(|(k, _)| k != "NO_COLOR" && k != "TERM")
-            .collect();
+        let silent = |probe, outcome| ProbeResult {
+            probe,
+            outcome,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        };
+        let program = match resolved {
+            Ok(program) => program,
+            Err(outcome) => return silent(probe, outcome),
+        };
+        vars.retain(|(k, _)| k != "NO_COLOR" && k != "TERM");
         vars.push(("NO_COLOR".into(), "1".into()));
         vars.push(("TERM".into(), "dumb".into()));
         let timeout = match probe.timeout_ms {
-            0 => PROBE_TIMEOUT,
-            ms => Duration::from_millis(ms.into()).min(PROBE_TIMEOUT),
+            0 => limits.longest,
+            ms => Duration::from_millis(ms.into()).min(limits.longest),
         };
         let req = ProbeRequest {
             program,
             args: probe.args.clone(),
             cwd: self.deps.runtime.root(),
             env: vars,
+            stdin: limits.stdin.to_vec(),
             timeout,
+            output_bytes: limits.output_bytes,
         };
         let runner = Arc::clone(&self.deps.runner);
-        let ran = tokio::task::spawn_blocking(move || runner.run(req))
-            .await
-            .map_err(|e| ProbeOutcome::SpawnError(e.to_string()));
-        match ran {
+        match tokio::task::spawn_blocking(move || runner.run(req)).await {
             Ok(run) => ProbeResult {
                 probe,
                 outcome: run.outcome,
                 stdout: run.stdout,
                 stderr: run.stderr,
             },
-            Err(outcome) => ProbeResult {
-                probe,
-                outcome,
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            },
+            Err(e) => silent(probe, ProbeOutcome::SpawnError(e.to_string())),
         }
     }
 }

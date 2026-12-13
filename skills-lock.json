@@ -1,166 +1,201 @@
 {
-  "version": 2,
   "skills": {
     "accessibility-engineering": {
-      "source": "addyosmani/agent-skills",
       "commit": "8c99fa36d90068c82d547f7c12a9d67a3e95f4ee",
-      "sourceType": "github",
+      "computedHash": "de5908a027e301f24ad81489207853d9889ccd5ff58140f5ddcd3d4afeecfc27",
       "skillPath": "skills/accessibility-engineering/SKILL.md",
-      "computedHash": "de5908a027e301f24ad81489207853d9889ccd5ff58140f5ddcd3d4afeecfc27"
+      "source": "addyosmani/agent-skills",
+      "sourceType": "github"
+    },
+    "apple-design": {
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "431b1fa8b7046af942eaaaaf4875ba635c0376b576e526e6f64721a1fbd2f9e0",
+      "skillPath": "skills/apple-design/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "desktop-app-design": {
+      "commit": "8d73b162b6049d4504bc9f2e0ceb1b57fb79cd63",
+      "computedHash": "eb670e7422b21d5b8e2078693ec9786d9e61de06b4987d948ec5f1c1debf9bcf",
+      "skillPath": "skills/desktop-app-design/SKILL.md",
+      "source": "phazurlabs/sumi",
+      "sourceType": "github"
     },
     "distributing-tauri-for-macos": {
-      "source": "dchuk/claude-code-tauri-skills",
       "commit": "855352dfbc2527f5a7e4ed307782d2a487bffd66",
-      "sourceType": "github",
+      "computedHash": "cc04aec366b1a7f57bccd1c1cdb8adb3dbf159f6e4ee55df21b79b857eee3d28",
       "skillPath": "tauri/tauri-macos-distribution/SKILL.md",
-      "computedHash": "cc04aec366b1a7f57bccd1c1cdb8adb3dbf159f6e4ee55df21b79b857eee3d28"
+      "source": "dchuk/claude-code-tauri-skills",
+      "sourceType": "github"
+    },
+    "emil-design-eng": {
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "e66673cbf9a0bb6e215828f31f5e090a1e98ba61ae9bb69adfdaf1e4a3c0b859",
+      "skillPath": "skills/emil-design-eng/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "github-actions": {
-      "source": "callstackincubator/agent-skills",
       "commit": "59e9d17446a248b21d86f078fcd0bd2d36db1ca4",
-      "sourceType": "github",
+      "computedHash": "ad180ec4e5dbc0b73695c269cd9e1bae465222ab7afb27ea4df2c162efcaadee",
       "skillPath": "skills/github-actions/SKILL.md",
-      "computedHash": "ad180ec4e5dbc0b73695c269cd9e1bae465222ab7afb27ea4df2c162efcaadee"
+      "source": "callstackincubator/agent-skills",
+      "sourceType": "github"
+    },
+    "macos-design-guidelines": {
+      "commit": "38dad6e1e3c7f0c430a87903b3237f52922e0f4c",
+      "computedHash": "d5ad3e4541b2810e3ce01c85ed442bcb9458d585c46293b273fd03d616c91abc",
+      "skillPath": "skills/macos/SKILL.md",
+      "source": "ehmo/platform-design-skills",
+      "sourceType": "github"
     },
     "macos-packaging-notarization": {
-      "source": "robinebers/skills",
       "commit": "a44e57de2cfb1a26145d9e9b854621ac8bcda23d",
-      "sourceType": "github",
+      "computedHash": "cb9686992ba47a7109b459a7984ce5d7758294f95de7f071a227aa22234e04bf",
       "skillPath": "skills/macos-packaging-notarization/SKILL.md",
-      "computedHash": "cb9686992ba47a7109b459a7984ce5d7758294f95de7f071a227aa22234e04bf"
+      "source": "robinebers/skills",
+      "sourceType": "github"
     },
     "playwright-cli": {
-      "source": "microsoft/playwright-cli",
       "commit": "c872a33cec77fa03c28fa7c6d1ad99d15d04ce42",
-      "sourceType": "github",
+      "computedHash": "54c3f1e47b2566ecc3a2c1515823f77f4609edfe8029351924311dafc0d2ba66",
       "skillPath": "skills/playwright-cli/SKILL.md",
-      "computedHash": "54c3f1e47b2566ecc3a2c1515823f77f4609edfe8029351924311dafc0d2ba66"
+      "source": "microsoft/playwright-cli",
+      "sourceType": "github"
     },
     "pnpm": {
-      "source": "antfu/skills",
       "commit": "4a6bb39e7b45e26402eb215393c51ccf5df1ca4c",
-      "sourceType": "github",
+      "computedHash": "fb4c2b0f98b1e651fb217f2070e3782f2fa58fd7d9fb2745e9fefaf945b8c60e",
       "skillPath": "skills/pnpm/SKILL.md",
-      "computedHash": "fb4c2b0f98b1e651fb217f2070e3782f2fa58fd7d9fb2745e9fefaf945b8c60e"
+      "source": "antfu/skills",
+      "sourceType": "github"
     },
     "rust-async-internals": {
-      "source": "po4yka/rust-skills",
       "commit": "d9ab525a6566b687980d3b4c05b97a197802876a",
-      "sourceType": "github",
+      "computedHash": "9fdf8d1a0e9409000175636c7f9f966cc5c7d4d184802f69162fb1560850505d",
       "skillPath": "skills/rust-async-internals/SKILL.md",
-      "computedHash": "9fdf8d1a0e9409000175636c7f9f966cc5c7d4d184802f69162fb1560850505d"
+      "source": "po4yka/rust-skills",
+      "sourceType": "github"
     },
     "rust-best-practices": {
-      "source": "apollographql/skills",
       "commit": "9dda1397730370aeb8df4ff8f2015c34c86b5003",
-      "sourceType": "github",
+      "computedHash": "7e12e68aa50152eb7ba9ea1f88ca5380c846ea0175f8ab6788bb79b7faf12ca0",
       "skillPath": "skills/rust-best-practices/SKILL.md",
-      "computedHash": "7e12e68aa50152eb7ba9ea1f88ca5380c846ea0175f8ab6788bb79b7faf12ca0"
+      "source": "apollographql/skills",
+      "sourceType": "github"
     },
     "rust-database": {
-      "source": "po4yka/rust-skills",
       "commit": "d9ab525a6566b687980d3b4c05b97a197802876a",
-      "sourceType": "github",
+      "computedHash": "aa22a2c5682f792367ffaabcccb4b7387494e634138e2f41865c12b848348567",
       "skillPath": "skills/rust-database/SKILL.md",
-      "computedHash": "aa22a2c5682f792367ffaabcccb4b7387494e634138e2f41865c12b848348567"
+      "source": "po4yka/rust-skills",
+      "sourceType": "github"
     },
     "rust-error-handling": {
-      "source": "po4yka/rust-skills",
       "commit": "d9ab525a6566b687980d3b4c05b97a197802876a",
-      "sourceType": "github",
+      "computedHash": "dbb6a55a14a75de774216e3758d2f5428ce01737f436b6328054c3d514de8e3d",
       "skillPath": "skills/rust-error-handling/SKILL.md",
-      "computedHash": "dbb6a55a14a75de774216e3758d2f5428ce01737f436b6328054c3d514de8e3d"
+      "source": "po4yka/rust-skills",
+      "sourceType": "github"
     },
     "rust-performance": {
-      "source": "po4yka/rust-skills",
       "commit": "d9ab525a6566b687980d3b4c05b97a197802876a",
-      "sourceType": "github",
+      "computedHash": "ae003a7d2c1091cfa0da0bf387acd8ac7d1f9db4b6d80cffc0ceabab64596718",
       "skillPath": "skills/rust-performance/SKILL.md",
-      "computedHash": "ae003a7d2c1091cfa0da0bf387acd8ac7d1f9db4b6d80cffc0ceabab64596718"
+      "source": "po4yka/rust-skills",
+      "sourceType": "github"
     },
     "tanstack-router": {
-      "source": "tanstack-skills/tanstack-skills",
       "commit": "6f5521ecbdfbfa3d54d335eba6c8b4df0b804c03",
-      "sourceType": "github",
+      "computedHash": "0dc04f63713e7f4eb62add3aa2188abc5c5e2652b246e3e839197fa27a196dbb",
       "skillPath": "plugins/tanstack-router/skills/tanstack-router/SKILL.md",
-      "computedHash": "0dc04f63713e7f4eb62add3aa2188abc5c5e2652b246e3e839197fa27a196dbb"
+      "source": "tanstack-skills/tanstack-skills",
+      "sourceType": "github"
     },
     "tauri": {
-      "source": "full-stack-skills/tauri-skills",
       "commit": "77b57c4913873a0f8cab7db45116038dc18a27f0",
-      "sourceType": "github",
+      "computedHash": "2644087ad938580bfcd837b35ce15ed8007e3d8826f8b3dc2e70bbdbd608e8b9",
       "skillPath": "skills/tauri/SKILL.md",
-      "computedHash": "2644087ad938580bfcd837b35ce15ed8007e3d8826f8b3dc2e70bbdbd608e8b9"
+      "source": "full-stack-skills/tauri-skills",
+      "sourceType": "github"
     },
     "tauri-build": {
-      "source": "full-stack-skills/tauri-skills",
       "commit": "77b57c4913873a0f8cab7db45116038dc18a27f0",
-      "sourceType": "github",
+      "computedHash": "7625f3f4370d6c21c919c3e0a7e261d76e558b511a7cc079d205dcbdb7483b32",
       "skillPath": "skills/tauri-build/SKILL.md",
-      "computedHash": "7625f3f4370d6c21c919c3e0a7e261d76e558b511a7cc079d205dcbdb7483b32"
+      "source": "full-stack-skills/tauri-skills",
+      "sourceType": "github"
     },
     "tauri-ipc": {
-      "source": "full-stack-skills/tauri-skills",
       "commit": "77b57c4913873a0f8cab7db45116038dc18a27f0",
-      "sourceType": "github",
+      "computedHash": "9a9c2d5003bbb4a0149d192719e5abad9703ee43681f79279459672683fdc307",
       "skillPath": "skills/tauri-ipc/SKILL.md",
-      "computedHash": "9a9c2d5003bbb4a0149d192719e5abad9703ee43681f79279459672683fdc307"
+      "source": "full-stack-skills/tauri-skills",
+      "sourceType": "github"
     },
     "tauri-security": {
-      "source": "full-stack-skills/tauri-skills",
       "commit": "77b57c4913873a0f8cab7db45116038dc18a27f0",
-      "sourceType": "github",
+      "computedHash": "f283f4baf9447b7d56ea73176a1a8cad36d688ea0ed5130b47a6837c2719cf9c",
       "skillPath": "skills/tauri-security/SKILL.md",
-      "computedHash": "f283f4baf9447b7d56ea73176a1a8cad36d688ea0ed5130b47a6837c2719cf9c"
+      "source": "full-stack-skills/tauri-skills",
+      "sourceType": "github"
     },
     "tauri-v2": {
-      "source": "pedronauck/skills",
       "commit": "71a96003910d1e222c49f9bfa3830127f46b240f",
-      "sourceType": "github",
+      "computedHash": "313e4199a3e8e7117a68603843da393ea45c281f88aad5cbad0cad98732c1770",
       "skillPath": "skills/curated/tauri-v2/SKILL.md",
-      "computedHash": "313e4199a3e8e7117a68603843da393ea45c281f88aad5cbad0cad98732c1770"
+      "source": "pedronauck/skills",
+      "sourceType": "github"
     },
     "tokio-patterns": {
-      "source": "geoffjay/claude-plugins",
       "commit": "0ab5ae1b22bf5b9f9c1a1c458304cb7b1bb1034a",
-      "sourceType": "github",
+      "computedHash": "9f9d49c5e55f3a6180b91c5f53757dcf970c6136b2c695ee8dbac138e5506755",
       "skillPath": "plugins/rust-tokio-expert/skills/tokio-patterns/SKILL.md",
-      "computedHash": "9f9d49c5e55f3a6180b91c5f53757dcf970c6136b2c695ee8dbac138e5506755"
+      "source": "geoffjay/claude-plugins",
+      "sourceType": "github"
     },
     "typescript-pro": {
-      "source": "jeffallan/claude-skills",
       "commit": "4b94d98605baf742b751bb82832ace5caf942271",
-      "sourceType": "github",
+      "computedHash": "fe899357ff4715b37942c73cc54a0789ee701ff25d8c7fbca9d58a13d38eed81",
       "skillPath": "skills/typescript-pro/SKILL.md",
-      "computedHash": "fe899357ff4715b37942c73cc54a0789ee701ff25d8c7fbca9d58a13d38eed81"
+      "source": "jeffallan/claude-skills",
+      "sourceType": "github"
     },
     "vercel-react-best-practices": {
-      "source": "vercel-labs/agent-skills",
       "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
-      "sourceType": "github",
+      "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299",
       "skillPath": "skills/react-best-practices/SKILL.md",
-      "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299"
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
     },
     "vite": {
-      "source": "antfu/skills",
       "commit": "4a6bb39e7b45e26402eb215393c51ccf5df1ca4c",
-      "sourceType": "github",
+      "computedHash": "db9eea82d8bf6ce0f60a4a1d94a626c718df7d97160b5f1d5b150647e0c401b3",
       "skillPath": "skills/vite/SKILL.md",
-      "computedHash": "db9eea82d8bf6ce0f60a4a1d94a626c718df7d97160b5f1d5b150647e0c401b3"
+      "source": "antfu/skills",
+      "sourceType": "github"
     },
     "vitest": {
-      "source": "antfu/skills",
       "commit": "4a6bb39e7b45e26402eb215393c51ccf5df1ca4c",
-      "sourceType": "github",
+      "computedHash": "bd95e41d66d76da9008893c9bc48c30f0a68f352cd2b00017767f5e4c129501d",
       "skillPath": "skills/vitest/SKILL.md",
-      "computedHash": "bd95e41d66d76da9008893c9bc48c30f0a68f352cd2b00017767f5e4c129501d"
+      "source": "antfu/skills",
+      "sourceType": "github"
+    },
+    "web-design-guidelines": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "5994e4cfd86144903d2ba750f862b9e36af15e3297aac983679e347b99f6cb71",
+      "skillPath": "skills/web-design-guidelines/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
     },
     "zustand": {
-      "source": "pedronauck/skills",
       "commit": "71a96003910d1e222c49f9bfa3830127f46b240f",
-      "sourceType": "github",
+      "computedHash": "36518bcaf006f570df64dd70e2db38bca786b992dfeb474ebc648e083d353c3b",
       "skillPath": "skills/curated/zustand/SKILL.md",
-      "computedHash": "36518bcaf006f570df64dd70e2db38bca786b992dfeb474ebc648e083d353c3b"
+      "source": "pedronauck/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

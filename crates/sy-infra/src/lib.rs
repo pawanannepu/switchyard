@@ -20,4 +20,5 @@ pub mod sandbox;
 pub mod secrets;
 pub mod signals;
 pub mod storage;
+pub mod terminal;
 pub mod worktree_files;

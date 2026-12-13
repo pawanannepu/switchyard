@@ -1,56 +1,260 @@
-/* The approvals inbox (spec 0011). */
+/* Requests and the inbox (specs 0011, 0032, 0033). */
 
-.sy-inbox {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  height: 100%;
-}
-
+/* ---- The list ---- */
 .sy-inbox-list {
-  flex: none;
-  width: 380px;
+  flex: 1;
   overflow: auto;
-  border-right: 1px solid var(--sy-border);
-  background: var(--sy-surface);
+  min-height: 0;
 }
 
 .sy-inbox-item {
   align-items: flex-start;
-  padding: var(--sy-space-2) var(--sy-space-3);
+  gap: 10px;
+  padding: 10px 11px 11px;
+  border-radius: var(--sy-radius-lg);
 }
 
+.sy-inbox-item > .sy-mark {
+  margin-top: 1px;
+}
+
+.sy-inbox-item-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sy-inbox-item-top {
+  display: flex;
+  gap: 8px;
+  color: var(--sy-text-muted);
+  font-size: var(--sy-text-sm);
+  line-height: 16px;
+}
+
+.sy-inbox-item-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-weight: var(--sy-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.sy-inbox-item-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+  color: var(--sy-text-faint);
+  font-size: var(--sy-text-sm);
+}
+
+/* ---- One request ---- */
 .sy-inbox-detail {
   flex: 1;
-  min-width: 0;
+  min-height: 0;
   overflow: auto;
   padding: var(--sy-space-5);
 }
 
-.sy-approval-code {
-  margin: 0;
-  padding: var(--sy-space-3);
-  max-height: 360px;
-  overflow: auto;
-  border: 1px solid var(--sy-border);
-  border-radius: var(--sy-radius-md);
-  background: var(--sy-surface-sunken);
-  font-family: var(--sy-font-mono);
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.sy-inbox-banner {
+.sy-inbox-card {
   display: flex;
-  align-items: center;
-  gap: var(--sy-space-3);
-  padding: var(--sy-space-2) var(--sy-space-4);
-  border-bottom: 1px solid var(--sy-status-waiting);
-  background: var(--sy-status-waiting-bg);
-  color: var(--sy-text);
+  flex-direction: column;
+  gap: 14px;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 16px 18px 18px;
+  border-radius: var(--sy-radius-xl);
+  background: var(--sy-surface);
+  box-shadow: var(--sy-shadow-card);
 }
 
-.sy-inbox-banner svg {
-  color: var(--sy-status-waiting);
+.sy-inbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+/* The button beside it goes below before this gets too narrow to read. */
+.sy-inbox-head-main {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.sy-inbox-said {
+  font-size: var(--sy-text-lg);
+  overflow-wrap: anywhere;
+}
+
+.sy-request {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.sy-request-plan {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.sy-request-diff {
+  padding: 6px 0;
+}
+
+.sy-request-diff > span {
+  display: block;
+  padding: 0 11px;
+}
+
+.sy-request-diff > span[data-kind="add"] {
+  background: var(--sy-diff-add-bg);
+  color: var(--sy-diff-add-text);
+}
+
+.sy-request-diff > span[data-kind="del"] {
+  background: var(--sy-diff-del-bg);
+  color: var(--sy-diff-del-text);
+}
+
+.sy-request-diff > span[data-kind="hunk"] {
+  color: var(--sy-text-faint);
+}
+
+.sy-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sy-space-2);
+}
+
+/* Beside the buttons, or below them where that would squeeze it. */
+.sy-request-always {
+  flex: 1 1 340px;
+}
+
+/* In a workspace it takes the place of the message box. */
+.sy-request-dock {
+  max-width: none;
+  max-height: 46vh;
+  overflow: auto;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border-radius: var(--sy-radius-lg);
+  box-shadow:
+    0 0 0 1px var(--sy-mark-waiting),
+    var(--sy-shadow-card);
+}
+
+.sy-request-dock .sy-code {
+  max-height: 22vh;
+}
+
+.sy-question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sy-question legend {
+  padding: 0 0 9px;
+  font-size: var(--sy-text-lg);
+  font-weight: var(--sy-weight-bold);
+}
+
+.sy-question-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--sy-border);
+}
+
+.sy-question-option:hover {
+  background: var(--sy-surface-hover);
+}
+
+.sy-question-option[data-on="true"] {
+  background: var(--sy-accent-bg);
+  box-shadow: inset 0 0 0 1.5px var(--sy-accent);
+}
+
+.sy-question-option input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: var(--sy-accent);
+}
+
+.sy-question-why {
+  display: block;
+}
+
+.sy-led-up {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sy-space-3);
+  max-width: 760px;
+  margin: var(--sy-space-5) auto 0;
+  padding: 0 18px;
+}
+
+.sy-led-up .sy-timeline {
+  max-width: none;
+  margin: 0;
+}
+
+/* ---- What you answered ---- */
+.sy-approval-history {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sy-space-2) var(--sy-space-5) var(--sy-space-5);
+}
+
+.sy-approval-history ul {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+
+.sy-approval-history li {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+  gap: var(--sy-space-3);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--sy-border-soft);
+}
+
+.sy-approval-more {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--sy-space-4);
+}
+
+.sy-approval-outcome {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
+  gap: 6px;
+  color: var(--sy-text-muted);
+}
+
+.sy-approval-outcome[data-outcome="approved"] {
+  color: var(--sy-status-finished);
+}
+
+.sy-approval-outcome[data-outcome="denied"] {
+  color: var(--sy-status-failed);
 }

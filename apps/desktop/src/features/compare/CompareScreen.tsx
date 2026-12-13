@@ -1,31 +1,33 @@
 // Compare a task's workspaces side by side and pick a winner (spec 0019).
 
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { memo, useEffect, useMemo, useState } from "react";
-import type { Workspace, WorkspaceDiff } from "@switchyard/protocol";
+import type { Workspace } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
-import { formatDuration, plural } from "../../i18n/format.ts";
+import { formatDuration, formatNumber } from "../../i18n/format.ts";
+import { EngineDown } from "../../shell/EngineDown.tsx";
+import { Toolbar } from "../../shell/Toolbar.tsx";
 import { strings } from "../../strings.ts";
-import { Button, EmptyState, Icon, Spinner, StatusBadge, confirm, toast, useCommands } from "../../ui/index.ts";
+import {
+  AgentTile,
+  Button,
+  Changes,
+  EmptyState,
+  Icon,
+  Spinner,
+  StatusBadge,
+  confirm,
+  toast,
+  useCommands,
+} from "../../ui/index.ts";
+import { Elapsed } from "../../ui/time.tsx";
 import { errorText } from "../work/errors.ts";
-import { agentName, putWorkspace, setShowClosed, useWorkStore } from "../work/store.ts";
+import { putWorkspace, setShowClosed, useWorkStore } from "../work/store.ts";
+import { canMerge } from "../workspace/actions.tsx";
+import { competitors } from "./competitors.ts";
 import "./compare.css";
 
 const t = strings.work.compare;
-
-function useNow(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const id = setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
-    return () => {
-      clearInterval(id);
-    };
-  }, [active]);
-  return now;
-}
 
 function lastAgentMessage(events: { kind: string; payload: unknown }[]): string | null {
   for (let i = events.length - 1; i >= 0; i -= 1) {
@@ -39,32 +41,24 @@ function lastAgentMessage(events: { kind: string; payload: unknown }[]): string 
 
 const Column = memo(function Column({
   ws,
+  name,
+  model,
   total,
   onPick,
 }: {
   ws: Workspace;
+  name: string;
+  model: string | null;
   total: number;
   onPick: (ws: Workspace) => void;
 }) {
-  const agents = useWorkStore((s) => s.agents);
-  const [diff, setDiff] = useState<WorkspaceDiff | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const running = ws.status === "running" || ws.status === "starting";
-  const now = useNow(running);
   const stamp = `${ws.status}|${ws.latest_run?.id ?? ""}`;
 
   useEffect(() => {
     let alive = true;
-    if (ws.state === "ready") {
-      engine
-        .call("workspace.diff", { workspace_id: ws.id })
-        .then((d) => {
-          if (alive) setDiff(d);
-        })
-        .catch(() => {});
-    }
     engine
-      .call("event.since", { cursor: 0, workspace_id: ws.id, limit: 500 })
+      .call("event.since", { cursor: 0, before: Number.MAX_SAFE_INTEGER, workspace_id: ws.id, limit: 500 })
       .then((r) => {
         if (alive) setMessage(lastAgentMessage(r.events));
       })
@@ -72,67 +66,55 @@ const Column = memo(function Column({
     return () => {
       alive = false;
     };
-  }, [ws.id, ws.state, stamp]);
+  }, [ws.id, stamp]);
 
   const started = ws.latest_run?.started_at ?? null;
   const ended = ws.latest_run?.ended_at ?? null;
-  const elapsed = started ? (ended ?? now) - started : null;
-  const adds = diff?.files.reduce((n, f) => n + f.additions, 0) ?? 0;
-  const dels = diff?.files.reduce((n, f) => n + f.deletions, 0) ?? 0;
-  const model = typeof ws.agent_options.model === "string" ? ws.agent_options.model : null;
 
   return (
     <section
       className="sy-compare-col"
-      aria-label={`${agentName(agents, ws.agent_id)}${model ? ` ${model}` : ""}`}
+      aria-label={`${name}${model ? ` ${model}` : ""}`}
       data-outcome={ws.outcome ?? undefined}
     >
       <header className="sy-compare-head">
-        <StatusBadge status={ws.status} />
-        {ws.outcome === "winner" && (
-          <span className="sy-status" data-tone="merged">
-            {t.winner}
-          </span>
+        <AgentTile id={ws.agent_id} name={name} />
+        <h2 className="sy-truncate">{name}</h2>
+        {model && <span className="sy-faint sy-truncate">{model}</span>}
+        <span className="sy-spacer" />
+        {ws.outcome === "winner" ? (
+          <StatusBadge status="merged" label={t.winner} />
+        ) : ws.outcome === "not_chosen" ? (
+          <StatusBadge status="discarded" label={t.notChosen} />
+        ) : (
+          <StatusBadge status={ws.status} />
         )}
-        {ws.outcome === "not_chosen" && <span className="sy-status">{t.notChosen}</span>}
       </header>
-      <h2 className="sy-compare-agent">
-        {agentName(agents, ws.agent_id)}
-        {model && <span className="sy-faint"> · {model}</span>}
-      </h2>
-      <dl className="sy-facts">
-        <dt>{t.duration}</dt>
-        <dd>{elapsed === null ? "—" : formatDuration(elapsed)}</dd>
-        <dt>{t.files}</dt>
-        <dd>{diff ? plural(diff.files.length, { one: "# file", other: "# files" }) : "—"}</dd>
-        <dt>{t.lines}</dt>
-        <dd>
-          {diff ? (
-            <>
-              <span className="sy-add">+{adds}</span> <span className="sy-del">−{dels}</span>
-            </>
-          ) : (
-            "—"
-          )}
-        </dd>
+      <dl className="sy-compare-facts">
+        <div>
+          <dt>{t.duration}</dt>
+          <dd>
+            {started === null ? "—" : ended === null ? <Elapsed since={started} /> : formatDuration(ended - started)}
+          </dd>
+        </div>
+        <div>
+          <dt>{t.files}</dt>
+          <dd>{ws.changes ? formatNumber(ws.changes.files) : "—"}</dd>
+        </div>
+        <div>
+          <dt>{t.lines}</dt>
+          <dd>{ws.changes ? <Changes stats={ws.changes} /> : "—"}</dd>
+        </div>
       </dl>
-      {message && <p className="sy-compare-message">{message.length > 600 ? `${message.slice(0, 600)}…` : message}</p>}
-      {ws.error && <p className="sy-ws-card-error">{ws.error}</p>}
-      <div className="sy-row" style={{ flexWrap: "wrap", marginTop: "auto" }}>
-        <Link
-          to="/workspace/$workspaceId"
-          params={{ workspaceId: ws.id }}
-          className="sy-button"
-          data-variant="default"
-          data-size="sm"
-        >
-          <Icon.Diff /> {t.openWorkspace}
-        </Link>
+      {ws.error && <p className="sy-del">{ws.error}</p>}
+      <p className="sy-compare-message">{message ?? ws.detail ?? ""}</p>
+      <div className="sy-compare-actions">
         {ws.state === "ready" && total > 1 && (
           <Button
-            size="sm"
             variant="primary"
             icon={<Icon.Merge />}
+            disabled={!canMerge(ws)}
+            title={canMerge(ws) ? undefined : strings.work.workspace.nothingToMerge}
             onClick={() => {
               onPick(ws);
             }}
@@ -140,15 +122,28 @@ const Column = memo(function Column({
             {t.pickWinner}
           </Button>
         )}
+        {ws.state === "ready" && (
+          <Link
+            to="/workspace/$workspaceId"
+            params={{ workspaceId: ws.id }}
+            search={{ tab: "changes" }}
+            className="sy-button"
+          >
+            {t.viewDiff}
+          </Link>
+        )}
+        <Link to="/workspace/$workspaceId" params={{ workspaceId: ws.id }} className="sy-button" data-variant="ghost">
+          {strings.ui.common.open}
+        </Link>
       </div>
     </section>
   );
 });
 
 export function CompareScreen({ taskId }: { taskId: string }) {
-  const navigate = useNavigate();
   const all = useWorkStore((s) => s.workspaces);
   const agents = useWorkStore((s) => s.agents);
+  const loaded = useWorkStore((s) => s.loaded);
   const list = useMemo(
     () =>
       Object.values(all)
@@ -190,33 +185,41 @@ export function CompareScreen({ taskId }: { taskId: string }) {
   };
 
   const first = list[0];
+  const names = competitors(list, agents);
+  const nameOf = (ws: Workspace) => names.find((n) => n.id === ws.id) ?? { name: "", model: null };
   useCommands(
-    list
-      .filter((w) => w.state === "ready")
-      .map((w) => ({
-        id: `compare.pick.${w.id}`,
-        title: `${t.pickWinner}: ${agentName(agents, w.agent_id)}${typeof w.agent_options.model === "string" ? ` ${w.agent_options.model}` : ""}`,
-        group: "task" as const,
-        run: () => void pick(w),
-      })),
+    list.filter(canMerge).map((w) => ({
+      id: `compare.pick.${w.id}`,
+      title: `${t.pickWinner}: ${[nameOf(w).name, nameOf(w).model].filter(Boolean).join(" ")}`,
+      group: "task" as const,
+      run: () => void pick(w),
+    })),
   );
 
-  if (!first) return <EmptyState title={strings.work.workspace.notFound} />;
+  if (!first) {
+    return (
+      <div className="sy-screen">
+        <Toolbar title={t.title} />
+        {loaded ? <EmptyState icon={<Icon.Board size={28} />} title={t.gone} /> : <EngineDown />}
+      </div>
+    );
+  }
   return (
     <div className="sy-screen">
-      <header className="sy-screen-header">
-        <h1>{first.title}</h1>
-        <span className="sy-faint">{t.heading(list.length)}</span>
+      <Toolbar title={first.title} detail={t.heading(list.length)}>
         {busy && <Spinner />}
-        <span className="sy-spacer" />
-        <Button variant="ghost" onClick={() => void navigate({ to: "/" })}>
-          {strings.ui.shell.board}
-        </Button>
-      </header>
+      </Toolbar>
       <div className="sy-screen-body">
         <div className="sy-compare">
           {list.map((w) => (
-            <Column key={w.id} ws={w} total={list.length} onPick={(x) => void pick(x)} />
+            <Column
+              key={w.id}
+              ws={w}
+              name={nameOf(w).name}
+              model={nameOf(w).model}
+              total={list.length}
+              onPick={(x) => void pick(x)}
+            />
           ))}
         </div>
       </div>

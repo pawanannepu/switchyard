@@ -45,6 +45,7 @@ enum Step {
     Print(String),
     PrintB64(String),
     Status(serde_json::Value),
+    Detail(serde_json::Value),
     Session(serde_json::Value),
     Event(serde_json::Value),
     Approval(Approval),
@@ -82,6 +83,10 @@ struct Approval {
     #[serde(default)]
     detail: serde_json::Value,
     #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    always: Option<String>,
+    #[serde(default)]
     on_approve: Vec<Step>,
     #[serde(default)]
     on_deny: Vec<Step>,
@@ -91,6 +96,12 @@ struct Approval {
 #[derive(Debug, Deserialize)]
 struct Answer {
     decision: String,
+    /// What was picked, for a question.
+    #[serde(default)]
+    answers: Vec<Vec<String>>,
+    /// Allowed from now on.
+    #[serde(default)]
+    always: bool,
 }
 
 /// The `approval` hook's fallback stdout (as in `sy-adapter-fake`), base64.
@@ -302,11 +313,24 @@ fn read_line(input: &Input) -> Result<String, String> {
 /// Ask the engine, then, if it couldn't answer, ask in the terminal.
 /// True means approved.
 fn approval(input: &Input, hooks: &Hooks, a: &Approval) -> Result<bool, String> {
-    let ask = serde_json::json!({ "kind": a.kind, "summary": a.summary, "detail": a.detail });
+    let mut ask = serde_json::json!({ "kind": a.kind, "summary": a.summary, "detail": a.detail });
+    for (key, value) in [("reason", &a.reason), ("always", &a.always)] {
+        if let Some(value) = value {
+            ask[key] = serde_json::json!(value);
+        }
+    }
     let reply = hooks.call_with("approval", &ask, ASK_B64)?;
-    match serde_json::from_slice::<Answer>(&reply).map(|r| r.decision) {
-        Ok(decision) if decision == "approve" => Ok(true),
-        Ok(decision) if decision == "deny" => Ok(false),
+    match serde_json::from_slice::<Answer>(&reply) {
+        Ok(answer) if answer.decision == "approve" => {
+            if !answer.answers.is_empty() {
+                out(format!("answers: {}\r\n", serde_json::json!(answer.answers)).as_bytes())?;
+            }
+            if answer.always {
+                out(b"allowed from now on\r\n")?;
+            }
+            Ok(true)
+        }
+        Ok(answer) if answer.decision == "deny" => Ok(false),
         // "ask", or no usable reply at all: never go ahead unasked.
         _ => {
             out(format!("Allow {}? [y/n] ", a.summary).as_bytes())?;
@@ -433,6 +457,9 @@ fn run_step(input: &Input, hooks: &Hooks, step: &Step) -> Result<Option<i32>, St
             .map_err(|e| format!("print_b64: {e}"))?)?,
         Step::Status(value) => {
             hooks.call("status", value)?;
+        }
+        Step::Detail(value) => {
+            hooks.call("detail", value)?;
         }
         Step::Session(value) => {
             hooks.call("session", value)?;

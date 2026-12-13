@@ -1,4 +1,4 @@
-/* Base element styles on top of the tokens (spec 0006). */
+/* Base element styles on top of the tokens (spec 0006, spec 0033). */
 
 *,
 *::before,
@@ -12,6 +12,12 @@ body,
   height: 100%;
 }
 
+html {
+  overscroll-behavior: none;
+}
+
+/* The app behaves like a Mac app, not a page: controls keep the arrow
+   pointer, and only text you would copy can be selected. */
 body {
   margin: 0;
   background: var(--sy-bg);
@@ -21,6 +27,19 @@ body {
   line-height: var(--sy-leading);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+p,
+dd,
+td,
+pre,
+code,
+.sy-selectable {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 h1,
@@ -30,14 +49,17 @@ h4 {
   margin: 0;
   line-height: var(--sy-leading-tight);
   font-weight: var(--sy-weight-bold);
+  text-wrap: balance;
 }
 
 h1 {
   font-size: var(--sy-text-xl);
+  letter-spacing: -0.01em;
 }
 
 h2 {
   font-size: var(--sy-text-lg);
+  letter-spacing: -0.005em;
 }
 
 h3 {
@@ -46,10 +68,13 @@ h3 {
 
 p {
   margin: 0;
+  text-wrap: pretty;
 }
 
 a {
   color: var(--sy-accent-text);
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 
 code,
@@ -57,7 +82,7 @@ kbd,
 pre,
 samp {
   font-family: var(--sy-font-mono);
-  font-size: 0.95em;
+  font-size: 0.94em;
 }
 
 :focus-visible {
@@ -66,7 +91,7 @@ samp {
 }
 
 ::selection {
-  background: var(--sy-surface-selected);
+  background: var(--sy-selection);
 }
 
 button,
@@ -74,7 +99,20 @@ input,
 select,
 textarea {
   font: inherit;
+  letter-spacing: inherit;
   color: inherit;
+}
+
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Thin scroll bars that belong to the surface they are on. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sy-scrollbar) transparent;
 }
 
 .sy-visually-hidden {
@@ -97,12 +135,29 @@ textarea {
   color: var(--sy-text-faint);
 }
 
+.sy-small {
+  font-size: var(--sy-text-sm);
+}
+
 .sy-mono {
   font-family: var(--sy-font-mono);
+  font-size: 0.94em;
 }
 
 .sy-tabular {
   font-variant-numeric: tabular-nums;
+}
+
+.sy-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.sy-wrap {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .sy-stack {
@@ -119,6 +174,7 @@ textarea {
 
 .sy-spacer {
   flex: 1;
+  min-width: 0;
 }
 
 .sy-scroll {

@@ -185,6 +185,7 @@ const STOP: RunEnd = RunEnd {
     reason: EndReason::UserStop,
     exit_code: None,
     log_bytes: 12,
+    detail: None,
 };
 
 // ---- AC-1: open, pragmas, schema, modes ----
@@ -207,33 +208,33 @@ async fn open_should_set_the_pragmas_and_reach_the_newest_version() {
 }
 
 #[tokio::test]
-async fn spine_tables_should_exist_and_be_strict() {
+async fn spine_tables_should_exist_and_every_table_be_strict() {
     let f = Fixture::new();
     let raw = f.raw();
+    // Not the search index (FTS5), whose tables SQLite makes itself.
     let mut st = raw
-        .prepare("SELECT name, strict FROM pragma_table_list WHERE schema = 'main' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .prepare("SELECT name, strict FROM pragma_table_list WHERE schema = 'main' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'search_index%' ORDER BY name")
         .unwrap();
     let tables: Vec<(String, i64)> = st
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    let names: Vec<&str> = tables.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(
-        names,
-        [
-            "approval",
-            "event",
-            "project",
-            "project_setting",
-            "run",
-            "run_process",
-            "setting",
-            "task",
-            "workspace"
-        ]
-    );
-    assert!(tables.iter().all(|(_, strict)| *strict == 1));
+    for spine in [
+        "approval",
+        "event",
+        "project",
+        "project_setting",
+        "run",
+        "run_process",
+        "setting",
+        "task",
+        "workspace",
+    ] {
+        assert!(tables.iter().any(|(name, _)| name == spine), "{spine}");
+    }
+    let loose: Vec<_> = tables.iter().filter(|(_, strict)| *strict != 1).collect();
+    assert!(loose.is_empty(), "{loose:?}");
 }
 
 #[tokio::test]
@@ -511,6 +512,39 @@ async fn transitions_should_write_the_row_and_one_event_each() {
     assert_eq!(
         (stored.status, stored.end_reason, stored.log_bytes),
         (RunStatus::Stopped, Some(EndReason::UserStop), 12)
+    );
+}
+
+#[tokio::test]
+async fn why_a_run_ended_should_be_kept_and_journaled() {
+    let mut f = Fixture::new();
+    let project = f.project("/repo").await;
+    let (_, w) = f.task(&project, vec![ws("a", "/w/a")]).await.unwrap();
+    let run = f.run(&w[0].id, RunKind::Agent).await.unwrap();
+    f.walk(&run, &[RunStatus::Starting]).await;
+    f.broadcast();
+    let end = RunEnd {
+        reason: EndReason::Exited,
+        exit_code: Some(2),
+        log_bytes: 30,
+        detail: Some("error: unknown option".to_owned()),
+    };
+    f.store
+        .transition_run(
+            Actor::Engine,
+            &run,
+            RunTransition::end(RunStatus::Failed, end),
+        )
+        .await
+        .unwrap();
+
+    let stored = f.store.get_run(&run).await.unwrap();
+    assert_eq!(stored.end_detail.as_deref(), Some("error: unknown option"));
+    let told: Vec<_> = f.broadcast().into_iter().map(|e| e.kind).collect();
+    assert!(
+        matches!(&told[..], [EventKind::RunStatusChanged { end_detail, .. }]
+            if end_detail.as_deref() == Some("error: unknown option")),
+        "{told:?}"
     );
 }
 
@@ -933,7 +967,8 @@ CREATE TABLE run_new (
   exit_code INTEGER, end_reason TEXT, pid INTEGER, pgid INTEGER, pid_started_at INTEGER,
   queued_at INTEGER NOT NULL, started_at INTEGER, ended_at INTEGER,
   log_bytes INTEGER NOT NULL DEFAULT 0 CHECK (log_bytes >= 0),
-  log_state TEXT NOT NULL DEFAULT 'present' CHECK (log_state IN ('present', 'incomplete', 'trimmed', 'deleted'))
+  log_state TEXT NOT NULL DEFAULT 'present' CHECK (log_state IN ('present', 'incomplete', 'trimmed', 'deleted')),
+  end_detail TEXT
 ) STRICT;
 INSERT INTO run_new SELECT * FROM run;
 DROP TABLE run;
@@ -1024,6 +1059,7 @@ async fn ended_run(f: &Fixture, log: &FileRunLog, ws: &WorkspaceId, bytes: u64) 
         reason: EndReason::Exited,
         exit_code: Some(0),
         log_bytes: bytes,
+        detail: None,
     };
     f.store
         .transition_run(

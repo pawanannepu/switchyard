@@ -10,7 +10,7 @@ The Rust side of switchyard outside the app host: the protocol, the client libra
 |---|---|
 | `sy-protocol/src/` | JSON-RPC wire types, method catalog, app error codes; `bin/gen-schema.rs` writes `protocol.schema.json` |
 | `sy-client/src/` | the one data dir and socket path resolver, socket transport, handshake |
-| `sy-adapter-api/src/lib.rs` | the `AgentAdapter` contract (placeholder until feature 4) |
+| `sy-adapter-api/src/contract.rs` | the `AgentAdapter` contract; `retry.rs` and `text.rs` help adapters read a screen and type a message |
 | `sy-core/src/` | domain and orchestration; defines the ports (traits) |
 | `sy-infra/src/` | implements the ports: SQLite, git CLI, PTY, keychain, OS paths, login env |
 | `sy-adapters/<agent>/` | one crate per agent adapter (`claude` first) |
@@ -44,10 +44,12 @@ pnpm boundaries:check                          # enforces the dependency table
 - A slow client must never block a run's producer; stream chunks drop and `run.resync_needed` goes out instead.
 - `dev.*` methods exist only behind the `devtools` feature; `pnpm release:check` fails if a release build answers one.
 - Tests use a file backed secret store, never the real Keychain.
+- What an agent does comes from its hooks or plugin first, and from its screen (`RunDecoder::on_screen`) only for what those don't say. A rule about an agent's wording belongs in its adapter, with the real screen as the test's data.
 - Doc comments on `sy-protocol` types become schema descriptions and TSDoc in the generated TS, so editing one needs `pnpm protocol:gen` too, or `pnpm protocol:check` fails.
 
 ## Related specs
 
 - [0001 Stack & architecture](../docs/specs/0001-stack-architecture/index.md)
+- [0032 Agent activity, screens, approvals](../docs/specs/0032-agent-activity-screens-approvals.md)
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

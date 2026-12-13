@@ -7,6 +7,8 @@
 
 When an agent needs you (it is waiting for input, asks for permission, finishes or fails), the engine marks that workspace as wanting attention and tells every client. The app host turns that into a macOS notification, even with the window closed. Activating the app from the notification opens that workspace. The board shows an attention badge until you look at the workspace. You can mute notifications per project, or turn kinds of them off. Decided in one pass; choices marked **Assumed** are the recommended option.
 
+**Changed by spec 0032**: what an agent waits for raises attention, not `waiting_input` alone. `reason` gains `question` (its switch is `notifications.waiting_input`), `turn_done` (`notifications.finished`) and `agent_error` (`notifications.failed`), and a notification carries the detail (what is asked, or what went wrong). Attention is raised once the phase has lasted 500 ms and clears by itself when its cause is over. It means "new since you looked", and never decides the group a card is in (AC-5 here).
+
 ## Requirements
 
 - **AC-1**: When an agent run enters `waiting_input`, `finished` or `failed`, or an approval is requested on it, the engine sets `workspace.attention_at` (spec 0007's column) and broadcasts `workspace.changed`. Script runs never raise attention.

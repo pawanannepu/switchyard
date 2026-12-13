@@ -18,16 +18,18 @@ pub use error::ErrorCode;
 pub use types::*;
 
 /// The protocol version this build speaks. Majors must match; minors only add things.
-pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 3 };
+pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 5 };
 
-/// Longest accepted line (one message), in bytes, not counting the newline.
+/// Longest line (one message) the engine accepts from a client, in bytes, not
+/// counting the newline.
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
+
+/// Longest line the engine sends a client, in bytes, not counting the
+/// newline. Well over the largest answer: a diff holds up to 4 MiB of patch.
+pub const MAX_ENGINE_LINE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Largest decoded payload accepted by `run.input`, in bytes. Clients split bigger pastes.
 pub const MAX_INPUT_BYTES: usize = 64 * 1024;
-
-/// Most output a `run.attach` replays, in bytes (the per run ring buffer size).
-pub const MAX_REPLAY_BYTES: usize = 2 * 1024 * 1024;
 
 /// Most bytes one `run.log_read` returns (also its default page).
 pub const MAX_LOG_READ_BYTES: usize = 256 * 1024;

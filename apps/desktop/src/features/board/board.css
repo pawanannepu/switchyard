@@ -1,164 +1,304 @@
-/* The board and workspace cards (specs 0007, 0008). */
+/* The board and the live terminals (specs 0007, 0008, 0033). */
 
-.sy-board {
+.sy-board-body {
+  container: board / inline-size;
   display: flex;
   flex-direction: column;
-  gap: var(--sy-space-5);
+  padding-top: 0;
 }
 
-.sy-board-group h2 {
+.sy-board-body > .sy-banner {
+  flex: none;
+  margin-top: var(--sy-space-4);
+}
+
+.sy-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sy-space-5);
+  align-items: start;
+}
+
+.sy-board[data-columns="4"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.sy-board-column {
+  min-width: 0;
+}
+
+.sy-board-column h2 {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: var(--sy-space-2);
-  margin-bottom: var(--sy-space-2);
-  font-size: var(--sy-text-sm);
-  color: var(--sy-text-muted);
+  padding: var(--sy-space-4) 2px 10px;
+  background: linear-gradient(var(--sy-bg) 85%, transparent);
+  font-size: var(--sy-text-md);
 }
 
-.sy-board-grid {
+.sy-board-column ul {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: var(--sy-space-3);
-  list-style: none;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 10px;
   margin: 0;
   padding: 0;
+  list-style: none;
 }
 
+.sy-board-none {
+  padding: 18px 14px;
+  border-radius: var(--sy-radius-lg);
+  box-shadow: inset 0 0 0 1px var(--sy-border-soft);
+  color: var(--sy-text-faint);
+  text-align: center;
+}
+
+/* ---- Card ---- */
 .sy-ws-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  height: 100%;
-  padding: var(--sy-space-3);
-  border: 1px solid var(--sy-border);
+  gap: 7px;
+  padding: 12px 13px 11px;
   border-radius: var(--sy-radius-lg);
   background: var(--sy-surface);
-  color: var(--sy-text);
-  text-decoration: none;
-  transition:
-    border-color var(--sy-dur-fast) var(--sy-ease),
-    box-shadow var(--sy-dur-fast) var(--sy-ease);
+  box-shadow: var(--sy-shadow-card);
+  transition: box-shadow var(--sy-dur-fast) var(--sy-ease);
 }
 
 .sy-ws-card:hover {
-  border-color: var(--sy-border-strong);
+  box-shadow: var(--sy-shadow-lifted);
 }
 
-.sy-ws-card[data-active="true"] {
-  border-color: var(--sy-accent);
-  box-shadow: 0 0 0 1px var(--sy-accent);
-}
-
-.sy-ws-card[data-attention="true"] {
-  border-left: 3px solid var(--sy-status-waiting);
+.sy-ws-card:has(.sy-ws-card-link:focus-visible) {
+  outline: 2px solid var(--sy-focus);
+  outline-offset: 2px;
 }
 
 .sy-ws-card-top {
   display: flex;
   align-items: center;
-  gap: var(--sy-space-2);
-  font-size: var(--sy-text-sm);
+  gap: 7px;
+  min-height: 16px;
 }
 
 .sy-ws-card-title {
-  font-weight: var(--sy-weight-bold);
-  line-height: var(--sy-leading-tight);
+  font-size: 14px;
+  line-height: 1.32;
+  letter-spacing: -0.005em;
+  text-wrap: wrap;
+}
+
+.sy-ws-card-link {
   display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
   overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--sy-text);
+  text-decoration: none;
+  cursor: default;
+  outline: none;
 }
 
-.sy-ws-card-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+/* The whole card opens it; its buttons lie above. */
+.sy-ws-card-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.sy-ws-card-code {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  margin: 1px 0;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--sy-surface-sunken);
   font-size: var(--sy-text-sm);
-}
-
-.sy-ws-card-meta svg {
-  flex: none;
-  color: var(--sy-text-faint);
-}
-
-.sy-ws-card-error {
-  font-size: var(--sy-text-sm);
-  color: var(--sy-status-failed);
+  line-height: 1.45;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.sy-ws-attention {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--sy-status-waiting);
-}
-
-.sy-truncate {
+.sy-ws-card-line {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--sy-text-muted);
+  overflow-wrap: anywhere;
 }
 
-/* ---- Terminals view (spec 0008, AC-4) ---- */
-.sy-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
-  gap: var(--sy-space-3);
+.sy-ws-card-line[data-error="true"] {
+  color: var(--sy-status-failed);
 }
 
-.sy-grid-cell {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--sy-border);
-  border-radius: var(--sy-radius-md);
-  overflow: hidden;
-  background: var(--sy-terminal-bg);
-}
-
-.sy-grid-cell-head {
+.sy-ws-card-progress {
   display: flex;
   align-items: center;
   gap: var(--sy-space-2);
-  padding: var(--sy-space-1) var(--sy-space-2);
-  background: var(--sy-surface);
-  border-bottom: 1px solid var(--sy-border);
+}
+
+.sy-ws-card-progress > .sy-progress {
+  flex: 1;
+}
+
+.sy-ws-card-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 2px;
+}
+
+.sy-ws-card-actions:empty {
+  display: none;
+}
+
+.sy-ws-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin-top: 2px;
+  color: var(--sy-text-faint);
   font-size: var(--sy-text-sm);
 }
 
-.sy-grid-cell-head a {
-  color: var(--sy-text);
-  font-weight: var(--sy-weight-medium);
-}
-
-.sy-grid-cell-term {
-  height: 240px;
-  padding: 2px 0 0 4px;
+.sy-ws-card[data-group="closed"] .sy-ws-card-link {
+  color: var(--sy-text-muted);
 }
 
 /* CI summary (spec 0024): shape differs by state, never color alone. */
 .sy-ci {
-  width: 10px;
-  height: 10px;
+  flex: none;
+  width: 9px;
+  height: 9px;
   border-radius: 2px;
-  background: var(--sy-status-queued);
+  background: var(--sy-mark-neutral);
 }
 
 .sy-ci[data-ci="pass"] {
   border-radius: 50%;
-  background: var(--sy-status-finished);
+  background: var(--sy-mark-finished);
 }
 
 .sy-ci[data-ci="fail"] {
   transform: rotate(45deg);
-  background: var(--sy-status-failed);
+  background: var(--sy-mark-failed);
 }
 
 .sy-ci[data-ci="pending"] {
   border-radius: 50%;
   background: transparent;
-  border: 2px solid var(--sy-status-running);
+  border: 2px solid var(--sy-mark-running);
+}
+
+/* ---- Terminals view (spec 0008, AC-4) ---- */
+.sy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr));
+  gap: 14px;
+  padding: var(--sy-space-5) 0;
+}
+
+.sy-grid-cell {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--sy-radius-lg);
+  background: var(--sy-surface);
+  box-shadow: var(--sy-shadow-card);
+  overflow: hidden;
+}
+
+.sy-grid-cell:focus-within {
+  box-shadow: 0 0 0 2px var(--sy-focus);
+}
+
+.sy-grid-cell-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 6px 0 12px;
+}
+
+.sy-grid-cell-head a {
+  color: var(--sy-text);
+  font-weight: var(--sy-weight-medium);
+  text-decoration: none;
+  cursor: default;
+}
+
+.sy-grid-cell-line {
+  min-width: 0;
+  color: var(--sy-text-faint);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-grid-cell-screen {
+  position: relative;
+  flex: 1 0 270px;
+  padding: 8px 10px;
+  border: none;
+  background: var(--sy-terminal-bg);
+  overflow: hidden;
+}
+
+/* A picture to look at; a click anywhere on it types to the agent. */
+.sy-grid-cell-term {
+  height: 100%;
+  overflow: hidden;
+}
+
+.sy-grid-cell-term .xterm {
+  pointer-events: none;
+}
+
+.sy-grid-cell-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+}
+
+.sy-grid-cell-actions:empty {
+  display: none;
+}
+
+/* What needs you keeps a column of its own; the rest share the other. */
+@container board (max-width: 860px) {
+  .sy-board,
+  .sy-board[data-columns="4"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, auto) 1fr;
+    row-gap: 0;
+  }
+
+  .sy-board-column {
+    grid-column: 2;
+  }
+
+  .sy-board-column[data-group="attention"] {
+    grid-row: 1 / span 3;
+    grid-column: 1;
+  }
+}
+
+@container board (max-width: 520px) {
+  .sy-board,
+  .sy-board[data-columns="4"] {
+    display: block;
+  }
 }

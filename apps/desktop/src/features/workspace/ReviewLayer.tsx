@@ -307,8 +307,8 @@ export function useReview(
           <span className="sy-row" data-hunk-key={key}>
             <Button
               size="sm"
-              variant={isReviewed ? "primary" : "default"}
-              icon={<Icon.Check />}
+              variant={isReviewed ? "default" : "ghost"}
+              icon={<Icon.Check size={14} />}
               onClick={() => {
                 toggleReviewed(key);
               }}
@@ -316,12 +316,18 @@ export function useReview(
             >
               {isReviewed ? t.accepted : t.accept}
             </Button>
-            <Button size="sm" icon={<Icon.Close />} onClick={() => void reject(file, hunk)}>
+            <Button
+              size="sm"
+              variant={picked > 0 ? "danger" : "ghost"}
+              icon={<Icon.Close size={14} />}
+              onClick={() => void reject(file, hunk)}
+            >
               {picked > 0 ? t.rejectLines(picked) : t.reject}
             </Button>
             <Button
               size="sm"
-              icon={<Icon.Comment />}
+              variant="ghost"
+              icon={<Icon.Comment size={14} />}
               onClick={() => {
                 setComposing({
                   path: file.path,
@@ -338,7 +344,8 @@ export function useReview(
             {file.change !== "deleted" && !file.binary && (
               <Button
                 size="sm"
-                icon={<Icon.Editor />}
+                variant="ghost"
+                icon={<Icon.Editor size={14} />}
                 onClick={() => {
                   setEditing({ file, hunk });
                 }}

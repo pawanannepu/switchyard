@@ -18,12 +18,13 @@ mod script;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::de::IgnoredAny;
 use serde_json::json;
 use sy_adapter_api::{
     AdapterError, AgentAdapter, ApprovalRequest, Capabilities, Decision, Detection, ExitInfo,
     ExitOutcome, HookCall, HookOutcome, HookReply, HookResponse, Launch, LaunchFile, LaunchPlan,
     LaunchRequest, LiveStatus, OutputScanner, Probe, ProbeResult, Report, RunDecoder, SignedIn,
-    StatusSource, StopPlan, Verdict,
+    StatusSource, StopPlan, Verdict, WaitReason,
 };
 
 pub use script::{Approval, ApprovalAsk, Event, Status, Step};
@@ -47,6 +48,13 @@ struct Options {
     quiet_after_ms: Option<u32>,
     #[serde(default)]
     waiting_pattern: Option<String>,
+    /// What the engine adds to every task's options. The script decides here.
+    #[serde(default, rename = "approvals")]
+    _approvals: IgnoredAny,
+    #[serde(default, rename = "permission_mode")]
+    _permission_mode: IgnoredAny,
+    #[serde(default, rename = "mcp_servers")]
+    _mcp_servers: IgnoredAny,
 }
 
 /// Launches `sy-fake-agent` from `program`, an absolute path the engine
@@ -166,6 +174,9 @@ fn payload<T: DeserializeOwned>(call: &HookCall) -> Option<T> {
     serde_json::from_slice(&call.stdin).ok()
 }
 
+/// Waiting, with no reason given.
+const UNKNOWN: LiveStatus = LiveStatus::Waiting(WaitReason::Unknown);
+
 /// Reads a fake run: its hooks, and its output when a pattern option is set.
 struct FakeDecoder {
     /// Report `waiting_input` once output has been quiet this long.
@@ -212,7 +223,7 @@ impl RunDecoder for FakeDecoder {
             .as_deref()
             .is_some_and(|pattern| last.contains(pattern));
         self.report(if waiting {
-            LiveStatus::WaitingInput
+            UNKNOWN
         } else {
             LiveStatus::Running
         })
@@ -237,7 +248,9 @@ impl RunDecoder for FakeDecoder {
                 response: HookResponse::Hold(ApprovalRequest {
                     key: format!("a{}", self.asked),
                     summary: ask.summary.clone(),
+                    reason: ask.reason.clone(),
                     detail,
+                    always: ask.always.clone(),
                     raw: serde_json::to_value(&ask).unwrap_or_default(),
                 }),
             };
@@ -247,6 +260,7 @@ impl RunDecoder for FakeDecoder {
                 self.last = Some(status.into());
                 Report::Status(status.into())
             }),
+            "detail" => payload::<String>(call).map(Report::Detail),
             "session" => payload::<String>(call).map(Report::SessionRef),
             "event" => payload::<Event>(call).map(|event| Report::Event(event.into())),
             _ => None,
@@ -259,15 +273,19 @@ impl RunDecoder for FakeDecoder {
 
     fn on_tick(&mut self, now_ms: i64) -> Vec<Report> {
         match self.quiet_after_ms {
-            Some(period) if self.scanner.quiet_since(now_ms, period) => {
-                self.report(LiveStatus::WaitingInput)
-            }
+            Some(period) if self.scanner.quiet_since(now_ms, period) => self.report(UNKNOWN),
             _ => Vec::new(),
         }
     }
 
     fn hold_reply(&mut self, _key: &str, decision: &Decision) -> HookReply {
         let reply = match (decision.verdict, &decision.message) {
+            (Verdict::Approve, _) if !decision.answers.is_empty() => {
+                json!({ "decision": "approve", "answers": decision.answers })
+            }
+            (Verdict::Approve, _) if decision.always => {
+                json!({ "decision": "approve", "always": true })
+            }
             (Verdict::Approve, _) => json!({ "decision": "approve" }),
             (Verdict::Deny, None) => json!({ "decision": "deny" }),
             (Verdict::Deny, Some(message)) => json!({ "decision": "deny", "message": message }),
@@ -278,7 +296,7 @@ impl RunDecoder for FakeDecoder {
         }
     }
 
-    fn input_reply(&mut self, _key: &str, _decision: &Decision) -> Vec<u8> {
+    fn input_reply(&mut self, _key: &str, _decision: &Decision) -> Vec<Vec<u8>> {
         Vec::new()
     }
 
@@ -372,6 +390,17 @@ mod tests {
     }
 
     #[test]
+    fn options_the_engine_adds_to_a_task_should_be_accepted() {
+        let options = json!({
+            "script": [],
+            "approvals": "inbox",
+            "permission_mode": "acceptEdits",
+            "mcp_servers": { "switchyard": { "type": "stdio" } },
+        });
+        assert!(adapter().launch(&request(options)).is_ok());
+    }
+
+    #[test]
     fn exit_zero_should_finish_and_anything_else_should_fail() {
         let mut d = adapter()
             .launch(&request(json!({ "script": [] })))
@@ -454,7 +483,7 @@ mod tests {
         assert_eq!(
             outcomes.map(|o| (o.reports, o.response)),
             [
-                vec![Report::Status(LiveStatus::WaitingInput)],
+                vec![Report::Status(UNKNOWN)],
                 vec![Report::SessionRef("s-1".into())],
                 vec![Report::Event(sy_adapter_api::AgentEvent::CommandRun {
                     argv: vec!["cargo".into(), "test".into()],
@@ -504,7 +533,7 @@ mod tests {
             [
                 running.clone(),
                 Vec::new(),
-                vec![Report::Status(LiveStatus::WaitingInput)],
+                vec![Report::Status(UNKNOWN)],
                 Vec::new(),
                 running,
             ]
@@ -532,7 +561,7 @@ mod tests {
                 [
                     Vec::new(),
                     Vec::new(),
-                    vec![Report::Status(LiveStatus::WaitingInput)],
+                    vec![Report::Status(UNKNOWN)],
                     Vec::new(),
                     vec![Report::Status(LiveStatus::Running)],
                     Vec::new(),
@@ -555,18 +584,12 @@ mod tests {
         let HookResponse::Hold(again) = second.response else {
             panic!("{second:?}")
         };
-        let deny = d.hold_reply(
-            "a1",
-            &Decision {
-                verdict: Verdict::Deny,
-                message: Some("no".into()),
-            },
-        );
+        let deny = d.hold_reply("a1", &Decision::deny(Some("no".into())));
         let approve = d.hold_reply(
             "a1",
             &Decision {
-                verdict: Verdict::Approve,
                 message: Some("ignored".into()),
+                ..Decision::approve()
             },
         );
         assert_eq!(
@@ -642,7 +665,7 @@ mod tests {
     #[test]
     fn the_quiet_period_should_decide_when_waiting_input_comes_on_the_same_clock() {
         let ticks = [10_499, 10_500, 11_999, 12_000];
-        let waiting = vec![Report::Status(LiveStatus::WaitingInput)];
+        let waiting = vec![Report::Status(UNKNOWN)];
         assert_eq!(
             (
                 quiet_ticks(Some(500), &ticks),
@@ -667,7 +690,7 @@ mod tests {
         assert_eq!(
             (hook, same_screen, new_output),
             (
-                vec![Report::Status(LiveStatus::WaitingInput)],
+                vec![Report::Status(UNKNOWN)],
                 Vec::new(),
                 vec![Report::Status(LiveStatus::Running)],
             )

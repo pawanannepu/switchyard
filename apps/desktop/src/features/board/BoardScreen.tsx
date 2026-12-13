@@ -1,37 +1,41 @@
-// The board: every workspace at a glance, grouped by what it needs from you
-// (spec 0007; spec 0008 adds keyboard navigation, attention and the queue).
+// The board (spec 0007, spec 0008, spec 0033): a column for what needs you,
+// one for what is working and one for what waits for your turn. A column keeps
+// its place when it is empty, so you always know where to look.
 
 import { useNavigate } from "@tanstack/react-router";
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { DisplayStatus, Workspace } from "@switchyard/protocol";
+import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { Workspace } from "@switchyard/protocol";
+import { EngineDown } from "../../shell/EngineDown.tsx";
+import { Toolbar } from "../../shell/Toolbar.tsx";
 import { strings } from "../../strings.ts";
-import { Button, EmptyState, Icon, Select, Switch, useCommands } from "../../ui/index.ts";
+import { Button, EmptyState, Icon, IconButton, MenuButton, Segmented, useCommands } from "../../ui/index.ts";
 import { openAddProject, openNewTask } from "../work/dialogs.ts";
+import { GROUPS, groupOf, type Group } from "../work/status.ts";
 import { setShowClosed, useWorkStore } from "../work/store.ts";
 import { InterruptedBanner } from "../workspace/resume.tsx";
 import { TerminalGrid } from "./TerminalGrid.tsx";
 import { WorkspaceCard } from "./WorkspaceCard.tsx";
+import { neighbour, type Direction } from "./neighbour.ts";
+import { useGlide } from "./useGlide.ts";
 import "./board.css";
 
 const t = strings.work.board;
+const g = strings.work.boardGrid;
 
-type Group = keyof typeof t.groups;
+const WAYS: Record<string, Direction> = {
+  ArrowUp: "up",
+  k: "up",
+  ArrowDown: "down",
+  j: "down",
+  ArrowLeft: "left",
+  h: "left",
+  ArrowRight: "right",
+  l: "right",
+};
 
-/** Which board group a workspace sits in. */
-export function groupOf(ws: Workspace): Group {
-  const urgent: DisplayStatus[] = ["waiting_input", "failed", "lost"];
-  const working: DisplayStatus[] = ["queued", "preparing", "starting", "running", "paused"];
-  const closed: DisplayStatus[] = ["merged", "discarded"];
-  if (ws.error) return "attention";
-  if (closed.includes(ws.status)) return "closed";
-  if (urgent.includes(ws.status) || ws.attention_at != null) return "attention";
-  if (working.includes(ws.status)) return "active";
-  return "done";
-}
+type View = "cards" | "terminals";
 
-const ORDER: Group[] = ["attention", "active", "done", "closed"];
-
-export function BoardScreen({ projectId, taskId }: { projectId?: string; taskId?: string }) {
+export function BoardScreen({ projectId }: { projectId?: string }) {
   const navigate = useNavigate();
   const workspaces = useWorkStore((s) => s.workspaces);
   const projects = useWorkStore((s) => s.projects);
@@ -39,185 +43,198 @@ export function BoardScreen({ projectId, taskId }: { projectId?: string; taskId?
   const showClosed = useWorkStore((s) => s.showClosed);
   const loaded = useWorkStore((s) => s.loaded);
   const project = projectId ? projects[projectId] : undefined;
+  const [view, setView] = useState<View>("cards");
+  const [picked, setPicked] = useState<string | null>(null);
+  const board = useRef<HTMLDivElement>(null);
 
-  const groups = useMemo(() => {
-    const list = Object.values(workspaces)
-      .filter((w) => (!projectId || w.project_id === projectId) && (!taskId || w.task_id === taskId))
-      .sort((a, b) => b.created_at - a.created_at);
-    const byGroup = new Map<Group, Workspace[]>(ORDER.map((g) => [g, []]));
-    for (const w of list) byGroup.get(groupOf(w))?.push(w);
-    return ORDER.map((g) => ({ group: g, items: byGroup.get(g) ?? [] })).filter((g) => g.items.length > 0);
-  }, [workspaces, projectId, taskId]);
+  const columns = useMemo(() => {
+    const by = new Map<Group, Workspace[]>(GROUPS.map((group) => [group, []]));
+    for (const w of Object.values(workspaces)) {
+      if (!projectId || w.project_id === projectId) by.get(groupOf(w))?.push(w);
+    }
+    // Whoever waits longest comes first; the rest, newest first.
+    const since = (w: Workspace) => w.status_since ?? w.created_at;
+    by.get("attention")?.sort((a, b) => since(a) - since(b));
+    by.get("active")?.sort((a, b) => b.created_at - a.created_at);
+    by.get("done")?.sort((a, b) => since(b) - since(a));
+    by.get("closed")?.sort((a, b) => b.created_at - a.created_at);
+    return GROUPS.filter((group) => showClosed || group !== "closed").map((group) => ({
+      group,
+      ids: (by.get(group) ?? []).map((w) => w.id),
+    }));
+  }, [workspaces, projectId, showClosed]);
 
-  // One flat order for keyboard navigation across groups.
-  const flat = useMemo(() => groups.flatMap((g) => g.items.map((w) => w.id)), [groups]);
-  const [active, setActive] = useState(0);
-  const [view, setView] = useState<"cards" | "terminals">("cards");
-  const current = Math.min(active, Math.max(0, flat.length - 1));
-  const gridRef = useRef<HTMLDivElement>(null);
-
-  const focusIndex = (i: number) => {
-    setActive(i);
-    const el = gridRef.current?.querySelectorAll<HTMLElement>(".sy-ws-card")[i];
-    el?.focus();
-  };
+  const all = useMemo(() => columns.flatMap((c) => c.ids), [columns]);
+  const current = picked !== null && all.includes(picked) ? picked : all[0];
+  useGlide(board, all.join(" "));
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (flat.length === 0) return;
-    const cols = (() => {
-      const first = gridRef.current?.querySelector<HTMLElement>(".sy-board-grid");
-      if (!first) return 1;
-      return getComputedStyle(first).gridTemplateColumns.split(" ").length;
-    })();
-    let next: number | null = null;
-    if (e.key === "ArrowRight" || e.key === "l") next = Math.min(flat.length - 1, current + 1);
-    else if (e.key === "ArrowLeft" || e.key === "h") next = Math.max(0, current - 1);
-    else if (e.key === "ArrowDown" || e.key === "j") next = Math.min(flat.length - 1, current + cols);
-    else if (e.key === "ArrowUp" || e.key === "k") next = Math.max(0, current - cols);
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = flat.length - 1;
-    if (next === null) return;
+    const way = WAYS[e.key];
+    if (e.metaKey || e.ctrlKey || e.altKey || !(e.target instanceof HTMLElement)) return;
+    // Only from a card itself: in its buttons, the keys are theirs.
+    if (!way || !e.target.classList.contains("sy-ws-card-link")) return;
+    const links = [...e.currentTarget.querySelectorAll<HTMLElement>(".sy-ws-card-link")];
+    const places = links.map((link) => {
+      const { left, top } = (link.closest(".sy-ws-card") ?? link).getBoundingClientRect();
+      return { left, top };
+    });
+    const to = neighbour(places, links.indexOf(e.target), way);
     e.preventDefault();
-    focusIndex(next);
+    if (to !== null) links[to]?.focus();
   };
+  const onFocus = useCallback((id: string) => {
+    setPicked(id);
+  }, []);
 
+  const start = () => {
+    openNewTask(projectId ?? null);
+  };
   useCommands([
-    {
-      id: "board.new-task",
-      title: project ? strings.work.projects.newTaskIn(project.name) : strings.work.task.new,
-      group: "task",
-      shortcut: "mod+n",
-      whileTyping: true,
-      run: () => {
-        openNewTask(projectId ?? null);
-      },
-    },
+    ...(project
+      ? [
+          {
+            id: "board.new-task",
+            icon: <Icon.Plus />,
+            title: strings.work.projects.newTaskIn(project.name),
+            group: "task" as const,
+            shortcut: "mod+n",
+            whileTyping: true,
+            run: start,
+          },
+        ]
+      : []),
     {
       id: "board.view-terminals",
-      title: `${strings.work.boardGrid.view}: ${strings.work.boardGrid.terminals}`,
+      icon: view === "cards" ? <Icon.Terminal /> : <Icon.Cards />,
+      title: `${g.view}: ${view === "cards" ? g.terminals : g.cards}`,
+      menuTitle: view === "cards" ? strings.ui.menuBar.showTerminals : strings.ui.menuBar.showCards,
       group: "view",
+      shortcut: "mod+shift+v",
       run: () => {
         setView((v) => (v === "cards" ? "terminals" : "cards"));
       },
     },
     {
       id: "board.toggle-closed",
+      icon: <Icon.Eye />,
       title: t.showClosed,
       group: "view",
       run: () => void setShowClosed(!useWorkStore.getState().showClosed),
     },
-    ...flat.slice(0, 9).map((id, i) => ({
+    ...all.slice(0, 9).map((id, i) => ({
       id: `board.open-${String(i + 1)}`,
       title: workspaces[id]?.title ?? id,
-      group: "workspace" as const,
+      group: "open" as const,
       shortcut: `mod+${String(i + 1)}`,
-      keywords: workspaces[id]?.branch ?? "",
+      // Listed already, from anywhere; here it only has a key.
+      hidden: true,
       run: () => void navigate({ to: "/workspace/$workspaceId", params: { workspaceId: id } }),
     })),
   ]);
 
-  const title = project ? project.name : t.title;
+  const summary = columns
+    .filter((c) => c.ids.length > 0)
+    .map((c) => t.summary[c.group](c.ids.length))
+    .join(" · ");
+
+  const body = () => {
+    if (!loaded) return <EngineDown />;
+    if (order.length === 0) {
+      return (
+        <EmptyState
+          icon={<Icon.Folder size={28} />}
+          title={t.first}
+          body={strings.work.projects.none}
+          action={
+            <Button variant="primary" size="lg" onClick={openAddProject}>
+              {strings.work.projects.add}
+            </Button>
+          }
+        />
+      );
+    }
+    if (all.length === 0) {
+      return (
+        <EmptyState
+          icon={<Icon.Board size={28} />}
+          title={t.empty}
+          body={t.emptyBody}
+          action={
+            <Button variant="primary" size="lg" icon={<Icon.Plus />} onClick={start}>
+              {strings.work.task.new}
+            </Button>
+          }
+        />
+      );
+    }
+    if (view === "terminals") {
+      return <TerminalGrid workspaces={all.flatMap((id) => workspaces[id] ?? [])} />;
+    }
+    return (
+      // The cards take the focus; this only moves it between them.
+      <div className="sy-board" ref={board} role="presentation" onKeyDown={onKeyDown} data-columns={columns.length}>
+        {columns.map(({ group, ids }) => (
+          <section key={group} className="sy-board-column" data-group={group} aria-labelledby={`board-${group}`}>
+            <h2 id={`board-${group}`}>
+              {t.groups[group]}
+              <span className="sy-badge" data-tone={group === "attention" && ids.length > 0 ? "waiting" : undefined}>
+                {ids.length}
+              </span>
+            </h2>
+            {ids.length === 0 ? (
+              <p className="sy-board-none">{t.nothing[group]}</p>
+            ) : (
+              <ul>
+                {ids.map((id) => (
+                  <li key={id}>
+                    <WorkspaceCard id={id} active={id === current} showProject={!projectId} onFocus={onFocus} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ))}
+      </div>
+    );
+  };
 
   return (
     <div className="sy-screen">
-      <header className="sy-screen-header">
-        <h1>{title}</h1>
-        <span className="sy-faint">{t.count(flat.length)}</span>
-        <span className="sy-spacer" />
-        {!projectId && order.length > 1 && (
-          <div style={{ width: 200 }}>
-            <Select
-              label={t.filterProject}
-              hideLabel
-              value=""
-              options={[
-                { value: "", label: t.allProjects },
-                ...order.map((id) => ({ value: id, label: projects[id]?.name ?? id })),
-              ]}
-              onChange={(e) => {
-                if (e.target.value) void navigate({ to: "/project/$projectId", params: { projectId: e.target.value } });
-              }}
-            />
-          </div>
-        )}
-        <div style={{ width: 130 }}>
-          <Select
-            label={strings.work.boardGrid.view}
-            hideLabel
-            value={view}
-            options={[
-              { value: "cards", label: strings.work.boardGrid.cards },
-              { value: "terminals", label: strings.work.boardGrid.terminals },
-            ]}
-            onChange={(e) => {
-              setView(e.target.value === "terminals" ? "terminals" : "cards");
-            }}
+      <Toolbar title={project?.name ?? t.title} detail={loaded && summary ? summary : undefined}>
+        {project && (
+          <IconButton
+            label={strings.work.projectSettings.open}
+            icon={<Icon.Settings />}
+            onClick={() => void navigate({ to: "/project/$projectId/settings", params: { projectId: project.id } })}
           />
-        </div>
-        <Switch label={t.showClosed} checked={showClosed} onChange={(v) => void setShowClosed(v)} />
-        <Button
-          variant="primary"
-          icon={<Icon.Plus />}
-          onClick={() => {
-            openNewTask(projectId ?? null);
-          }}
-        >
+        )}
+        <MenuButton
+          label={t.options}
+          items={[
+            {
+              id: "closed",
+              label: t.showClosed,
+              checked: showClosed,
+              onSelect: () => void setShowClosed(!showClosed),
+            },
+          ]}
+        />
+        <Segmented
+          label={g.view}
+          selected={view}
+          onSelect={setView}
+          segments={[
+            { id: "cards", label: g.cards, icon: <Icon.Cards size={14} /> },
+            { id: "terminals", label: g.terminals, icon: <Icon.Terminal size={14} /> },
+          ]}
+        />
+        <Button variant="primary" icon={<Icon.Plus />} title={`${strings.work.task.new} (⌘N)`} onClick={start}>
           {strings.work.task.new}
         </Button>
-      </header>
-      <div className="sy-screen-body">
+      </Toolbar>
+      <div className="sy-screen-body sy-board-body">
         <InterruptedBanner />
-        {view === "terminals" ? (
-          <TerminalGrid workspaces={groups.flatMap((g) => g.items)} />
-        ) : loaded && flat.length === 0 ? (
-          <EmptyState
-            icon={<Icon.Board size={28} />}
-            title={order.length === 0 ? strings.ui.shell.noProjects : t.empty}
-            body={order.length === 0 ? strings.work.projects.none : t.emptyBody}
-            action={
-              order.length === 0 ? (
-                <Button variant="primary" onClick={openAddProject}>
-                  {strings.work.projects.add}
-                </Button>
-              ) : (
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    openNewTask(projectId ?? null);
-                  }}
-                >
-                  {strings.work.task.new}
-                </Button>
-              )
-            }
-          />
-        ) : (
-          <div className="sy-board" ref={gridRef} role="presentation" onKeyDown={onKeyDown}>
-            {groups.map(({ group, items }) => (
-              <section key={group} className="sy-board-group" aria-labelledby={`board-${group}`}>
-                <h2 id={`board-${group}`}>
-                  {t.groups[group]} <span className="sy-faint">{items.length}</span>
-                </h2>
-                <ul className="sy-board-grid">
-                  {items.map((w) => {
-                    const index = flat.indexOf(w.id);
-                    return (
-                      <li key={w.id}>
-                        <WorkspaceCard
-                          id={w.id}
-                          active={index === current}
-                          onFocus={() => {
-                            setActive(index);
-                          }}
-                        />
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ))}
-          </div>
-        )}
+        {body()}
       </div>
     </div>
   );

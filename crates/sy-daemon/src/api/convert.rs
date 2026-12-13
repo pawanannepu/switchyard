@@ -4,6 +4,7 @@ use sy_core::app_store::BoardRow;
 use sy_core::git;
 use sy_core::model::{DisplayStatus, Project, Run, Task, WorkspaceState, workspace_display_status};
 
+use crate::engine::Engine;
 use crate::wire;
 
 pub fn project(p: &Project) -> sy_protocol::Project {
@@ -58,7 +59,12 @@ pub fn run(r: &Run) -> sy_protocol::RunSummary {
 pub fn display(status: DisplayStatus) -> sy_protocol::DisplayStatus {
     use sy_protocol::DisplayStatus as D;
     match status {
+        DisplayStatus::NeedsApproval => D::NeedsApproval,
+        DisplayStatus::NeedsAnswer => D::NeedsAnswer,
+        DisplayStatus::AgentError => D::AgentError,
         DisplayStatus::WaitingInput => D::WaitingInput,
+        DisplayStatus::TurnDone => D::TurnDone,
+        DisplayStatus::Paused => D::Paused,
         DisplayStatus::Failed => D::Failed,
         DisplayStatus::Running => D::Running,
         DisplayStatus::Starting => D::Starting,
@@ -73,20 +79,34 @@ pub fn display(status: DisplayStatus) -> sy_protocol::DisplayStatus {
     }
 }
 
-pub fn workspace(row: &BoardRow) -> sy_protocol::Workspace {
+/// A failed preparation never got a worktree: there is nothing to do about it
+/// but know it, so it needs you only until you looked.
+fn preparation_failed(row: &BoardRow) -> bool {
+    row.error.is_some() && row.workspace.state == WorkspaceState::Discarded
+}
+
+pub fn workspace(engine: &Engine, row: &BoardRow) -> sy_protocol::Workspace {
     let w = &row.workspace;
-    let runs: Vec<Run> = row.latest_agent_run.iter().cloned().collect();
-    let paused = row
-        .latest_agent_run
-        .as_ref()
-        .is_some_and(|r| r.status.is_live() && crate::pause::is_paused(&r.id));
-    let status = if paused {
-        sy_protocol::DisplayStatus::Paused
-    } else if row.error.is_some() && w.state == WorkspaceState::Discarded {
-        sy_protocol::DisplayStatus::Failed
+    let latest = row.latest_agent_run.as_ref();
+    let activity = latest
+        .filter(|r| r.status.is_live())
+        .and_then(|r| engine.agents.activity(&r.id));
+    let status = if preparation_failed(row) {
+        DisplayStatus::Failed
     } else {
-        display(workspace_display_status(w.state, &runs))
+        workspace_display_status(
+            w.state,
+            latest.map_or(&[], std::slice::from_ref),
+            activity.as_ref(),
+        )
     };
+    let needs_you = status.needs_you() && (!preparation_failed(row) || row.attention_at.is_some());
+    let detail = match &activity {
+        Some(a) => a.detail.clone(),
+        None => latest.and_then(end_detail),
+    };
+    let changes = engine.changes.get(&w.id);
+    let progress = activity.as_ref().and_then(|a| a.progress.as_ref());
     sy_protocol::Workspace {
         id: sy_protocol::WorkspaceId(w.id.to_string()),
         task_id: sy_protocol::TaskId(w.task_id.to_string()),
@@ -101,7 +121,24 @@ pub fn workspace(row: &BoardRow) -> sy_protocol::Workspace {
         outcome: w.outcome.map(wire::outcome),
         merged_commit: w.merged_commit.clone(),
         error: row.error.clone(),
-        status,
+        status: display(status),
+        needs_you,
+        detail,
+        status_since: activity
+            .as_ref()
+            .map(|a| a.since)
+            .or(latest.and_then(|r| r.ended_at)),
+        pending_approvals: activity.as_ref().map_or(0, |a| a.pending),
+        progress: progress.map(|p| sy_protocol::TaskProgress {
+            done: p.done,
+            total: p.total,
+            current: p.current.clone(),
+        }),
+        changes: changes.map(|c| sy_protocol::ChangeStats {
+            files: c.files,
+            additions: c.additions,
+            deletions: c.deletions,
+        }),
         latest_run: row.latest_agent_run.as_ref().map(run),
         live_run_id: row.live_run_id.as_ref().map(wire::run_id),
         siblings: row.siblings,
@@ -114,6 +151,25 @@ pub fn workspace(row: &BoardRow) -> sy_protocol::Workspace {
         created_at: w.created_at,
         closed_at: w.closed_at,
     }
+}
+
+/// Why an agent's last run ended, when that isn't plain from its status.
+fn end_detail(run: &Run) -> Option<String> {
+    use sy_core::model::{EndReason, RunStatus};
+    if run.status != RunStatus::Failed {
+        return None;
+    }
+    let why = run.end_detail.as_deref();
+    Some(match (run.end_reason, why, run.exit_code) {
+        (Some(EndReason::SpawnFailed), Some(why), _) => format!("Could not start: {why}"),
+        (Some(EndReason::SpawnFailed), None, _) => "The agent could not be started".to_owned(),
+        (Some(EndReason::LimitExceeded), Some(why), _) => format!("Stopped by a limit: {why}"),
+        (Some(EndReason::LimitExceeded), None, _) => "Stopped by a run limit".to_owned(),
+        (Some(EndReason::SupervisorError), ..) => "switchyard lost track of the agent".to_owned(),
+        (_, Some(why), _) => why.to_owned(),
+        (_, None, Some(code)) => format!("The agent exited with code {code}"),
+        (_, None, None) => "The agent was ended by a signal".to_owned(),
+    })
 }
 
 fn change(c: git::DiffChange) -> sy_protocol::DiffChange {
@@ -174,5 +230,75 @@ pub fn diff(d: &git::WorkspaceDiff) -> sy_protocol::WorkspaceDiff {
         commits_ahead: d.commits_ahead,
         files: d.files.iter().map(diff_file).collect(),
         truncated: d.truncated,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sy_core::ids::{RunId, WorkspaceId};
+    use sy_core::model::{EndReason, LogState, Run, RunKind, RunStatus};
+
+    use super::end_detail;
+
+    fn ended(reason: EndReason, code: Option<i32>, detail: Option<&str>) -> Run {
+        Run {
+            id: RunId::new(),
+            workspace_id: WorkspaceId::new(),
+            kind: RunKind::Agent,
+            input: None,
+            resumes_run_id: None,
+            agent_session_ref: None,
+            status: RunStatus::Failed,
+            exit_code: code,
+            end_reason: Some(reason),
+            end_detail: detail.map(str::to_owned),
+            pid: None,
+            pgid: None,
+            pid_started_at: None,
+            queued_at: 1,
+            started_at: None,
+            ended_at: Some(2),
+            log_bytes: 0,
+            log_state: LogState::Present,
+        }
+    }
+
+    #[test]
+    fn a_failed_agent_should_say_why_as_far_as_it_is_known() {
+        for (run, says) in [
+            (
+                ended(EndReason::SpawnFailed, None, Some("no such program")),
+                "Could not start: no such program",
+            ),
+            (
+                ended(EndReason::SpawnFailed, None, None),
+                "The agent could not be started",
+            ),
+            (
+                ended(EndReason::LimitExceeded, None, Some("No output for 30 min")),
+                "Stopped by a limit: No output for 30 min",
+            ),
+            (
+                ended(EndReason::Exited, Some(2), Some("error: unknown option")),
+                "error: unknown option",
+            ),
+            (
+                ended(EndReason::Exited, Some(2), None),
+                "The agent exited with code 2",
+            ),
+            (
+                ended(EndReason::Exited, None, None),
+                "The agent was ended by a signal",
+            ),
+        ] {
+            assert_eq!(end_detail(&run).as_deref(), Some(says));
+        }
+    }
+
+    #[test]
+    fn an_agent_that_did_not_fail_should_need_no_reason() {
+        let mut run = ended(EndReason::Exited, Some(0), None);
+        run.status = RunStatus::Finished;
+        assert_eq!(end_detail(&run), None);
     }
 }

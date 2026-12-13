@@ -3,6 +3,7 @@
 
 pub mod agentctl;
 pub mod agents;
+mod approvals;
 pub mod attention;
 mod convert;
 mod handoff;
@@ -23,16 +24,11 @@ use sy_core::tasks::{Stores, TaskError, TaskNotice};
 use sy_protocol::{ErrorCode, RpcError, methods, notification_line};
 use tokio::sync::mpsc;
 
-use crate::dispatch::{ConnectionCtx, store_error};
+use crate::dispatch::store_error;
 use crate::engine::Engine;
 
 /// Answer one product method, or `MethodNotFound`.
-pub async fn route(
-    engine: &Arc<Engine>,
-    _ctx: &mut ConnectionCtx,
-    method: &str,
-    raw: Value,
-) -> Result<Value, RpcError> {
+pub async fn route(engine: &Arc<Engine>, method: &str, raw: Value) -> Result<Value, RpcError> {
     match method {
         methods::SETTING_GET => settings::get(engine, raw).await,
         methods::SETTING_SET => settings::set(engine, raw).await,
@@ -49,6 +45,8 @@ pub async fn route(
         methods::WORKSPACE_DISCARD => workspaces::discard(engine, raw).await,
         methods::WORKSPACE_FOLLOW_UP => workspaces::follow_up(engine, raw).await,
         methods::WORKSPACE_MARK_SEEN => workspaces::mark_seen(engine, raw).await,
+        methods::WORKSPACE_INTERRUPT => workspaces::interrupt(engine, raw).await,
+        methods::APPROVAL_HISTORY => approvals::history(engine, raw).await,
         methods::PROJECT_SETTINGS => projects::settings(engine, raw).await,
         methods::WORKSPACE_HUNK => review::hunk(engine, raw).await,
         methods::WORKSPACE_FILE_READ => review::file_read(engine, raw).await,
@@ -167,11 +165,6 @@ fn queue_list() -> Result<Value, RpcError> {
 /// features that follow it.
 pub fn observe(engine: &Arc<Engine>, kind: &sy_core::model::EventKind) {
     attention::observe_event(engine, kind);
-    if let sy_core::model::EventKind::RunStatusChanged { run_id, status, .. } = kind
-        && status.is_terminal()
-    {
-        crate::pause::forget(run_id);
-    }
     if let sy_core::model::EventKind::RunStatusChanged { status, .. } = kind
         && *status != sy_core::model::RunStatus::Starting
         && *status != sy_core::model::RunStatus::Running
@@ -241,7 +234,24 @@ pub(crate) fn task_error(err: TaskError) -> RpcError {
 pub fn spawn_task_notices(engine: &Arc<Engine>, mut rx: mpsc::UnboundedReceiver<TaskNotice>) {
     let weak = Arc::downgrade(engine);
     tokio::spawn(async move {
-        while let Some(notice) = rx.recv().await {
+        let mut waiting = std::collections::VecDeque::new();
+        loop {
+            // A busy agent can change many times in one go: each workspace
+            // is sent once, as it is now.
+            if waiting.is_empty() {
+                let Some(first) = rx.recv().await else {
+                    return;
+                };
+                waiting.push_back(first);
+            }
+            while let Ok(next) = rx.try_recv() {
+                if !waiting.contains(&next) {
+                    waiting.push_back(next);
+                }
+            }
+            let Some(notice) = waiting.pop_front() else {
+                continue;
+            };
             let Some(engine) = weak.upgrade() else {
                 return;
             };
@@ -253,7 +263,7 @@ pub fn spawn_task_notices(engine: &Arc<Engine>, mut rx: mpsc::UnboundedReceiver<
                     Ok(row) => engine.broadcast(&notification_line(
                         methods::WORKSPACE_CHANGED,
                         &sy_protocol::WorkspaceResult {
-                            workspace: convert::workspace(&row),
+                            workspace: convert::workspace(&engine, &row),
                         },
                     )),
                     Err(err) => {

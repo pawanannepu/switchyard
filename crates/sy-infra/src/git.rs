@@ -16,8 +16,8 @@ use std::time::Duration;
 use sy_adapter_api::ProbeOutcome;
 use sy_core::agents::ports::LoginEnv;
 use sy_core::git::{
-    Advance, FirstCommit, Git, GitError, GitErrorKind, MergeTree, READ_ONLY_COMMANDS, RepoInfo,
-    Uncommitted, is_safe_branch,
+    Advance, DiffStat, FirstCommit, Git, GitError, GitErrorKind, MergeTree, READ_ONLY_COMMANDS,
+    RepoInfo, Uncommitted, is_safe_branch,
 };
 
 use crate::agents::FALLBACK_PATH;
@@ -151,6 +151,18 @@ impl GitCli {
         timeout: Duration,
         cap: usize,
     ) -> Result<Output, GitError> {
+        self.run_with(dir, args, None, timeout, cap)
+    }
+
+    /// One git call, maybe on another index than the work tree's own.
+    fn run_with(
+        &self,
+        dir: &str,
+        args: &[&str],
+        index: Option<&Path>,
+        timeout: Duration,
+        cap: usize,
+    ) -> Result<Output, GitError> {
         let (program, env) = self.env();
         self.check_shim(&program)?;
         let mut cmd = Command::new(&program);
@@ -168,6 +180,9 @@ impl GitCli {
             .current_dir(if Path::new(dir).is_dir() { dir } else { "/" })
             .env_clear()
             .envs(env);
+        if let Some(index) = index {
+            cmd.env("GIT_INDEX_FILE", index);
+        }
         let out = run_capped(cmd, timeout, cap);
         match out.outcome {
             ProbeOutcome::Exited(exit) => Ok(Output {
@@ -421,6 +436,26 @@ impl GitCli {
             .map(str::to_owned)
             .collect())
     }
+}
+
+/// Untracked files whose lines are counted; more only count as files.
+const STAT_FILES: usize = 500;
+/// Largest untracked file whose lines are counted, in bytes.
+const STAT_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Lines in a small text file; 0 for anything else.
+fn count_lines(file: &Path) -> u32 {
+    let small =
+        std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file() && m.len() <= STAT_FILE_BYTES);
+    let Some(bytes) = small.then(|| std::fs::read(file).ok()).flatten() else {
+        return 0;
+    };
+    if bytes.contains(&0) {
+        return 0;
+    }
+    let ends = bytes.iter().filter(|b| **b == b'\n').count();
+    let last = usize::from(bytes.last().is_some_and(|b| *b != b'\n'));
+    u32::try_from(ends + last).unwrap_or(u32::MAX)
 }
 
 fn not_a_repo(message: impl Into<String>) -> GitError {
@@ -806,6 +841,37 @@ impl Git for GitCli {
         Ok((text, cut))
     }
 
+    fn diff_stat(&self, worktree: &str, base: &str) -> Result<DiffStat, GitError> {
+        let tracked = self.must(
+            worktree,
+            &[
+                "diff",
+                "--numstat",
+                "--no-ext-diff",
+                "--no-textconv",
+                "-M",
+                base,
+                "--",
+            ],
+        )?;
+        let mut stat = DiffStat::default();
+        for line in tracked.lines() {
+            // A binary file counts as `-` lines.
+            let mut fields = line.split('\t').map(|n| n.parse::<u32>().unwrap_or(0));
+            stat.files += 1;
+            stat.additions = stat.additions.saturating_add(fields.next().unwrap_or(0));
+            stat.deletions = stat.deletions.saturating_add(fields.next().unwrap_or(0));
+        }
+        for (i, path) in self.untracked(worktree)?.iter().enumerate() {
+            stat.files += 1;
+            if i < STAT_FILES {
+                let lines = count_lines(&Path::new(worktree).join(path));
+                stat.additions = stat.additions.saturating_add(lines);
+            }
+        }
+        Ok(stat)
+    }
+
     fn untracked(&self, worktree: &str) -> Result<Vec<String>, GitError> {
         let text = self.must(
             worktree,
@@ -874,8 +940,34 @@ impl Git for GitCli {
         Ok(true)
     }
 
-    fn merge_tree(&self, repo: &str, base: &str, branch: &str) -> Result<MergeTree, GitError> {
-        self.merge_revs(repo, base, &format!("refs/heads/{branch}"))
+    fn snapshot(&self, worktree: &str) -> Result<String, GitError> {
+        let dir = TempDir::new()?;
+        let index = dir.0.join("index");
+        // Starting from the work tree's own index, files it knows to be
+        // unchanged are not read again.
+        match std::fs::copy(self.git_path(worktree, "index")?, &index) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(GitError::failed(format!("could not read git's index: {e}")));
+            }
+        }
+        let on_copy = |args: &[&str]| {
+            let out = self.run_with(worktree, args, Some(&index), TIMEOUT, OUTPUT_CAP)?;
+            if out.ok() {
+                Ok(out.line())
+            } else {
+                Err(GitError::failed(out.message()))
+            }
+        };
+        on_copy(&["add", "-A"])?;
+        let tree = on_copy(&["write-tree"])?;
+        let head = self.head(worktree)?;
+        self.commit_tree(worktree, &tree, &[head], "switchyard: work in progress")
+    }
+
+    fn merge_tree(&self, repo: &str, base: &str, theirs: &str) -> Result<MergeTree, GitError> {
+        self.merge_revs(repo, base, theirs)
     }
 
     fn commit_tree(
@@ -955,19 +1047,10 @@ impl Git for GitCli {
         if plain.ok() {
             return Ok(Advance::Done);
         }
-        let paths = self.untracked_in_the_way(checkout, from, to)?;
-        if !paths.is_empty() {
-            return Ok(Advance::Blocked { paths });
-        }
-        // `stash create` only writes a commit object: the stash list, index
-        // and files stay as they are. It prints nothing when nothing is dirty.
-        let local = self.must(checkout, &["stash", "create"])?.trim().to_owned();
-        if local.is_empty() {
-            return Err(GitError::failed(plain.message()));
-        }
         // Try the combination in memory first, so an autostash that would
         // leave conflict markers in the user's files is never started.
-        if let MergeTree::Conflicts { paths } = self.merge_revs(checkout, to, &local)? {
+        let paths = self.advance_blockers(checkout, from, to)?;
+        if !paths.is_empty() {
             return Ok(Advance::Blocked { paths });
         }
         let out = self.fast_forward(checkout, to, "--autostash")?;
@@ -975,6 +1058,28 @@ impl Git for GitCli {
             Ok(Advance::Done)
         } else {
             Err(GitError::failed(out.message()))
+        }
+    }
+
+    fn advance_blockers(
+        &self,
+        checkout: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<String>, GitError> {
+        let paths = self.untracked_in_the_way(checkout, from, to)?;
+        if !paths.is_empty() {
+            return Ok(paths);
+        }
+        // `stash create` only writes a commit object: the stash list, index
+        // and files stay as they are. It prints nothing when nothing is dirty.
+        let local = self.must(checkout, &["stash", "create"])?.trim().to_owned();
+        if local.is_empty() {
+            return Ok(Vec::new());
+        }
+        match self.merge_revs(checkout, to, &local)? {
+            MergeTree::Clean { .. } => Ok(Vec::new()),
+            MergeTree::Conflicts { paths } => Ok(paths),
         }
     }
 

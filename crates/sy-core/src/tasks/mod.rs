@@ -25,7 +25,7 @@ use crate::model::{
     Task, Workspace, WorkspaceChange, WorkspaceState,
 };
 use crate::ports::{Clock, ListQuery, RunFilter, Store, StoreError};
-use crate::runs::RunControl;
+use crate::turns::{Turn, Turns};
 
 /// Most agents one task starts.
 pub const MAX_AGENTS: usize = 8;
@@ -37,11 +37,15 @@ pub const MAX_TITLE_CHARS: usize = 80;
 pub const MAX_DIFF_BYTES: usize = 4 * 1024 * 1024;
 /// Files a diff returns at most.
 pub const MAX_DIFF_FILES: usize = 2000;
-/// The terminal size a task's agent starts with (the UI resizes on attach).
+/// The terminal size a run starts in when nobody looked at a terminal yet.
 pub const DEFAULT_SIZE: PtySize = PtySize {
     cols: 120,
     rows: 36,
 };
+/// The terminal size a new run starts in: the one you look at terminals in.
+pub fn start_size(agents: &AgentRuns) -> PtySize {
+    agents.hub().viewed_size().unwrap_or(DEFAULT_SIZE)
+}
 /// The project setting holding the branch prefix.
 pub const BRANCH_PREFIX_KEY: &str = "git.branch_prefix";
 /// The branch prefix when the project sets none.
@@ -269,6 +273,7 @@ pub struct Tasks {
     hooks: Arc<dyn LaunchHooks>,
     /// Workspaces whose preparation should stop (discarded while preparing).
     cancelled: Mutex<HashSet<WorkspaceId>>,
+    turns: Turns,
 }
 
 /// Run a blocking git call off the async threads.
@@ -280,6 +285,180 @@ async fn git<T: Send + 'static>(
     tokio::task::spawn_blocking(move || f(git.as_ref()))
         .await
         .map_err(|e| GitError::failed(format!("git task failed: {e}")))?
+}
+
+/// Merging one workspace, as git sees it.
+struct MergeJob {
+    repo: String,
+    /// The project's base branch.
+    base: String,
+    /// The workspace's branch.
+    branch: String,
+    worktree: String,
+    squash: bool,
+    /// The merge commit's message.
+    message: String,
+    /// The message for what the agent left uncommitted.
+    leftover_message: String,
+}
+
+/// Why a merge changed nothing.
+enum Blocked {
+    /// These files conflict.
+    Conflicts(Vec<String>),
+    /// Uncommitted changes in the base branch's checkout clash with it.
+    Dirty {
+        checkout: String,
+        paths: Vec<String>,
+    },
+    /// The base branch moved meanwhile.
+    Moved,
+    /// The base branch, named here, already has everything.
+    Nothing(String),
+}
+
+impl From<Blocked> for TaskError {
+    fn from(blocked: Blocked) -> Self {
+        match blocked {
+            Blocked::Conflicts(paths) => Self::MergeConflict(paths),
+            Blocked::Dirty { checkout, paths } => Self::BaseDirty { checkout, paths },
+            Blocked::Moved => Self::BaseMoved,
+            Blocked::Nothing(base) => Self::Invalid(format!(
+                "there is nothing to merge: {base} already has everything in this workspace"
+            )),
+        }
+    }
+}
+
+impl MergeJob {
+    fn new(
+        ws: &Workspace,
+        task: &Task,
+        project: &Project,
+        squash: bool,
+        message: Option<String>,
+    ) -> Self {
+        let (title, branch) = (&task.title, &ws.branch);
+        let message = message
+            .map(|m| m.trim().to_owned())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| {
+                if squash {
+                    let agent = &ws.agent_id;
+                    format!("{title}\n\nSquashed from {branch} (switchyard, {agent}).")
+                } else {
+                    format!("Merge {branch}: {title}")
+                }
+            });
+        Self {
+            repo: project.repo_path.clone(),
+            base: project.base_branch.clone(),
+            branch: branch.clone(),
+            worktree: ws.worktree_path.clone(),
+            squash,
+            message,
+            leftover_message: format!("switchyard: {title}"),
+        }
+    }
+
+    fn base_ref(&self) -> String {
+        format!("refs/heads/{}", self.base)
+    }
+
+    fn branch_ref(&self) -> String {
+        format!("refs/heads/{}", self.branch)
+    }
+
+    fn has_worktree(&self) -> bool {
+        std::path::Path::new(&self.worktree).exists()
+    }
+
+    /// What stands in the way right now, with the work tree's uncommitted
+    /// files counted in. Changes nothing, so the agent can work on.
+    fn blocked(&self, g: &dyn Git) -> Result<Option<Blocked>, GitError> {
+        let base = g.resolve_commit(&self.repo, &self.base_ref())?;
+        let theirs = if self.has_worktree() {
+            // The agent is in the middle of a merge of its own: committing
+            // now would keep its conflict markers.
+            let args = ["diff", "--name-only", "--diff-filter=U", "-z"].map(str::to_owned);
+            let unmerged = g.read(&self.worktree, &args)?;
+            let unmerged: Vec<String> = unmerged
+                .split('\0')
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if !unmerged.is_empty() {
+                return Ok(Some(Blocked::Conflicts(unmerged)));
+            }
+            g.snapshot(&self.worktree)?
+        } else {
+            self.branch_ref()
+        };
+        let tree = match g.merge_tree(&self.repo, &base, &theirs)? {
+            MergeTree::Clean { tree } => tree,
+            MergeTree::Conflicts { paths } => return Ok(Some(Blocked::Conflicts(paths))),
+        };
+        let args = ["log", "-1", "--format=%T", &base].map(str::to_owned);
+        if g.read(&self.repo, &args)?.trim() == tree {
+            return Ok(Some(Blocked::Nothing(self.base.clone())));
+        }
+        let Some(checkout) = g.worktree_of_branch(&self.repo, &self.base)? else {
+            return Ok(None);
+        };
+        if !g.is_dirty(&checkout)? {
+            return Ok(None);
+        }
+        let commit = g.commit_tree(
+            &self.repo,
+            &tree,
+            std::slice::from_ref(&base),
+            &self.message,
+        )?;
+        let paths = g.advance_blockers(&checkout, &base, &commit)?;
+        Ok((!paths.is_empty()).then_some(Blocked::Dirty { checkout, paths }))
+    }
+
+    /// Commit what the agent left, then merge. Returns the new commit.
+    fn run(&self, g: &dyn Git) -> Result<Result<String, Blocked>, GitError> {
+        if self.has_worktree() {
+            g.commit_all(&self.worktree, &self.leftover_message)?;
+        }
+        let base_ref = self.base_ref();
+        let old = g.resolve_commit(&self.repo, &base_ref)?;
+        let head = g.resolve_commit(&self.repo, &self.branch_ref())?;
+        let tree = match g.merge_tree(&self.repo, &old, &head)? {
+            MergeTree::Clean { tree } => tree,
+            MergeTree::Conflicts { paths } => return Ok(Err(Blocked::Conflicts(paths))),
+        };
+        let checkout = g.worktree_of_branch(&self.repo, &self.base)?;
+        if let Some(checkout) = &checkout
+            && !g.is_dirty(checkout)?
+        {
+            return g
+                .merge_in_checkout(checkout, &self.branch, self.squash, &self.message)
+                .map(Ok);
+        }
+        let parents = if self.squash {
+            vec![old.clone()]
+        } else {
+            vec![old.clone(), head]
+        };
+        let commit = g.commit_tree(&self.repo, &tree, &parents, &self.message)?;
+        let Some(checkout) = checkout else {
+            let updated = g.update_ref(&self.repo, &base_ref, &commit, &old);
+            return Ok(updated.map(|()| commit).map_err(|_| Blocked::Moved));
+        };
+        // Uncommitted changes in the checkout stay there: it only moves
+        // forward to the finished merge commit.
+        match g.advance_checkout(&checkout, &old, &commit) {
+            Ok(Advance::Done) => Ok(Ok(commit)),
+            Ok(Advance::Blocked { paths }) => Ok(Err(Blocked::Dirty { checkout, paths })),
+            Err(err) => match g.resolve_commit(&self.repo, &base_ref) {
+                Ok(now) if now != old => Ok(Err(Blocked::Moved)),
+                _ => Err(err),
+            },
+        }
+    }
 }
 
 /// The base branch for a repository when none is given.
@@ -386,7 +565,14 @@ impl Tasks {
             notices: deps.notices,
             hooks: deps.hooks,
             cancelled: Mutex::new(HashSet::new()),
+            turns: Turns::default(),
         })
+    }
+
+    /// Wait until nothing else changes this workspace. Hold the turn while
+    /// you do.
+    pub async fn turn(&self, workspace: &WorkspaceId) -> Turn {
+        self.turns.take(workspace.as_str()).await
     }
 
     /// The system git (for later features' use cases).
@@ -823,7 +1009,7 @@ impl Tasks {
         input: Option<String>,
         resume: Option<(RunId, String)>,
     ) -> Result<RunId, TaskError> {
-        let mut run = StartRun::new(ws.clone(), prompt, DEFAULT_SIZE);
+        let mut run = StartRun::new(ws.clone(), prompt, start_size(&self.agents));
         run.input = input;
         run.resume = resume;
         if let Err(reason) = self.hooks.customize(stores, ws, &mut run).await {
@@ -954,7 +1140,9 @@ impl Tasks {
         Ok(())
     }
 
-    /// Merge a workspace into its project's base branch (AC-9).
+    /// Merge a workspace into its project's base branch (AC-9). One that
+    /// can't succeed changes nothing and leaves the agent running (spec 0032,
+    /// AC-16): it is tried in memory first.
     pub async fn merge(
         &self,
         stores: &Stores,
@@ -963,97 +1151,18 @@ impl Tasks {
         message: Option<String>,
         delete_branch: bool,
     ) -> Result<(Workspace, String), TaskError> {
+        let _turn = self.turn(id).await;
         let (ws, task, project) = self.workspace(stores, id).await?;
         Self::open(&ws)?;
+        // Two merges into one base branch would each undo the other's checks.
+        let _base = self.turns.take(project.id.as_str()).await;
+        let job = Arc::new(MergeJob::new(&ws, &task, &project, squash, message));
+        let check = Arc::clone(&job);
+        if let Some(blocked) = git(&self.git, move |g| check.blocked(g)).await? {
+            return Err(blocked.into());
+        }
         self.stop_runs(stores, id).await?;
-        let repo = project.repo_path.clone();
-        let base = project.base_branch.clone();
-        let branch = ws.branch.clone();
-        let tree_path = ws.worktree_path.clone();
-        let title = task.title.clone();
-        let message = message
-            .map(|m| m.trim().to_owned())
-            .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| {
-                if squash {
-                    format!(
-                        "{title}\n\nSquashed from {branch} (switchyard, {}).",
-                        ws.agent_id
-                    )
-                } else {
-                    format!("Merge {branch}: {title}")
-                }
-            });
-        let commit_message = format!("switchyard: {title}");
-        let commit = git(&self.git, move |g| {
-            if std::path::Path::new(&tree_path).exists() {
-                g.commit_all(&tree_path, &commit_message)?;
-            }
-            let base_ref = format!("refs/heads/{base}");
-            let old = g.resolve_commit(&repo, &base_ref)?;
-            let branch_head = g.resolve_commit(&repo, &format!("refs/heads/{branch}"))?;
-            let tree = match g.merge_tree(&repo, &base_ref, &branch)? {
-                MergeTree::Clean { tree } => tree,
-                MergeTree::Conflicts { paths } => {
-                    return Err(GitError {
-                        kind: GitErrorKind::Failed,
-                        message: format!("\u{1}conflict\u{1}{}", paths.join("\u{1}")),
-                    });
-                }
-            };
-            let moved = || GitError::failed("\u{1}moved\u{1}");
-            let checkout = g.worktree_of_branch(&repo, &base)?;
-            if let Some(checkout) = &checkout
-                && !g.is_dirty(checkout)?
-            {
-                return g.merge_in_checkout(checkout, &branch, squash, &message);
-            }
-            let parents = if squash {
-                vec![old.clone()]
-            } else {
-                vec![old.clone(), branch_head]
-            };
-            let commit = g.commit_tree(&repo, &tree, &parents, &message)?;
-            let Some(checkout) = checkout else {
-                g.update_ref(&repo, &base_ref, &commit, &old)
-                    .map_err(|_| moved())?;
-                return Ok(commit);
-            };
-            // Uncommitted changes in the checkout stay there: it only moves
-            // forward to the finished merge commit.
-            match g.advance_checkout(&checkout, &old, &commit) {
-                Ok(Advance::Done) => Ok(commit),
-                Ok(Advance::Blocked { paths }) => Err(GitError::failed(format!(
-                    "\u{1}dirty\u{1}{checkout}\u{1}{}",
-                    paths.join("\u{1}")
-                ))),
-                Err(err) => match g.resolve_commit(&repo, &base_ref) {
-                    Ok(now) if now != old => Err(moved()),
-                    _ => Err(err),
-                },
-            }
-        })
-        .await
-        .map_err(|err| {
-            if let Some(rest) = err.message.strip_prefix("\u{1}conflict\u{1}") {
-                TaskError::MergeConflict(
-                    rest.split('\u{1}')
-                        .filter(|p| !p.is_empty())
-                        .map(str::to_owned)
-                        .collect(),
-                )
-            } else if let Some(rest) = err.message.strip_prefix("\u{1}dirty\u{1}") {
-                let mut parts = rest.split('\u{1}').map(str::to_owned);
-                TaskError::BaseDirty {
-                    checkout: parts.next().unwrap_or_default(),
-                    paths: parts.filter(|p| !p.is_empty()).collect(),
-                }
-            } else if err.message.starts_with("\u{1}moved\u{1}") {
-                TaskError::BaseMoved
-            } else {
-                TaskError::from(err)
-            }
-        })?;
+        let commit = git(&self.git, move |g| job.run(g)).await??;
         self.remove_worktree(&project, &ws, delete_branch).await;
         let merged = stores
             .store
@@ -1140,6 +1249,7 @@ impl Tasks {
         id: &WorkspaceId,
         delete_branch: bool,
     ) -> Result<Workspace, TaskError> {
+        let _turn = self.turn(id).await;
         let (ws, _, project) = self.workspace(stores, id).await?;
         match ws.state {
             WorkspaceState::Merged => return Err(TaskError::WorkspaceClosed("merged")),
@@ -1180,6 +1290,7 @@ impl Tasks {
         if text.len() > MAX_PROMPT_BYTES {
             return Err(TaskError::Invalid("the message is over 100 KiB".into()));
         }
+        let _turn = self.turn(id).await;
         let (ws, _, _) = self.workspace(stores, id).await?;
         Self::open(&ws)?;
         let runs = stores
@@ -1196,9 +1307,9 @@ impl Tasks {
         let agent_runs: Vec<_> = runs.iter().filter(|r| r.kind == RunKind::Agent).collect();
         if let Some(live) = agent_runs.iter().rev().find(|r| r.status.is_live()) {
             self.agents
-                .hub()
-                .control(&live.id, RunControl::Input(follow_up_bytes(&text)))
-                .map_err(|e| TaskError::Invalid(format!("the agent isn't taking input: {e:?}")))?;
+                .message(&live.id, text)
+                .await
+                .map_err(|e| TaskError::Invalid(e.to_string()))?;
             return Ok((live.id.clone(), false));
         }
         let resume = agent_runs
@@ -1224,6 +1335,7 @@ pub const RESUME_PROMPT: &str = "Continue where you left off.";
 impl Tasks {
     /// Resume the newest agent session in a workspace (spec 0020, AC-2).
     pub async fn resume(&self, stores: &Stores, id: &WorkspaceId) -> Result<RunId, TaskError> {
+        let _turn = self.turn(id).await;
         let (ws, _, _) = self.workspace(stores, id).await?;
         Self::open(&ws)?;
         let runs = stores
@@ -1273,6 +1385,7 @@ impl Tasks {
     /// Stop any live agent run and start a fresh one with the task's prompt
     /// (spec 0020, AC-2).
     pub async fn restart(&self, stores: &Stores, id: &WorkspaceId) -> Result<RunId, TaskError> {
+        let _turn = self.turn(id).await;
         let (ws, task, _) = self.workspace(stores, id).await?;
         Self::open(&ws)?;
         let runs = stores
@@ -1319,21 +1432,6 @@ impl Tasks {
         self.start_agent(stores, &ws, task.prompt.clone(), None, None)
             .await
     }
-}
-
-/// The bytes that type a follow up into an agent's terminal: a bracketed
-/// paste for multi line text (so a newline doesn't submit early), then Enter.
-pub fn follow_up_bytes(text: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len() + 16);
-    if text.contains('\n') {
-        out.extend_from_slice(b"\x1b[200~");
-        out.extend_from_slice(text.as_bytes());
-        out.extend_from_slice(b"\x1b[201~");
-    } else {
-        out.extend_from_slice(text.as_bytes());
-    }
-    out.push(b'\r');
-    out
 }
 
 /// Build a workspace diff: tracked changes against the base, plus every
@@ -1388,11 +1486,5 @@ mod tests {
     fn titles_should_come_from_the_first_line() {
         assert_eq!(default_title("\n  Fix login\nmore"), "Fix login");
         assert_eq!(default_title(&"x".repeat(100)).chars().count(), 80);
-    }
-
-    #[test]
-    fn multi_line_follow_ups_should_be_pasted() {
-        assert_eq!(follow_up_bytes("hi"), b"hi\r");
-        assert!(follow_up_bytes("a\nb").starts_with(b"\x1b[200~"));
     }
 }

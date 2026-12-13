@@ -5,18 +5,19 @@ switchyard runs AI coding agents side by side. Each task gets its own git worktr
 ## Install and first run
 
 1. Install switchyard (see the [README](../README.md)). You need git 2.38 or newer, and at least one agent CLI installed and signed in: Claude Code, Codex, Gemini CLI or OpenCode, or any command line agent you describe yourself.
-2. On first launch the Welcome flow checks your Mac (git, your shell's environment, the sandbox), lists every agent as installed, signed in or missing with a hint to fix it, then helps you add a first project and start a first task. Every step can be skipped.
+2. On first launch a short setup checks your Mac (git, your shell's environment, the sandbox), lists every agent as installed, signed in or missing with a hint to fix it, then helps you add a first project and start a first task. Every step can be skipped.
 3. Allow notifications when macOS asks, so you hear when an agent needs you.
 
 switchyard never reads an agent's login tokens. It asks each CLI whether it's installed and signed in.
 
 ## Quickstart
 
-1. **Add a project**: click **+** next to Projects in the sidebar (or ⌘⇧O) and choose a folder inside a git repository.
-2. **Start a task**: ⌘N, describe the change, pick an agent (and optionally a model), and start. switchyard creates a worktree under `~/.switchyard/worktrees/` on a new `switchyard/…` branch, runs any setup scripts, and starts the agent there.
-3. **Watch it**: the workspace's Terminal tab is the agent's live terminal; you can type into it.
-4. **Review**: the Changes tab shows every change against the base.
-5. **Finish**: Merge (into the project's base branch), open a pull request, or Discard.
+1. **Add a project**: click **+** next to Projects in the sidebar (or ⇧⌘O) and choose a folder. A folder that isn't a git repository yet can become one right there.
+2. **Start a task**: ⌘N, describe the change, pick an agent (and optionally a model and how freely it may act), and start. switchyard creates a worktree under `~/.switchyard/worktrees/` on a new `switchyard/…` branch, runs any setup scripts, and starts the agent there.
+3. **Watch it**: the board says what each agent does in one line. Open one to see its live terminal; you can type into it.
+4. **Answer it**: when an agent asks something, its card moves to **Needs you**. Answer there, in the **Needs you** list, or in its workspace.
+5. **Review**: the Changes tab shows every change against the base.
+6. **Finish**: Merge (into the project's base branch), open a pull request, or Discard.
 
 ## Projects
 
@@ -24,38 +25,73 @@ A project is one local git repository. Its settings (sidebar, a project's menu, 
 
 ## The board
 
-The board shows every open workspace, grouped by what it needs: **Needs you**, **Working**, **Ready to review**, and (when shown) **Closed**. Each card has the status, title, branch, agent and project, plus an attention dot, a CI mark and a queue position when they apply.
+The board has a column for each thing a workspace can want from you:
+
+- **Needs you**: the agent can't go on without you. Whoever waits longest is on top.
+- **Working**: agents that work, start, wait in the queue or are paused.
+- **Your turn**: the agent finished what you asked. Read it, then reply, review or merge.
+- **Closed**: merged and discarded ones, when you turn on **Show merged and discarded** in the view options.
+
+A card says what the agent does right now, since when, how far it is through its own task list, and what it changed. When a card shows a whole request, such as a short command, you can approve or deny it right there. Longer ones have a **Review** button.
+
+| Sign | Means |
+|---|---|
+| Needs approval | It wants to do something and asks first |
+| Has a question | It asks you to choose or to answer |
+| Agent error | The turn ended on an error, or only you can fix what is wrong, such as a key that is no longer valid |
+| Your turn | It finished its turn and waits for your next message |
+| Finished, Failed, Stopped | Its program ended: as it should, with an error, or because you stopped it |
+| Interrupted | The engine restarted while it worked. Resume goes on where it was |
 
 - Arrow keys or `h j k l` move between cards; Enter opens one; ⌘1 to ⌘9 open the first nine.
-- The **Terminals** view puts the live terminals of running agents side by side.
-- ⌘⇧] and ⌘⇧[ go to the next and previous workspace from anywhere.
+- **Terminals** (⇧⌘V) puts the live terminals of running agents side by side.
+- ⇧⌘] and ⇧⌘[ go to the next and previous workspace from anywhere.
+
+The sidebar lists every open workspace under its project on every screen. The number beside a project is how many of its workspaces need you; a blue dot means news you haven't seen. ⌃⌘S hides the sidebar.
 
 ## A workspace
 
-The header shows the status, title, agent, branch and project, with **Merge**, Open in editor (⌘O), Open terminal (⌘⇧T), Pause, Resume, Restart, and a menu with Stop and Discard. The tabs:
+On top are the task, its status, what the agent does now, **Merge**, and a menu with Open in editor (⌘O), Open in terminal app (⇧⌘T), Interrupt (⌘.), Pause, Stop, Resume, Restart, Copy branch name, Copy folder path and Discard. The tabs (⌘1 to ⌘6):
 
-- **Terminal**: the agent's live terminal, or an ended run's saved output. Earlier runs (follow ups, resumes, setup) are in the run picker.
+- **Terminal**: the agent's live terminal, or the last screen of one that ended. ⌘F searches it, and web addresses open in your browser. Earlier runs (follow ups, resumes, setup) are in the run picker.
 - **Changes**: every change against the base: committed, uncommitted and new files. Per hunk: **Accept** marks it reviewed, **Reject** undoes it in the worktree (or only the lines you tick), **Comment** leaves a note, **Edit** changes the lines in place. Send your comments to the agent as one message. Keys: `j` `k` hunks, `[` `]` files, `a` accept, `r` reject, `c` comment, `e` edit.
-- **Activity**: the conversation, commands the agent ran, files it changed, status changes and approvals.
+- **Activity**: what happened, in order: what you and the agent said, the commands it ran and how they ended, the files it changed, what it asked and what you answered. Show only messages, commands, files or requests when the list is long.
 - **Scripts**: start and stop run scripts and watch their output.
 - **Pull request**: commit, draft a title and description with the agent, push (always asked first), open the pull request, and follow its CI checks. A failing check opens its log, and **Ask the agent to fix** sends the log back as a follow up.
 - **Usage**: time, tokens and cost for this workspace.
 
-Type into **Message the agent** (⌘↩ to send) to follow up. If the agent's run ended, switchyard starts a new run that resumes its session.
+The bar at the bottom is where you answer. While the agent asks something, it shows the request. Otherwise it's a message box (⌘L): Enter sends, ⇧Enter makes a new line. An agent that works reads your message when it's done with what it's doing. One that ended starts again in the same session with your message.
 
-**Merging** commits anything uncommitted in the worktree, then merges the branch into the base branch (a merge commit, or squashed), removes the worktree and, unless you untick it, deletes the branch. A merge that would conflict changes nothing; ask the agent to rebase. If the base branch is checked out with uncommitted changes, switchyard refuses rather than risk them.
+**Merging** commits anything uncommitted in the worktree, then merges the branch into the base branch (a merge commit, or squashed), removes the worktree and, unless you untick it, deletes the branch. A merge that would conflict changes nothing and leaves the agent running: switchyard lists the files, and **Ask … to resolve it** hands the conflict to the agent. Uncommitted changes in your own checkout of the base branch stay as they are; only when they touch the same lines does switchyard refuse and name the files. **Merge** is off while there is nothing to merge.
 
 ## Comparing agents
 
 In New task, **Add another agent** adds more agent and model slots (up to 8). The task opens the **Compare** screen: one column per agent with status, time, files and lines changed and the agent's last message. **Pick as winner** merges that workspace and, after you confirm, discards the others.
 
-## Approvals
+## Needs you
 
-When an agent asks permission to run a command, edit a file, fetch a URL or use an MCP tool, the request lands in the **Approvals** inbox (`g i`) and as a banner on its workspace. `j` and `k` move, `a` approves, `d` denies, `m` adds a message. Your answer goes back through the agent's own CLI. Each project picks a default permission mode (ask for each action, accept edits, plan only, or never ask) and whether approvals come to the inbox or stay in the agent's terminal.
+**Needs you** (`g i`) lists everything that waits for you, from every project: permission to run a command, edit a file, fetch a URL, use an MCP tool or a folder outside the workspace, questions, plans, errors, and agents that failed or were interrupted.
+
+Select one to see all of it: the full command or the diff, why the agent asks, what it did just before, and what **Always allow** would cover. Then:
+
+| Keys | Action |
+|---|---|
+| `j` `k` | Move through the list |
+| `a` | Approve, or send the answer you chose |
+| `A` | Always allow, where the agent offers it |
+| `d` | Deny |
+| `m` | Add a message that goes with your answer |
+| Enter | Open the workspace |
+
+Your answer goes back through the agent's own CLI, and an answer you give in the agent's terminal counts here too. **Answered** lists what was decided, when and where.
+
+Each project picks how freely its agents may act (ask for each action, accept file edits, plan only, or never ask) and whether requests come here or stay in the agent's terminal. You can choose something else for one task in New task.
 
 ## Notifications
 
-You get a notification when an agent waits for input, asks permission, finishes or fails, even with the window closed. Activating switchyard right after opens that workspace. Mute a project from its menu, or choose which kinds you get in Settings.
+You get a notification when an agent asks for permission, has a question, is done, fails or hits an error, even with the window closed. It says what is asked or what went wrong. Activating switchyard right after opens that workspace. Mute a project from its menu in the sidebar, or choose which kinds you get in Settings.
+
+The menu bar item shows how many workspaces need you.
 
 ## The sandbox
 
@@ -89,11 +125,11 @@ Turn on **Let agents manage workspaces** in a project, and its agents get switch
 
 ## Custom agents
 
-The **Agents** screen lists every agent with its detection, and lets you add any command line agent with a JSON config. See [docs/agents](agents/README.md).
+The **Agents** screen lists every agent with its detection, and lets you add any command line agent with a JSON config. See [docs/agents](agents/README.md). Installed a new agent, or changed your `PATH`? **Check again** reads your shell's environment again and looks for every agent.
 
 ## History
 
-**History** (`g h`) searches every task, its prompt and what the agents said, archived ones included. Open, archive, restore or permanently delete a task from there.
+**History** (`g h`) searches every task, its prompt and what the agents said, archived ones included, in one project or all of them. Each task says what became of it. Open, archive, restore or permanently delete a task from there.
 
 ## Limits and the queue
 
@@ -105,7 +141,7 @@ Settings has a global limit on agents running at once, and each project can have
 
 ## Resume after a restart
 
-Agents keep running when you close or quit the window. If the engine itself restarts, interrupted workspaces show **Interrupted**: **Resume** continues the agent's own session, **Restart** starts it fresh, and **Resume all** on the board does every one.
+Agents keep running when you close or quit the window. If the engine itself restarts, interrupted workspaces show **Interrupted** and sit under Needs you: **Resume** continues the agent's own session, **Restart** starts it fresh, and **Resume all** on the board does every one.
 
 ## Updates
 
@@ -113,19 +149,24 @@ switchyard checks for updates every six hours (switch it off in Settings). Each 
 
 ## Keyboard
 
-Press `?` for every shortcut, and ⌘K for the command palette, which reaches every action.
+Press `?` for every shortcut, and ⌘K for the command palette, which finds any workspace and reaches every action. The menu bar lists them too.
 
 | Keys | Action |
 |---|---|
 | ⌘K | Command palette |
 | ⌘N | New task |
-| ⌘⇧O | Add project |
-| `g b`, `g i`, `g h`, `g u`, `g a` | Board, Approvals, History, Usage, Agents |
+| ⇧⌘O | Add project |
+| `g b`, `g i`, `g h`, `g u`, `g a` | Board, Needs you, History, Usage, Agents |
 | ⌘, | Settings |
-| ⌘⇧] / ⌘⇧[ | Next / previous workspace |
-| ⌘1, ⌘2 | Terminal, Changes (in a workspace) |
-| ⌘⇧M | Merge |
-| ⌘. | Stop the agent |
+| ⌃⌘S, ⌘0 | Show or hide the sidebar, go to the sidebar |
+| ⇧⌘] / ⇧⌘[ | Next / previous workspace |
+| ⇧⌘V | Cards or terminals (on the board) |
+| ⌘1 to ⌘6 | The tabs of a workspace |
+| ⌘J, ⌘L | Type in the terminal, write to the agent |
+| ⌘. | Interrupt the agent |
+| ⌘F | Find in the terminal |
+| ⌘O, ⇧⌘T | Open in your editor, in your terminal app |
+| ⇧⌘M | Merge |
 
 ## Privacy
 

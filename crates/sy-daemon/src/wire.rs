@@ -80,6 +80,10 @@ pub fn approval_kind(kind: ApprovalKind) -> sy_protocol::ApprovalKind {
         ApprovalKind::FileEdit => sy_protocol::ApprovalKind::FileEdit,
         ApprovalKind::Fetch => sy_protocol::ApprovalKind::Fetch,
         ApprovalKind::McpTool => sy_protocol::ApprovalKind::McpTool,
+        ApprovalKind::Question => sy_protocol::ApprovalKind::Question,
+        ApprovalKind::Plan => sy_protocol::ApprovalKind::Plan,
+        ApprovalKind::Folder => sy_protocol::ApprovalKind::Folder,
+        ApprovalKind::Trust => sy_protocol::ApprovalKind::Trust,
         ApprovalKind::Other => sy_protocol::ApprovalKind::Other,
     }
 }
@@ -128,6 +132,8 @@ pub fn approval(a: &Approval) -> sy_protocol::Approval {
         decided_by: a.decided_by.map(decided_by),
         decided_by_ref: a.decided_by_ref.clone(),
         message: a.message.clone(),
+        always: a.always,
+        answers: a.answers.clone(),
     }
 }
 
@@ -265,10 +271,12 @@ fn payload(kind: &EventKind) -> EventPayload {
             kind,
             status: s,
             resumes_run_id,
+            script,
         } => EventPayload::RunCreated {
             kind: run_kind(*kind),
             status: status(*s),
             resumes_run_id: resumes_run_id.as_ref().map(run_id),
+            script: script.clone(),
         },
         EventKind::RunStatusChanged {
             run_id: run,
@@ -277,6 +285,7 @@ fn payload(kind: &EventKind) -> EventPayload {
             status: to,
             end_reason,
             exit_code,
+            end_detail,
             at,
         } => EventPayload::RunStatusChanged {
             run_id: run_id(run),
@@ -285,6 +294,7 @@ fn payload(kind: &EventKind) -> EventPayload {
             status: status(*to),
             end_reason: end_reason.map(|r| r.as_str().to_owned()),
             exit_code: *exit_code,
+            end_detail: end_detail.clone(),
             at: *at,
         },
         EventKind::RunLogTrimmed { bytes } => EventPayload::RunLogTrimmed { bytes: *bytes },
@@ -392,6 +402,7 @@ pub fn event_filter(p: &EventSinceParams) -> Result<EventFilter, RpcError> {
             WorkspaceId::parse,
         )?,
         run_id: parse("run_id", p.run_id.as_ref().map(|id| &id.0), RunId::parse)?,
+        before: p.before,
     })
 }
 
@@ -439,6 +450,7 @@ mod tests {
                 status: RunStatus::Lost,
                 end_reason: Some(EndReason::EngineRestart),
                 exit_code: None,
+                end_detail: None,
                 at: 100,
             },
         };
@@ -489,6 +501,7 @@ mod tests {
     fn bad_filter_id_should_be_invalid_params() {
         let p = EventSinceParams {
             cursor: 0,
+            before: None,
             limit: None,
             project_id: None,
             task_id: Some(sy_protocol::TaskId("run_nope".into())),

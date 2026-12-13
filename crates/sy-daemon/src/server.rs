@@ -24,6 +24,7 @@ use sy_infra::agents::{
 };
 use sy_infra::clock::SystemClock;
 use sy_infra::storage::{FileRunLog, StoragePaths, sweep_backup_temps};
+use sy_infra::terminal::VirtualTerminals;
 use sy_protocol::CLIENT_QUEUE_BYTES;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
@@ -145,7 +146,7 @@ pub async fn run(
         runtime: Arc::clone(&runtime) as Arc<dyn RuntimeDir>,
         clock: Arc::clone(&clock),
     });
-    let hub = RunHub::new(Arc::clone(&run_log));
+    let hub = RunHub::new(Arc::clone(&run_log), Arc::new(VirtualTerminals));
     let processes: Arc<dyn ProcessTable> = Arc::new(SysProcessTable::new());
     // What a crashed engine left running, stopped while clients are served.
     if let Some((store, snapshot)) = leftovers {
@@ -158,6 +159,7 @@ pub async fn run(
         ));
     }
     let (approvals_tx, approvals_rx) = mpsc::unbounded_channel();
+    let (activity_tx, activity_rx) = mpsc::unbounded_channel();
     let sandbox = crate::launch::sandbox();
     match &sandbox {
         Some(s) => tracing::info!(kind = s.kind(), "agents run sandboxed"),
@@ -168,6 +170,7 @@ pub async fn run(
     let agents = AgentRuns::new(AgentRunsDeps {
         usage: Some(usage_tx),
         approvals: approvals_tx,
+        activity: activity_tx,
         adapters,
         hub: Arc::clone(&hub),
         pty: Arc::new(PortablePty),
@@ -231,6 +234,8 @@ pub async fn run(
         forge,
     );
     crate::api::spawn_task_notices(&engine, task_notices_rx);
+    crate::api::attention::spawn(&engine, activity_rx);
+    crate::changes::spawn(&engine);
     // Generic agents register before any client can start a task (spec 0015).
     crate::api::agents::load(&engine).await;
     crate::repair::spawn(&engine, started_at);
@@ -342,6 +347,7 @@ async fn serve(engine: Arc<Engine>, stream: Stream) {
         sink: ClientSink::new(Arc::clone(&outbox)),
         outbox: Arc::clone(&outbox),
         hook: None,
+        slots: Arc::new(tokio::sync::Semaphore::new(dispatch::SLOW_AT_ONCE)),
     };
     let mut lines = transport::line_reader(read);
     let mut exit = engine.lifecycle.watch_exit();

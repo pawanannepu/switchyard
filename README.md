@@ -20,7 +20,7 @@ You need git 2.38 or newer and at least one agent CLI installed and signed in. T
 
 1. Open switchyard and add a git repository as a project.
 2. Press ⌘N, describe a task, pick an agent, and start it.
-3. Watch it work in the workspace terminal; answer permission requests in the Approvals inbox.
+3. Watch it work in the workspace terminal; answer what it asks on the board or under Needs you.
 4. Review the Changes tab: reject a hunk, edit a line, or comment back to the agent.
 5. Merge into your base branch, or open a pull request.
 

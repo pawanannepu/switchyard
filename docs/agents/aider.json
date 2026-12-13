@@ -1,7 +1,7 @@
 {
   "name": "Aider",
   "program": "aider",
-  "args": ["--model", "{model}", "--message", "{prompt}", "--no-auto-commits"],
+  "args": ["--model={model}", "--message", "{prompt}", "--no-auto-commits"],
   "prompt": "arg",
   "status": {
     "waiting": ["> "],

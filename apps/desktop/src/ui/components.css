@@ -1,64 +1,73 @@
-/* Base component styles (spec 0006, AC-5). Tokens only. */
+/* Base component styles (spec 0006, AC-5; spec 0033). Tokens only. */
 
 /* ---- Button ---- */
 .sy-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--sy-space-2);
+  gap: 6px;
   height: var(--sy-control-height);
   padding: 0 var(--sy-space-3);
+  border: none;
   border-radius: var(--sy-radius-md);
-  border: 1px solid var(--sy-border-strong);
-  background: var(--sy-surface);
+  background: var(--sy-control);
+  box-shadow: var(--sy-shadow-card);
   color: var(--sy-text);
   font-size: var(--sy-text-md);
   font-weight: var(--sy-weight-medium);
+  line-height: 1;
   white-space: nowrap;
-  cursor: pointer;
+  text-decoration: none;
+  cursor: default;
   transition:
     background var(--sy-dur-fast) var(--sy-ease),
-    border-color var(--sy-dur-fast) var(--sy-ease);
+    transform var(--sy-dur-press) var(--sy-ease-out);
 }
 
 .sy-button:hover:not(:disabled) {
-  background: var(--sy-surface-hover);
+  background: linear-gradient(var(--sy-surface-hover), var(--sy-surface-hover)), var(--sy-control);
+}
+
+.sy-button:active:not(:disabled) {
+  transform: scale(0.975);
 }
 
 .sy-button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .sy-button[data-variant="primary"] {
-  background: var(--sy-accent);
-  border-color: var(--sy-accent);
-  color: var(--sy-on-accent);
+  background: var(--sy-ink);
+  box-shadow: none;
+  color: var(--sy-on-ink);
 }
 
 .sy-button[data-variant="primary"]:hover:not(:disabled) {
-  background: var(--sy-accent-hover);
-  border-color: var(--sy-accent-hover);
+  background: var(--sy-ink-hover);
 }
 
 .sy-button[data-variant="danger"] {
   background: var(--sy-danger);
-  border-color: var(--sy-danger);
+  box-shadow: none;
   color: var(--sy-on-danger);
 }
 
 .sy-button[data-variant="danger"]:hover:not(:disabled) {
   background: var(--sy-danger-hover);
-  border-color: var(--sy-danger-hover);
 }
 
 .sy-button[data-variant="ghost"] {
   background: transparent;
-  border-color: transparent;
+  box-shadow: none;
 }
 
-.sy-button[data-variant="ghost"]:hover:not(:disabled) {
+.sy-button[data-variant="ghost"]:hover:not(:disabled),
+.sy-button[data-variant="ghost"][aria-expanded="true"] {
   background: var(--sy-surface-hover);
+}
+
+.sy-button[data-variant="ghost"]:active:not(:disabled) {
+  background: var(--sy-surface-pressed);
 }
 
 .sy-button[data-size="lg"] {
@@ -67,8 +76,10 @@
 }
 
 .sy-button[data-size="sm"] {
-  height: 24px;
-  padding: 0 var(--sy-space-2);
+  height: var(--sy-control-height-sm);
+  padding: 0 10px;
+  gap: 5px;
+  border-radius: 5px;
   font-size: var(--sy-text-sm);
 }
 
@@ -77,15 +88,65 @@
   padding: 0;
 }
 
+.sy-icon-button[data-size="sm"] {
+  width: var(--sy-control-height-sm);
+  padding: 0;
+}
+
 .sy-button svg {
   flex: none;
+}
+
+.sy-icon-button[data-variant="ghost"] svg {
+  color: var(--sy-text-muted);
+}
+
+.sy-icon-button[data-variant="ghost"]:hover:not(:disabled) svg {
+  color: var(--sy-text);
+}
+
+/* ---- Segmented control ---- */
+.sy-segmented {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--sy-surface-selected);
+}
+
+.sy-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sy-text-muted);
+  font-size: var(--sy-text-sm);
+  font-weight: var(--sy-weight-medium);
+  cursor: default;
+}
+
+.sy-segment:hover {
+  color: var(--sy-text);
+}
+
+.sy-segment[aria-checked="true"],
+.sy-segment[aria-selected="true"] {
+  background: var(--sy-control);
+  box-shadow: var(--sy-shadow-card);
+  color: var(--sy-text);
 }
 
 /* ---- Fields ---- */
 .sy-field {
   display: flex;
   flex-direction: column;
-  gap: var(--sy-space-1);
+  gap: 5px;
+  min-width: 0;
 }
 
 .sy-field-label {
@@ -98,7 +159,7 @@
 }
 
 .sy-field-error {
-  color: var(--sy-danger);
+  color: var(--sy-danger-text);
   font-size: var(--sy-text-sm);
 }
 
@@ -107,58 +168,93 @@
 .sy-textarea {
   width: 100%;
   min-height: var(--sy-control-height);
-  padding: 0 var(--sy-space-2);
+  padding: 0 9px;
   border: 1px solid var(--sy-border-strong);
   border-radius: var(--sy-radius-md);
   background: var(--sy-surface);
   color: var(--sy-text);
+  transition: border-color var(--sy-dur-fast) var(--sy-ease);
+}
+
+.sy-select {
+  padding-right: 26px;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2388888f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 6.5L8 3.5l3 3M5 9.5l3 3 3-3'/%3E%3C/svg%3E");
+  background-position: right 6px center;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
+
+.sy-input.sy-number {
+  width: 92px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .sy-textarea {
-  padding: var(--sy-space-2);
+  padding: 7px 9px;
   resize: vertical;
   line-height: var(--sy-leading);
 }
 
+.sy-input:focus-visible,
+.sy-select:focus-visible,
+.sy-textarea:focus-visible {
+  border-color: var(--sy-focus);
+  outline: 3px solid var(--sy-focus-halo);
+  outline-offset: 0;
+}
+
 .sy-input[aria-invalid="true"],
 .sy-textarea[aria-invalid="true"] {
-  border-color: var(--sy-danger);
+  border-color: var(--sy-danger-text);
 }
 
 .sy-input::placeholder,
 .sy-textarea::placeholder {
   color: var(--sy-text-faint);
+  opacity: 1;
 }
 
 .sy-check {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--sy-space-2);
-  cursor: pointer;
 }
 
 .sy-check input {
-  width: 16px;
-  height: 16px;
+  flex: none;
+  width: 15px;
+  height: 15px;
   accent-color: var(--sy-accent);
-  margin: 0;
+  margin: 2px 0 0;
 }
 
 .sy-switch {
   display: inline-flex;
   align-items: center;
   gap: var(--sy-space-2);
-  cursor: pointer;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: default;
+}
+
+.sy-switch:disabled {
+  opacity: 0.5;
 }
 
 .sy-switch-track {
   position: relative;
-  width: 30px;
-  height: 18px;
-  border-radius: var(--sy-radius-pill);
+  flex: none;
+  width: 32px;
+  height: 19px;
   border: 1px solid var(--sy-border-strong);
+  border-radius: var(--sy-radius-pill);
   background: var(--sy-surface-sunken);
-  transition: background var(--sy-dur) var(--sy-ease);
+  transition:
+    background var(--sy-dur) var(--sy-ease),
+    border-color var(--sy-dur) var(--sy-ease);
 }
 
 .sy-switch-track::after {
@@ -166,11 +262,11 @@
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: var(--sy-text-muted);
-  transition: transform var(--sy-dur) var(--sy-ease);
+  transition: transform var(--sy-dur) var(--sy-ease-out);
 }
 
 .sy-switch[aria-checked="true"] .sy-switch-track {
@@ -179,14 +275,8 @@
 }
 
 .sy-switch[aria-checked="true"] .sy-switch-track::after {
-  transform: translateX(12px);
+  transform: translateX(13px);
   background: var(--sy-on-accent);
-}
-
-.sy-switch {
-  background: none;
-  border: none;
-  padding: 0;
 }
 
 /* ---- Dialog ---- */
@@ -194,12 +284,26 @@
   width: min(560px, calc(100vw - 48px));
   max-height: calc(100vh - 64px);
   padding: 0;
-  border: 1px solid var(--sy-border);
-  border-radius: var(--sy-radius-lg);
+  border: none;
+  border-radius: var(--sy-radius-xl);
   background: var(--sy-surface-raised);
   color: var(--sy-text);
   box-shadow: var(--sy-shadow-overlay);
   overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.sy-dialog[open] {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--sy-dur) var(--sy-ease-out),
+    transform var(--sy-dur) var(--sy-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
+  }
 }
 
 .sy-dialog[data-size="lg"] {
@@ -207,7 +311,7 @@
 }
 
 .sy-dialog[data-size="sm"] {
-  width: min(420px, calc(100vw - 48px));
+  width: min(430px, calc(100vw - 48px));
 }
 
 .sy-dialog::backdrop {
@@ -224,67 +328,87 @@
   display: flex;
   align-items: center;
   gap: var(--sy-space-2);
-  padding: var(--sy-space-4) var(--sy-space-5) var(--sy-space-2);
+  padding: var(--sy-space-5) var(--sy-space-5) var(--sy-space-1);
 }
 
 .sy-dialog-body {
-  padding: var(--sy-space-2) var(--sy-space-5) var(--sy-space-4);
+  padding: var(--sy-space-2) var(--sy-space-5) var(--sy-space-5);
   overflow: auto;
   min-height: 0;
 }
 
 .sy-dialog-footer {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--sy-space-2);
   padding: var(--sy-space-3) var(--sy-space-5);
-  border-top: 1px solid var(--sy-border);
-  background: var(--sy-surface);
+  border-top: 1px solid var(--sy-border-soft);
+}
+
+/* A button with no edge lines its text up with what is above it. */
+.sy-dialog-footer > .sy-button[data-variant="ghost"]:first-child {
+  margin-left: -12px;
 }
 
 /* ---- Tabs ---- */
 .sy-tablist {
   display: flex;
-  gap: var(--sy-space-1);
-  border-bottom: 1px solid var(--sy-border);
-  padding: 0 var(--sy-space-3);
+  gap: 2px;
+  min-width: 0;
 }
 
 .sy-tab {
-  position: relative;
-  height: 32px;
-  padding: 0 var(--sy-space-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
   border: none;
+  border-radius: var(--sy-radius-md);
   background: none;
   color: var(--sy-text-muted);
+  font-size: var(--sy-text-md);
   font-weight: var(--sy-weight-medium);
-  cursor: pointer;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.sy-tab:hover {
+  color: var(--sy-text);
+  background: var(--sy-surface-hover);
 }
 
 .sy-tab[aria-selected="true"] {
+  background: var(--sy-surface-selected);
   color: var(--sy-text);
 }
 
-.sy-tab[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  left: var(--sy-space-2);
-  right: var(--sy-space-2);
-  bottom: -1px;
-  height: 2px;
-  background: var(--sy-accent);
+.sy-tab-count {
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: var(--sy-radius-pill);
+  background: var(--sy-surface-selected);
+  color: var(--sy-text-muted);
+  font-size: var(--sy-text-xs);
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
-.sy-tab-count {
-  margin-left: var(--sy-space-1);
-  color: var(--sy-text-faint);
+.sy-tabpanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 /* ---- Listbox ---- */
 .sy-listbox {
   list-style: none;
   margin: 0;
-  padding: var(--sy-space-1);
+  padding: 6px;
+  outline: none;
 }
 
 .sy-option {
@@ -292,9 +416,8 @@
   align-items: center;
   gap: var(--sy-space-2);
   min-height: 30px;
-  padding: var(--sy-space-1) var(--sy-space-2);
+  padding: var(--sy-space-1) 10px;
   border-radius: var(--sy-radius-md);
-  cursor: pointer;
 }
 
 .sy-option:hover {
@@ -306,16 +429,80 @@
   background: var(--sy-surface-selected);
 }
 
+.sy-listbox:focus-visible .sy-option[aria-selected="true"] {
+  background: var(--sy-accent-bg);
+}
+
+/* ---- Combobox ---- */
+.sy-combobox {
+  position: relative;
+}
+
+.sy-combobox .sy-input {
+  padding-right: var(--sy-space-5);
+  text-overflow: ellipsis;
+}
+
+.sy-combobox-arrow {
+  position: absolute;
+  top: calc((var(--sy-control-height) - 16px) / 2);
+  right: var(--sy-space-1);
+  color: var(--sy-text-muted);
+  pointer-events: none;
+}
+
+/* Fixed, so a dialog's scrolling body doesn't clip it. */
+.sy-combobox-list {
+  position: fixed;
+  z-index: 50;
+  overflow-y: auto;
+  border-radius: var(--sy-radius-lg);
+  background: var(--sy-surface-raised);
+  box-shadow: var(--sy-shadow-raised);
+}
+
+.sy-combobox-option {
+  flex-wrap: wrap;
+  column-gap: var(--sy-space-2);
+  row-gap: 0;
+}
+
+/* The arrow keys' place has the background; the current choice is bold. */
+.sy-combobox-option[aria-selected="true"] {
+  font-weight: var(--sy-weight-medium);
+}
+
+.sy-combobox-option[aria-selected="true"]:not([data-active="true"]) {
+  background: none;
+}
+
+.sy-combobox-option > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sy-combobox-option > .sy-field-hint {
+  flex-basis: 100%;
+}
+
 /* ---- Menu ---- */
 .sy-menu {
   position: fixed;
   z-index: 50;
-  min-width: 180px;
-  padding: var(--sy-space-1);
-  border: 1px solid var(--sy-border);
-  border-radius: var(--sy-radius-md);
+  min-width: 200px;
+  padding: 5px;
+  border-radius: var(--sy-radius-lg);
   background: var(--sy-surface-raised);
-  box-shadow: var(--sy-shadow-overlay);
+  box-shadow: var(--sy-shadow-raised);
+  transform-origin: top right;
+  transition:
+    opacity var(--sy-dur-fast) var(--sy-ease-out),
+    transform var(--sy-dur-fast) var(--sy-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
+  }
 }
 
 .sy-menu-item {
@@ -324,88 +511,217 @@
   align-items: center;
   gap: var(--sy-space-2);
   height: 28px;
-  padding: 0 var(--sy-space-2);
+  padding: 0 9px;
   border: none;
-  border-radius: var(--sy-radius-sm);
+  border-radius: var(--sy-radius-md);
   background: none;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
 }
 
-.sy-menu-item:hover,
+.sy-menu-item svg {
+  color: var(--sy-text-muted);
+}
+
+.sy-menu-item:hover:not(:disabled),
 .sy-menu-item:focus-visible {
-  background: var(--sy-surface-hover);
+  background: var(--sy-surface-selected);
   outline: none;
 }
 
-.sy-menu-item[data-danger="true"] {
-  color: var(--sy-danger);
+.sy-menu-item:disabled {
+  opacity: 0.5;
 }
 
-/* ---- Status badge ---- */
+.sy-menu-item[data-danger="true"],
+.sy-menu-item[data-danger="true"] svg {
+  color: var(--sy-danger-text);
+}
+
+.sy-menu-check {
+  display: inline-flex;
+  width: 16px;
+}
+
+.sy-menu-separator {
+  height: 1px;
+  margin: 5px 9px;
+  background: var(--sy-border-soft);
+}
+
+/* ---- Status: a sign with a shape of its own, and its name ---- */
+.sy-mark {
+  flex: none;
+  display: block;
+  color: var(--sy-mark-neutral);
+}
+
+.sy-mark[data-tone="running"],
+.sy-status[data-tone="running"] .sy-mark {
+  color: var(--sy-mark-running);
+}
+
+.sy-mark[data-tone="waiting"] {
+  color: var(--sy-mark-waiting);
+}
+
+.sy-mark[data-tone="finished"] {
+  color: var(--sy-mark-finished);
+}
+
+.sy-mark[data-tone="failed"] {
+  color: var(--sy-mark-failed);
+}
+
+.sy-mark[data-tone="merged"] {
+  color: var(--sy-mark-merged);
+}
+
+.sy-mark-cut {
+  stroke: var(--sy-on-mark);
+}
+
+.sy-mark-cut[data-fill="true"] {
+  fill: var(--sy-on-mark);
+  stroke: none;
+}
+
+.sy-mark-turn {
+  transform-origin: 8px 8px;
+  animation: sy-spin 1.1s linear infinite;
+}
+
+.sy-mark-turn[data-slow="true"] {
+  animation-duration: 3s;
+}
+
 .sy-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 20px;
-  padding: 0 var(--sy-space-2);
-  border-radius: var(--sy-radius-pill);
+  gap: 6px;
   font-size: var(--sy-text-sm);
   font-weight: var(--sy-weight-medium);
+  line-height: 16px;
   white-space: nowrap;
   color: var(--sy-status-queued);
-  background: var(--sy-status-queued-bg);
 }
 
 .sy-status[data-tone="running"] {
   color: var(--sy-status-running);
-  background: var(--sy-status-running-bg);
 }
 
 .sy-status[data-tone="waiting"] {
   color: var(--sy-status-waiting);
-  background: var(--sy-status-waiting-bg);
 }
 
 .sy-status[data-tone="finished"] {
   color: var(--sy-status-finished);
-  background: var(--sy-status-finished-bg);
 }
 
 .sy-status[data-tone="failed"] {
   color: var(--sy-status-failed);
-  background: var(--sy-status-failed-bg);
 }
 
 .sy-status[data-tone="merged"] {
   color: var(--sy-status-merged);
-  background: var(--sy-status-merged-bg);
 }
 
-.sy-status-dot {
-  width: 8px;
-  height: 8px;
-}
-
-.sy-status[data-tone="running"] .sy-status-dot {
-  animation: sy-pulse 1.6s var(--sy-ease) infinite;
-}
-
-@keyframes sy-pulse {
-  50% {
-    opacity: 0.35;
+@keyframes sy-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sy-status[data-tone="running"] .sy-status-dot {
+  .sy-mark-turn {
     animation: none;
   }
+}
+
+/* ---- Who: an agent's initials ---- */
+.sy-agent-tile {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--sy-surface-selected);
+  color: var(--sy-text-muted);
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+
+.sy-agent-tile::before {
+  content: attr(data-initials);
+}
+
+/* ---- Count badge ---- */
+.sy-badge {
+  display: inline-block;
+  flex: none;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--sy-radius-pill);
+  background: var(--sy-surface-selected);
+  color: var(--sy-text-muted);
+  font-size: var(--sy-text-xs);
+  font-weight: var(--sy-weight-bold);
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.sy-badge[data-tone="waiting"] {
+  background: var(--sy-status-waiting-bg);
+  color: var(--sy-status-waiting);
+}
+
+/* ---- Change counts ---- */
+.sy-changes {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--sy-text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sy-changes-added {
+  color: var(--sy-status-finished);
+}
+
+.sy-changes-removed {
+  color: var(--sy-status-failed);
+}
+
+/* ---- Progress ---- */
+.sy-progress {
+  display: flex;
+  gap: 2px;
+  height: 4px;
+}
+
+.sy-progress > span {
+  flex: 1;
+  border-radius: 2px;
+  background: var(--sy-surface-selected);
+}
+
+.sy-progress > span[data-state="done"] {
+  background: var(--sy-mark-running);
+}
+
+.sy-progress > span[data-state="now"] {
+  background: linear-gradient(90deg, var(--sy-mark-running) 45%, var(--sy-surface-selected) 45%);
 }
 
 /* ---- Kbd ---- */
 .sy-kbd {
   display: inline-flex;
+  flex: none;
   gap: 2px;
 }
 
@@ -413,27 +729,53 @@
   min-width: 18px;
   height: 18px;
   padding: 0 4px;
-  border: 1px solid var(--sy-border);
-  border-bottom-width: 2px;
-  border-radius: var(--sy-radius-sm);
-  background: var(--sy-surface-sunken);
+  border-radius: 4px;
+  background: var(--sy-surface-selected);
   color: var(--sy-text-muted);
   font-family: var(--sy-font);
   font-size: var(--sy-text-xs);
-  line-height: 15px;
+  line-height: 18px;
   text-align: center;
+}
+
+.sy-button[data-variant="primary"] .sy-kbd kbd {
+  background: var(--sy-on-ink-soft);
+  color: inherit;
+}
+
+/* ---- Code: commands, paths, what an agent wants to run ---- */
+.sy-code {
+  margin: 0;
+  padding: 9px 11px;
+  max-height: 320px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--sy-surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--sy-border-soft);
+  font-family: var(--sy-font-mono);
+  font-size: var(--sy-text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
 }
 
 /* ---- Empty state, banner, spinner ---- */
 .sy-empty {
   display: flex;
+  flex: 1;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--sy-space-3);
+  gap: var(--sy-space-2);
   padding: var(--sy-space-8) var(--sy-space-6);
   text-align: center;
   color: var(--sy-text-muted);
+}
+
+.sy-empty > svg {
+  margin-bottom: var(--sy-space-1);
+  color: var(--sy-text-faint);
 }
 
 .sy-empty h2 {
@@ -441,51 +783,66 @@
 }
 
 .sy-empty p {
-  max-width: 440px;
+  max-width: 400px;
+}
+
+.sy-empty .sy-button {
+  margin-top: var(--sy-space-3);
 }
 
 .sy-banner {
   display: flex;
-  align-items: flex-start;
-  gap: var(--sy-space-2);
-  padding: var(--sy-space-2) var(--sy-space-3);
-  border: 1px solid var(--sy-border);
-  border-radius: var(--sy-radius-md);
-  background: var(--sy-surface);
+  align-items: center;
+  gap: 10px;
+  padding: 9px var(--sy-space-3);
+  border-radius: var(--sy-radius-lg);
+  background: var(--sy-surface-sunken);
 }
 
-.sy-banner[data-tone="warning"] {
-  border-color: var(--sy-status-waiting);
-  background: var(--sy-status-waiting-bg);
-}
-
-.sy-banner[data-tone="danger"] {
-  border-color: var(--sy-status-failed);
-  background: var(--sy-status-failed-bg);
+.sy-banner > svg {
+  flex: none;
+  color: var(--sy-text-muted);
 }
 
 .sy-banner[data-tone="info"] {
-  border-color: var(--sy-status-running);
-  background: var(--sy-status-running-bg);
+  background: var(--sy-accent-bg);
+}
+
+.sy-banner[data-tone="info"] > svg {
+  color: var(--sy-accent-text);
+}
+
+.sy-banner[data-tone="warning"] {
+  background: var(--sy-status-waiting-bg);
+}
+
+.sy-banner[data-tone="warning"] > svg {
+  color: var(--sy-status-waiting);
+}
+
+.sy-banner[data-tone="danger"] {
+  background: var(--sy-status-failed-bg);
+}
+
+.sy-banner[data-tone="danger"] > svg {
+  color: var(--sy-status-failed);
 }
 
 .sy-banner-body {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .sy-spinner {
   width: 14px;
   height: 14px;
-  border: 2px solid var(--sy-border);
-  border-top-color: var(--sy-accent);
+  border: 2px solid var(--sy-surface-selected);
+  border-top-color: var(--sy-text-muted);
   border-radius: 50%;
   animation: sy-spin 700ms linear infinite;
-}
-
-@keyframes sy-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -498,52 +855,82 @@
 .sy-toasts {
   position: fixed;
   right: var(--sy-space-4);
-  bottom: calc(var(--sy-statusbar-height) + var(--sy-space-3));
+  bottom: var(--sy-space-4);
   z-index: 60;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sy-space-2);
   width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+/* Above the message box, so its button stays in reach. */
+body:has(.sy-composer) .sy-toasts {
+  bottom: 96px;
 }
 
 .sy-toast {
   display: flex;
   align-items: flex-start;
-  gap: var(--sy-space-2);
-  padding: var(--sy-space-3);
-  border: 1px solid var(--sy-border);
-  border-radius: var(--sy-radius-md);
+  gap: 10px;
+  padding: 10px 8px 10px 12px;
+  border-radius: var(--sy-radius-lg);
   background: var(--sy-surface-raised);
   box-shadow: var(--sy-shadow-raised);
+  pointer-events: auto;
+  transition:
+    opacity var(--sy-dur-slow) var(--sy-ease-out),
+    transform var(--sy-dur-slow) var(--sy-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(12px);
+  }
 }
 
-.sy-toast[data-tone="danger"] {
-  border-color: var(--sy-status-failed);
+.sy-toast > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--sy-text-muted);
+}
+
+.sy-toast[data-tone="success"] > svg {
+  color: var(--sy-mark-finished);
+}
+
+.sy-toast[data-tone="danger"] > svg {
+  color: var(--sy-mark-failed);
 }
 
 .sy-toast-body {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-/* ---- Card, panel, section ---- */
+/* ---- A screen that broke ---- */
+.sy-broken {
+  display: block;
+  margin-top: var(--sy-space-3);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* ---- Card, section, facts ---- */
 .sy-card {
-  border: 1px solid var(--sy-border);
   border-radius: var(--sy-radius-lg);
   background: var(--sy-surface);
+  box-shadow: var(--sy-shadow-card);
 }
 
 .sy-section-title {
-  font-size: var(--sy-text-xs);
+  font-size: var(--sy-text-sm);
   font-weight: var(--sy-weight-bold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--sy-text-faint);
 }
 
 .sy-facts {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: var(--sy-space-1) var(--sy-space-4);
+  gap: 6px var(--sy-space-5);
   margin: 0;
 }
 
@@ -561,42 +948,109 @@
 /* ---- Split pane ---- */
 .sy-split {
   display: flex;
+  flex: 1;
   min-height: 0;
   min-width: 0;
-  height: 100%;
 }
 
-.sy-split-handle {
+.sy-split-side {
   flex: none;
-  width: 5px;
-  margin: 0 -2px;
-  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sy-split-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* One pixel to see, nine to grab. */
+.sy-split-handle {
+  position: relative;
+  flex: none;
+  width: 1px;
+  background: var(--sy-border);
   cursor: col-resize;
-  background: transparent;
-  border: none;
-  padding: 0;
+  touch-action: none;
+}
+
+.sy-split-handle::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+  z-index: 2;
 }
 
 .sy-split-handle:hover,
+.sy-split-handle[data-dragging="true"],
 .sy-split-handle:focus-visible {
-  background: var(--sy-accent);
+  background: var(--sy-focus);
   outline: none;
+  box-shadow: 0 0 0 1px var(--sy-focus);
+}
+
+/* In a narrow space the first pane goes above the second. */
+.sy-split-room {
+  container: split / inline-size;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+@container split (max-width: 640px) {
+  .sy-split {
+    flex-direction: column;
+  }
+
+  .sy-split-side {
+    width: auto !important;
+    max-height: 38%;
+    border-bottom: 1px solid var(--sy-border);
+  }
+
+  .sy-split-handle {
+    display: none;
+  }
 }
 
 /* ---- Command palette ---- */
 .sy-palette {
-  margin-top: 12vh;
+  margin-top: 14vh;
   width: min(620px, calc(100vw - 48px));
+}
+
+/* It opens hundreds of times a day, from the keyboard. */
+.sy-palette[open] {
+  transition: none;
+}
+
+.sy-palette .sy-dialog-header {
+  padding: 0;
+}
+
+.sy-palette .sy-dialog-body {
+  padding: 0;
 }
 
 .sy-palette-input {
   width: 100%;
-  height: 44px;
+  height: 50px;
   padding: 0 var(--sy-space-4);
   border: none;
-  border-bottom: 1px solid var(--sy-border);
+  border-bottom: 1px solid var(--sy-border-soft);
   background: transparent;
   font-size: var(--sy-text-lg);
+}
+
+.sy-palette-input::placeholder {
+  color: var(--sy-text-faint);
+  opacity: 1;
 }
 
 .sy-palette-input:focus-visible {
@@ -604,20 +1058,76 @@
 }
 
 .sy-palette-list {
-  max-height: 50vh;
+  max-height: 52vh;
   overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.sy-palette-list .sy-option {
+  min-height: 34px;
+}
+
+.sy-palette-list .sy-option svg {
+  flex: none;
+}
+
+.sy-palette-list .sy-option svg:not(.sy-mark) {
+  color: var(--sy-text-muted);
 }
 
 .sy-palette-group {
-  padding: var(--sy-space-2) var(--sy-space-3) var(--sy-space-1);
+  padding: var(--sy-space-2) 10px var(--sy-space-1);
+  font-size: var(--sy-text-xs);
+  font-weight: var(--sy-weight-bold);
+  color: var(--sy-text-faint);
+}
+
+.sy-palette-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  color: var(--sy-text-faint);
 }
 
 .sy-palette-hint {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
   margin-left: auto;
 }
 
+.sy-shortcuts {
+  columns: 2;
+  column-gap: var(--sy-space-7);
+}
+
+.sy-shortcuts section {
+  margin-bottom: var(--sy-space-5);
+  break-inside: avoid;
+}
+
+.sy-shortcuts dl {
+  margin: 4px 0 0;
+}
+
+.sy-shortcuts dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sy-space-4);
+  min-height: 30px;
+  border-bottom: 1px solid var(--sy-border-soft);
+}
+
+.sy-shortcuts dd {
+  flex: none;
+  margin: 0;
+}
+
 .sy-palette-empty {
-  padding: var(--sy-space-5);
+  padding: var(--sy-space-6);
   text-align: center;
   color: var(--sy-text-muted);
 }
@@ -631,13 +1141,17 @@
 .sy-table th,
 .sy-table td {
   padding: var(--sy-space-2) var(--sy-space-3);
-  border-bottom: 1px solid var(--sy-border);
+  border-bottom: 1px solid var(--sy-border-soft);
   text-align: left;
   vertical-align: top;
 }
 
+.sy-table tr:last-child td {
+  border-bottom: none;
+}
+
 .sy-table th {
-  color: var(--sy-text-muted);
+  color: var(--sy-text-faint);
   font-weight: var(--sy-weight-medium);
   font-size: var(--sy-text-sm);
 }
@@ -646,4 +1160,175 @@
 .sy-table th.sy-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sy-table tfoot th,
+.sy-table tfoot td {
+  border-top: 1px solid var(--sy-border-soft);
+  border-bottom: none;
+  font-weight: var(--sy-weight-medium);
+}
+
+.sy-table tfoot th {
+  color: inherit;
+  font-size: inherit;
+}
+
+/* Figures side by side, each under its name. */
+.sy-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--sy-space-4) var(--sy-space-3);
+  margin: 0;
+  padding: 14px 16px 16px;
+}
+
+.sy-figures dt {
+  color: var(--sy-text-faint);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-figures dd {
+  margin: 2px 0 0;
+  font-size: var(--sy-text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Settings: groups of rows ---- */
+.sy-settings {
+  container: settings / inline-size;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.sy-settings-index {
+  flex: none;
+  width: 218px;
+  padding: var(--sy-space-5) 0 var(--sy-space-5) var(--sy-space-3);
+  overflow: auto;
+}
+
+@container settings (max-width: 600px) {
+  .sy-settings-index {
+    display: none;
+  }
+}
+
+.sy-settings-page {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--sy-space-5) var(--sy-space-6) 0;
+  scroll-padding-top: var(--sy-space-5);
+}
+
+.sy-settings-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sy-space-7);
+  max-width: 680px;
+  margin: 0 auto;
+  padding-bottom: 30vh;
+}
+
+.sy-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sy-group > h2 {
+  outline: none;
+}
+
+.sy-group-rows {
+  margin-top: 7px;
+  border-radius: var(--sy-radius-lg);
+  background: var(--sy-surface);
+  box-shadow: var(--sy-shadow-card);
+}
+
+.sy-group-rows > * {
+  padding: 11px 15px;
+}
+
+.sy-group-rows > * + * {
+  border-top: 1px solid var(--sy-border-soft);
+}
+
+.sy-group-rows > .sy-table {
+  padding: 0;
+}
+
+/* A wide table scrolls in its card. */
+.sy-group-rows:has(> .sy-table),
+.sy-card:has(> .sy-table) {
+  overflow-x: auto;
+}
+
+.sy-table th:first-child {
+  min-width: 150px;
+}
+
+.sy-group-rows > .sy-banner {
+  border-radius: 0;
+}
+
+.sy-group-end {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.sy-setting {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-5);
+  min-height: 46px;
+}
+
+.sy-setting-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.sy-setting-text > label {
+  display: block;
+}
+
+.sy-setting > .sy-field {
+  flex: none;
+  width: 240px;
+}
+
+.sy-group-field {
+  margin-top: 7px;
+}
+
+/* A thing in a list: its name, what there is to know, what you can do. */
+.sy-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sy-space-3);
+  min-height: 48px;
+}
+
+.sy-item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.sy-item-main > strong {
+  font-weight: var(--sy-weight-medium);
+}
+
+/* ---- Terminals ---- */
+
+/* xterm.js draws its own scroll bar, 14 px wide. This makes it the thin pill
+   that the rest of the app has. */
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  border: 4px solid transparent;
+  border-radius: var(--sy-radius-pill);
+  background-clip: padding-box;
 }

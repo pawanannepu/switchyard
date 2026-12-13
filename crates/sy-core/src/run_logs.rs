@@ -1,7 +1,10 @@
 //! Reading a run's saved output (spec 0002, AC-12, `run.log_read`).
 
+use sy_adapter_api::PtySize;
+
 use crate::model::{LogState, Run};
 use crate::ports::{RunLog, RunLogError};
+use crate::terminal::{Frame, Terminals};
 
 /// One read of a run's log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +83,74 @@ pub fn read_run_log(
     })
 }
 
+/// Most of a log that is drawn to find a run's last frame. Full screen
+/// programs draw everything again often, so its end is enough.
+const REPLAY_BYTES: u64 = 64 * 1024 * 1024;
+/// How much is drawn at a time.
+const REPLAY_CHUNK: usize = 1024 * 1024;
+
+/// What a run's terminal showed last, drawn again from its log (spec 0032,
+/// AC-9): for a run whose engine ended before it did. `size` is the
+/// terminal's, when known; otherwise it is read off the positions the program
+/// drew at. Blocks on the file.
+pub fn replay_frame(
+    log: &dyn RunLog,
+    run: &Run,
+    terminals: &dyn Terminals,
+    size: Option<PtySize>,
+) -> Result<Frame, LogReadError> {
+    let end = read_run_log(log, run, None, 0, 0)?.log_bytes;
+    let start = end.saturating_sub(REPLAY_BYTES);
+    let size = match size {
+        Some(size) => size,
+        None => {
+            let tail = end.saturating_sub(REPLAY_CHUNK as u64);
+            drawn_size(&read_run_log(log, run, None, tail, REPLAY_CHUNK)?.data)
+        }
+    };
+    let mut screen = terminals.open(size);
+    let mut at = start;
+    while at < end {
+        let chunk = read_run_log(log, run, None, at, REPLAY_CHUNK)?;
+        if chunk.data.is_empty() {
+            break;
+        }
+        screen.feed(&chunk.data);
+        at += chunk.data.len() as u64;
+    }
+    Ok(screen.last_frame())
+}
+
+/// The smallest usual terminal that holds every position `output` drew at
+/// (`CSI row;col H` and `CSI col G`).
+fn drawn_size(output: &[u8]) -> PtySize {
+    let (mut cols, mut rows) = (80_u16, 24_u16);
+    for (i, _) in output.iter().enumerate().filter(|(_, b)| **b == 0x1b) {
+        let Some(body) = output[i..].strip_prefix(b"\x1b[") else {
+            continue;
+        };
+        let end = body
+            .iter()
+            .take(12)
+            .position(|b| !b.is_ascii_digit() && *b != b';');
+        let Some(end) = end else { continue };
+        let text = std::str::from_utf8(&body[..end]).unwrap_or_default();
+        let mut numbers = text.split(';').map(|n| n.parse::<u16>().unwrap_or(1));
+        match body[end] {
+            b'H' => {
+                rows = rows.max(numbers.next().unwrap_or(1));
+                cols = cols.max(numbers.next().unwrap_or(1));
+            }
+            b'G' => cols = cols.max(numbers.next().unwrap_or(1)),
+            _ => {}
+        }
+    }
+    PtySize {
+        cols: cols.min(500),
+        rows: rows.min(300),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -149,6 +220,7 @@ mod tests {
             status,
             exit_code: None,
             end_reason: None,
+            end_detail: None,
             pid: None,
             pgid: None,
             pid_started_at: None,
@@ -240,5 +312,21 @@ mod tests {
         let log = MemLog::with(&r.id, b"good");
         let chunk = read_run_log(&log, &r, None, 0, 100).unwrap();
         assert_eq!((chunk.data, chunk.eof), (b"good".to_vec(), true));
+    }
+
+    #[test]
+    fn a_terminals_size_should_be_read_off_what_was_drawn() {
+        let size = |out: &[u8]| {
+            let s = drawn_size(out);
+            (s.cols, s.rows)
+        };
+        assert_eq!(
+            [
+                size(b"plain text\r\n"),
+                size(b"\x1b[1;1Hx\x1b[47;160Hy\x1b[173Gz\x1b[9999999999999m"),
+                size(b"\x1b[5000;9000H\x1b["),
+            ],
+            [(80, 24), (173, 47), (500, 300)]
+        );
     }
 }

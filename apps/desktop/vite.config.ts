@@ -33,5 +33,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
+    // Other stylesheets load empty; the contrast test reads this one.
+    css: { include: [/tokens\.css/] },
   },
 });

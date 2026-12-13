@@ -29,6 +29,73 @@ function Svg({ size = 16, label, className, children }: IconProps & { children: 
 }
 
 export const Icon = {
+  ArrowUp: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M8 13V3.5M4 7l4-4 4 4" />
+    </Svg>
+  ),
+  ArrowDown: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M8 3v9.5M4 9l4 4 4-4" />
+    </Svg>
+  ),
+  ArrowRight: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M3 8h9.5M9 4l4 4-4 4" />
+    </Svg>
+  ),
+  More: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth={2.4} />
+    </Svg>
+  ),
+  Sidebar: (p: IconProps) => (
+    <Svg {...p}>
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+      <path d="M6.25 3v10" />
+    </Svg>
+  ),
+  Cards: (p: IconProps) => (
+    <Svg {...p}>
+      <rect x="2" y="2.5" width="5" height="4.75" rx="1" />
+      <rect x="9" y="2.5" width="5" height="4.75" rx="1" />
+      <rect x="2" y="9" width="5" height="4.75" rx="1" />
+      <rect x="9" y="9" width="5" height="4.75" rx="1" />
+    </Svg>
+  ),
+  Chart: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M2.5 13.5h11M4.5 11V7.5M8 11V3M11.5 11V5.5" />
+    </Svg>
+  ),
+  Copy: (p: IconProps) => (
+    <Svg {...p}>
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+      <path d="M10.5 5.5V4A1.5 1.5 0 009 2.5H4A1.5 1.5 0 002.5 4v5A1.5 1.5 0 004 10.5h1.5" />
+    </Svg>
+  ),
+  Clock: (p: IconProps) => (
+    <Svg {...p}>
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M8 4.75V8l2.25 1.5" />
+    </Svg>
+  ),
+  Bolt: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M9 1.75L3.5 9H8l-1 5.25L12.5 7H8z" />
+    </Svg>
+  ),
+  Eye: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+    </Svg>
+  ),
+  Shield: (p: IconProps) => (
+    <Svg {...p}>
+      <path d="M8 1.75l5 2v4c0 3.2-2.1 5.4-5 6.5-2.9-1.1-5-3.3-5-6.5v-4z" />
+    </Svg>
+  ),
   Plus: (p: IconProps) => (
     <Svg {...p}>
       <path d="M8 3v10M3 8h10" />
@@ -85,8 +152,9 @@ export const Icon = {
   ),
   Settings: (p: IconProps) => (
     <Svg {...p}>
-      <circle cx="8" cy="8" r="2" />
-      <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" />
+      <path d="M2 5h6.5M12.5 5H14M2 11h1.5M7.5 11H14" />
+      <circle cx="10.5" cy="5" r="1.9" />
+      <circle cx="5.5" cy="11" r="1.9" />
     </Svg>
   ),
   Terminal: (p: IconProps) => (
@@ -157,15 +225,16 @@ export const Icon = {
       <path d="M8 6.5v3M8 11.5v.01" />
     </Svg>
   ),
+  Keyboard: (p: IconProps) => (
+    <Svg {...p}>
+      <rect x="1.75" y="4" width="12.5" height="8" rx="1.5" />
+      <path d="M4.5 6.75h.01M7 6.75h.01M9.5 6.75h.01M12 6.75h-.01M5.5 9.5h5" />
+    </Svg>
+  ),
   Info: (p: IconProps) => (
     <Svg {...p}>
       <circle cx="8" cy="8" r="6" />
       <path d="M8 7.5v3.5M8 5v.01" />
-    </Svg>
-  ),
-  Bell: (p: IconProps) => (
-    <Svg {...p}>
-      <path d="M4 11V7a4 4 0 018 0v4l1.5 1.5h-11zM6.5 13.5a1.5 1.5 0 003 0" />
     </Svg>
   ),
   BellOff: (p: IconProps) => (
@@ -205,38 +274,6 @@ export const Icon = {
     <Svg {...p}>
       <circle cx="5" cy="10.5" r="3" />
       <path d="M7.2 8.3L13.5 2M11 4.5l1.5 1.5" />
-    </Svg>
-  ),
-  Cloud: (p: IconProps) => (
-    <Svg {...p}>
-      <path d="M4.5 12.5a3 3 0 01-.3-6 4 4 0 017.7 1 2.5 2.5 0 01.1 5z" />
-    </Svg>
-  ),
-  Dot: (p: IconProps) => (
-    <Svg {...p}>
-      <circle cx="8" cy="8" r="3.5" fill="currentColor" stroke="none" />
-    </Svg>
-  ),
-  Ring: (p: IconProps) => (
-    <Svg {...p}>
-      <circle cx="8" cy="8" r="3.5" />
-    </Svg>
-  ),
-  Half: (p: IconProps) => (
-    <Svg {...p}>
-      <circle cx="8" cy="8" r="4.5" />
-      <path d="M8 3.5a4.5 4.5 0 010 9z" fill="currentColor" stroke="none" />
-    </Svg>
-  ),
-  Sun: (p: IconProps) => (
-    <Svg {...p}>
-      <circle cx="8" cy="8" r="3" />
-      <path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1" />
-    </Svg>
-  ),
-  Moon: (p: IconProps) => (
-    <Svg {...p}>
-      <path d="M13 9.5A5.5 5.5 0 016.5 3a5.5 5.5 0 106.5 6.5z" />
     </Svg>
   ),
 };

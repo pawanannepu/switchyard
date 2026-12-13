@@ -4,8 +4,9 @@
 import { useEffect, useState } from "react";
 import type { Project, ProjectAddParams, ProjectInitPreview, ProjectInspectResult } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
+import { inTauri, pickFolder } from "../../engine/host.ts";
 import { strings } from "../../strings.ts";
-import { Banner, Checkbox, TextField } from "../../ui/index.ts";
+import { Banner, Button, Checkbox, Icon, TextField } from "../../ui/index.ts";
 import { errorText, hasCode } from "./errors.ts";
 import { useWorkStore } from "./store.ts";
 
@@ -60,6 +61,49 @@ export function useFolder(path: string): { state: FolderState; recheck: () => vo
       setRound((r) => r + 1);
     },
   };
+}
+
+/** Choose a folder, or type its path. `data-start` marks where focus belongs. */
+export function FolderField({
+  path,
+  state,
+  onChange,
+}: {
+  path: string;
+  state: FolderState;
+  onChange: (path: string) => void;
+}) {
+  const p = strings.work.projects;
+  return (
+    <div className="sy-folder">
+      <TextField
+        label={p.path}
+        hint={state.status === "checking" ? p.checking : p.pathHint}
+        error={state.status === "failed" ? state.error : null}
+        value={path}
+        placeholder={p.pathExample}
+        spellCheck={false}
+        autoComplete="off"
+        {...(inTauri ? {} : { "data-start": true })}
+        onChange={(e) => {
+          onChange(e.target.value);
+        }}
+      />
+      {inTauri && (
+        <Button
+          data-start
+          icon={<Icon.Folder />}
+          onClick={() => {
+            void pickFolder(p.addTitle).then((chosen) => {
+              if (chosen) onChange(chosen);
+            });
+          }}
+        >
+          {p.choose}
+        </Button>
+      )}
+    </div>
+  );
 }
 
 export interface InitChoice {

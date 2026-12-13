@@ -31,12 +31,59 @@ pub enum ApprovalNotice {
     },
 }
 
+/// Your answer to an approval (`approval.respond`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Answer {
+    /// Allow or refuse.
+    pub approve: bool,
+    /// Also allow what its `always` names, from now on.
+    pub always: bool,
+    /// A question's answers, one list per question.
+    pub answers: Vec<Vec<String>>,
+    /// A message for the agent.
+    pub message: Option<String>,
+}
+
+impl Answer {
+    /// Why this can't answer `approval`, if it can't.
+    pub fn refused(&self, approval: &Approval) -> Option<&'static str> {
+        if !self.approve {
+            return (self.always || !self.answers.is_empty())
+                .then_some("a refusal takes only a message");
+        }
+        if self.always && approval.detail.get("always").is_none() {
+            return Some("this request can only be allowed once");
+        }
+        let asked = approval
+            .detail
+            .get("questions")
+            .and_then(Value::as_array)
+            .filter(|_| approval.kind == ApprovalKind::Question);
+        match asked {
+            None if !self.answers.is_empty() => Some("only a question takes answers"),
+            Some(asked)
+                if self.answers.len() != asked.len()
+                    || self
+                        .answers
+                        .iter()
+                        .any(|a| a.is_empty() || a.iter().any(|t| t.trim().is_empty())) =>
+            {
+                Some("answer every question")
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Why `approval.respond` changed nothing.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RespondError {
     /// No approval has that id.
     #[error("approval not found")]
     NotFound,
+    /// The answer doesn't fit what was asked.
+    #[error("{0}")]
+    Invalid(&'static str),
     /// It already left `pending` (another answer, the run's end, its hook closing).
     #[error("approval is no longer pending")]
     NotPending,
@@ -45,9 +92,28 @@ pub enum RespondError {
     Store(StoreError),
 }
 
+/// What a request asks you to do, in one line: for a card, where nothing else
+/// says what its summary is about.
+pub(super) fn asks_you_to(request: &ApprovalRequest) -> String {
+    let summary = &request.summary;
+    let text = match &request.detail {
+        ApprovalDetail::Command { .. } => format!("Run {summary}"),
+        ApprovalDetail::FileEdit { path, .. } => format!("Edit {path}"),
+        ApprovalDetail::Fetch { url } => format!("Open {url}"),
+        ApprovalDetail::McpTool { server, tool, .. } => format!("Use {tool} from {server}"),
+        ApprovalDetail::Folder { path } => format!("Use {path}, outside the workspace"),
+        ApprovalDetail::Plan { .. } => "Go ahead with its plan".to_owned(),
+        ApprovalDetail::Question { .. }
+        | ApprovalDetail::Trust { .. }
+        | ApprovalDetail::Other { .. } => summary.clone(),
+    };
+    cut_summary(&text)
+}
+
 /// The row for a decoder's request: the kind from the detail's variant, the
-/// summary cut to 200 characters, and the detail's typed fields plus `raw`,
-/// with `raw` cut (and `raw_truncated: true`) so the JSON fits 64 KiB.
+/// summary cut to 200 characters, and the detail's typed fields, the agent's
+/// `reason`, what `always` covers, and `raw`, cut (with `raw_truncated:
+/// true`) so the JSON fits 64 KiB.
 pub fn new_approval(run: &RunId, request: ApprovalRequest) -> NewApproval {
     let kind = ApprovalKind::parse(request.detail.kind()).unwrap_or(ApprovalKind::Other);
     NewApproval {
@@ -55,7 +121,7 @@ pub fn new_approval(run: &RunId, request: ApprovalRequest) -> NewApproval {
         run_id: run.clone(),
         kind,
         summary: cut_summary(&request.summary),
-        detail: detail_json(request.detail, request.raw),
+        detail: detail_json(request.detail, request.reason, request.always, request.raw),
     }
 }
 
@@ -87,6 +153,13 @@ fn typed_fields(detail: ApprovalDetail) -> Map<String, Value> {
             put("tool", Value::String(tool));
             put("input", input);
         }
+        ApprovalDetail::Question { questions } => {
+            put("questions", serde_json::json!(questions));
+        }
+        ApprovalDetail::Plan { plan } => put("plan", Value::String(plan)),
+        ApprovalDetail::Folder { path } | ApprovalDetail::Trust { path } => {
+            put("path", Value::String(path));
+        }
         ApprovalDetail::Other { tool, input } => {
             put("tool", Value::String(tool));
             put("input", input);
@@ -104,8 +177,18 @@ fn cut_bytes(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
-fn detail_json(detail: ApprovalDetail, raw: Value) -> Value {
+fn detail_json(
+    detail: ApprovalDetail,
+    reason: Option<String>,
+    always: Option<String>,
+    raw: Value,
+) -> Value {
     let mut map = typed_fields(detail);
+    for (key, text) in [("reason", reason), ("always", always)] {
+        if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
+            map.insert(key.to_owned(), Value::String(text));
+        }
+    }
     map.insert("raw".to_owned(), raw);
     let whole = Value::Object(map);
     if whole.to_string().len() <= APPROVAL_DETAIL_BYTES {
@@ -155,7 +238,9 @@ mod tests {
             ApprovalRequest {
                 key: "k".into(),
                 summary: "é".repeat(250),
+                reason: None,
                 detail,
+                always: None,
                 raw,
             },
         )
@@ -236,5 +321,108 @@ mod tests {
                 (&json!("https://example.com"), &json!(true))
             );
         }
+    }
+
+    #[test]
+    fn a_card_should_say_what_a_request_asks_you_to_do() {
+        let line = |detail| {
+            asks_you_to(&ApprovalRequest {
+                key: "k".into(),
+                summary: "npm test".into(),
+                reason: None,
+                detail,
+                always: None,
+                raw: Value::Null,
+            })
+        };
+        assert_eq!(
+            [
+                line(ApprovalDetail::Command {
+                    command: "npm test\nls".into(),
+                    cwd: None
+                }),
+                line(ApprovalDetail::FileEdit {
+                    path: "a.rs".into(),
+                    diff: None
+                }),
+                line(ApprovalDetail::Folder {
+                    path: "/etc".into()
+                }),
+                line(ApprovalDetail::Trust { path: "/w".into() }),
+            ],
+            [
+                "Run npm test",
+                "Edit a.rs",
+                "Use /etc, outside the workspace",
+                "npm test"
+            ]
+        );
+    }
+
+    fn pending(detail: Value, kind: ApprovalKind) -> Approval {
+        Approval {
+            id: ApprovalId::new(),
+            run_id: RunId::new(),
+            workspace_id: crate::ids::WorkspaceId::new(),
+            kind,
+            summary: "s".into(),
+            detail,
+            status: crate::model::ApprovalStatus::Pending,
+            requested_at: 1,
+            decided_at: None,
+            decided_by: None,
+            decided_by_ref: None,
+            message: None,
+            always: false,
+            answers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_answer_should_fit_what_was_asked() {
+        let yes = Answer {
+            approve: true,
+            ..Answer::default()
+        };
+        let always = Answer {
+            always: true,
+            ..yes.clone()
+        };
+        let picked = |answers: &[&[&str]]| Answer {
+            answers: answers
+                .iter()
+                .map(|a| a.iter().map(|t| (*t).to_owned()).collect())
+                .collect(),
+            ..yes.clone()
+        };
+        let once = pending(json!({ "command": "ls" }), ApprovalKind::Command);
+        let offered = pending(
+            json!({ "command": "ls", "always": "ls *" }),
+            ApprovalKind::Command,
+        );
+        let question = pending(
+            json!({ "questions": [{ "question": "A?" }, { "question": "B?" }] }),
+            ApprovalKind::Question,
+        );
+        assert_eq!(
+            [
+                yes.refused(&once),
+                always.refused(&offered),
+                picked(&[&["x"], &["y", "z"]]).refused(&question),
+                Answer::default().refused(&question),
+            ],
+            [None; 4]
+        );
+        assert!(
+            [
+                always.refused(&once),
+                picked(&[&["x"]]).refused(&once),
+                yes.refused(&question),
+                picked(&[&["x"]]).refused(&question),
+                picked(&[&["x"], &[" "]]).refused(&question),
+            ]
+            .iter()
+            .all(Option::is_some)
+        );
     }
 }

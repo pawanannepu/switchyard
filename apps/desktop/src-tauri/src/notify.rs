@@ -13,14 +13,14 @@ use sy_protocol::{
 use tauri::{AppHandle, State};
 use tauri_plugin_notification::NotificationExt;
 
-/// At most one notification per workspace in this window.
+/// At most one notification per workspace and reason in this window.
 const THROTTLE: Duration = Duration::from_secs(10);
 /// Activating the app this soon after a notification opens its workspace.
 const NAVIGATE_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct State_ {
-    last: HashMap<String, Instant>,
+    last: HashMap<(String, &'static str), Instant>,
     window_focused: bool,
     viewing: Option<String>,
     pending: Option<(String, Instant)>,
@@ -40,6 +40,9 @@ fn heading(reason: AttentionReason) -> &'static str {
     match reason {
         AttentionReason::WaitingInput => "An agent needs you",
         AttentionReason::Approval => "An agent asks for permission",
+        AttentionReason::Question => "An agent has a question",
+        AttentionReason::TurnDone => "An agent is done, your turn",
+        AttentionReason::AgentError => "An agent hit an error",
         AttentionReason::Finished => "An agent finished",
         AttentionReason::Failed => "An agent failed",
     }
@@ -76,13 +79,14 @@ impl Notifier {
                 return;
             }
             let now = Instant::now();
+            let key = (id.clone(), heading(attention.reason));
             if s.last
-                .get(&id)
+                .get(&key)
                 .is_some_and(|at| now.duration_since(*at) < THROTTLE)
             {
                 return;
             }
-            s.last.insert(id.clone(), now);
+            s.last.insert(key, now);
             s.last
                 .retain(|_, at| now.duration_since(*at) < THROTTLE * 6);
             s.pending = Some((id, now));

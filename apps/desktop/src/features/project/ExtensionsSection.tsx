@@ -9,6 +9,7 @@ import {
   Button,
   Icon,
   IconButton,
+  SettingsGroup,
   Switch,
   TextArea,
   TextField,
@@ -114,14 +115,11 @@ export function ExtensionsSection({ projectId }: { projectId: string }) {
   };
 
   return (
-    <section className="sy-stack" aria-labelledby="ps-ext">
-      <h2 id="ps-ext">{t.title}</h2>
-      <p className="sy-muted">{t.intro}</p>
+    <SettingsGroup id="ps-ext" title={t.title} intro={t.intro}>
       {list.length === 0 && !draft && <p className="sy-faint">{t.none}</p>}
       {list.map((e) => (
-        <div key={e.id} className="sy-row sy-card" style={{ padding: "var(--sy-space-2) var(--sy-space-3)" }}>
-          <Icon.Plug />
-          <div style={{ flex: 1 }}>
+        <div key={e.id} className="sy-item">
+          <div className="sy-item-main">
             <strong>{e.name}</strong> <span className="sy-faint">· {t.kinds[e.kind as Kind]}</span>
             <div className="sy-field-hint">{t.supported[e.kind as Kind]}</div>
           </div>
@@ -150,7 +148,7 @@ export function ExtensionsSection({ projectId }: { projectId: string }) {
         </div>
       ))}
       {draft ? (
-        <div className="sy-card sy-stack" style={{ padding: "var(--sy-space-4)" }}>
+        <div className="sy-stack">
           <TextField
             label={t.name}
             value={draft.name}
@@ -188,7 +186,8 @@ export function ExtensionsSection({ projectId }: { projectId: string }) {
       ) : (
         <div className="sy-row">
           <Button
-            icon={<Icon.Plus />}
+            size="sm"
+            icon={<Icon.Plus size={14} />}
             onClick={() => {
               setDraft({ id: null, kind: "mcp_server", name: "", config: TEMPLATES.mcp_server, enabled: true });
             }}
@@ -196,7 +195,8 @@ export function ExtensionsSection({ projectId }: { projectId: string }) {
             {t.addServer}
           </Button>
           <Button
-            icon={<Icon.Plus />}
+            size="sm"
+            icon={<Icon.Plus size={14} />}
             onClick={() => {
               setDraft({ id: null, kind: "plugin", name: "", config: TEMPLATES.plugin, enabled: true });
             }}
@@ -205,6 +205,6 @@ export function ExtensionsSection({ projectId }: { projectId: string }) {
           </Button>
         </div>
       )}
-    </section>
+    </SettingsGroup>
   );
 }

@@ -4,7 +4,7 @@
 import type { ComponentType } from "react";
 import { isNumber, isString } from "../../engine/guards.ts";
 import { strings } from "../../strings.ts";
-import { Banner, Select, toastError } from "../../ui/index.ts";
+import { Banner, SelectControl, SettingRow, SettingsGroup, toastError } from "../../ui/index.ts";
 import { LimitField } from "../settings/LimitSettings.tsx";
 import { SwitchSetting } from "./ProjectSettingsScreen.tsx";
 import { EnvSection } from "./EnvSection.tsx";
@@ -23,38 +23,47 @@ function ApprovalsSection({ projectId }: { projectId: string }) {
     });
   };
   return (
-    <section className="sy-stack" aria-labelledby="ps-approvals">
-      <h2 id="ps-approvals">{t.title}</h2>
-      <Select
-        label={t.defaultMode}
-        hint={t.defaultModeHint}
-        value={mode}
-        options={(Object.keys(t.modes) as (keyof typeof t.modes)[]).map((m) => ({ value: m, label: t.modes[m] }))}
-        onChange={(e) => {
-          save("approvals.default_mode", e.target.value);
-        }}
-      />
+    <SettingsGroup id="ps-approvals" title={t.settings}>
+      <SettingRow label={t.defaultMode} hint={t.defaultModeHint}>
+        {(id) => (
+          <SelectControl
+            id={id}
+            style={{ width: 260 }}
+            value={mode}
+            options={(Object.keys(t.modes) as (keyof typeof t.modes)[]).map((m) => ({ value: m, label: t.modes[m] }))}
+            onChange={(e) => {
+              save("approvals.default_mode", e.target.value);
+            }}
+          />
+        )}
+      </SettingRow>
       {mode === "bypassPermissions" && <Banner tone="warning">{t.bypassWarning}</Banner>}
-      <Select
-        label={t.route}
-        value={route}
-        options={(Object.keys(t.routes) as (keyof typeof t.routes)[]).map((r) => ({ value: r, label: t.routes[r] }))}
-        onChange={(e) => {
-          save("approvals.route", e.target.value);
-        }}
-      />
-    </section>
+      <SettingRow label={t.route}>
+        {(id) => (
+          <SelectControl
+            id={id}
+            style={{ width: 260 }}
+            value={route}
+            options={(Object.keys(t.routes) as (keyof typeof t.routes)[]).map((r) => ({
+              value: r,
+              label: t.routes[r],
+            }))}
+            onChange={(e) => {
+              save("approvals.route", e.target.value);
+            }}
+          />
+        )}
+      </SettingRow>
+    </SettingsGroup>
   );
 }
 
 function AgentControlSection({ projectId }: { projectId: string }) {
   const t = strings.work.agentControl;
   return (
-    <section className="sy-stack" aria-labelledby="ps-agentctl">
-      <h2 id="ps-agentctl">{t.heading}</h2>
-      <p className="sy-muted">{t.intro}</p>
+    <SettingsGroup id="ps-agentctl" title={t.heading} intro={t.intro}>
       <SwitchSetting projectId={projectId} setting="agent.workspace_control" label={t.toggle} defaultOn={false} />
-    </section>
+    </SettingsGroup>
   );
 }
 
@@ -62,24 +71,24 @@ function LimitsSection({ projectId }: { projectId: string }) {
   const t = strings.work.limits;
   const value = useProjectSetting(projectId, "limits.running", isNumber);
   return (
-    <section className="sy-stack" aria-labelledby="ps-limits">
-      <h2 id="ps-limits">{t.heading}</h2>
+    <SettingsGroup id="ps-limits" title={t.heading}>
       <LimitField
         label={t.project}
         hint={t.projectHint}
         value={value}
         onSave={(v) => setProjectSetting(projectId, "limits.running", v)}
       />
-    </section>
+    </SettingsGroup>
   );
 }
 
-export const projectSections: ComponentType<{ projectId: string }>[] = [
-  TemplatesSection,
-  ApprovalsSection,
-  ScriptsSection,
-  EnvSection,
-  ExtensionsSection,
-  AgentControlSection,
-  LimitsSection,
+/** Every section, with what the index beside them says. */
+export const projectSections: { id: string; title: string; Section: ComponentType<{ projectId: string }> }[] = [
+  { id: "ps-approvals", title: strings.approvals.settings, Section: ApprovalsSection },
+  { id: "ps-templates", title: strings.work.templates.title, Section: TemplatesSection },
+  { id: "ps-scripts", title: strings.work.scripts.title, Section: ScriptsSection },
+  { id: "ps-env", title: strings.work.env.title, Section: EnvSection },
+  { id: "ps-ext", title: strings.work.extensions.title, Section: ExtensionsSection },
+  { id: "ps-agentctl", title: strings.work.agentControl.heading, Section: AgentControlSection },
+  { id: "ps-limits", title: strings.work.limits.heading, Section: LimitsSection },
 ];

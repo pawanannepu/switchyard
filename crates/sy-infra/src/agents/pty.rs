@@ -14,6 +14,7 @@
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize as PortableSize, native_pty_system};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, WaitOptions};
@@ -35,6 +36,9 @@ const fn portable(size: PtySize) -> PortableSize {
         pixel_height: 0,
     }
 }
+
+/// How often a paused child is checked for its end.
+const PAUSED_POLL: Duration = Duration::from_millis(100);
 
 /// Spawns agents in real PTYs.
 #[derive(Debug, Default, Clone, Copy)]
@@ -165,20 +169,27 @@ impl Drop for UnixProcess {
 
 impl ChildProcess for UnixProcess {
     fn wait(&self) -> std::io::Result<ExitInfo> {
-        let status = loop {
+        loop {
             match rustix::process::waitid(
                 WaitId::Pid(self.pid),
                 WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
             ) {
-                Ok(Some(status)) => break status,
+                Ok(Some(status)) => {
+                    let exit = ExitInfo {
+                        code: status.exit_status(),
+                        signal: status.terminating_signal(),
+                    };
+                    if exit.code.is_some() || exit.signal.is_some() {
+                        return Ok(exit);
+                    }
+                    // macOS answers for a stopped (paused) child too, at once
+                    // and every time, though only exits were asked for.
+                    std::thread::sleep(PAUSED_POLL);
+                }
                 Ok(None) | Err(rustix::io::Errno::INTR) => {}
                 Err(err) => return Err(err.into()),
             }
-        };
-        Ok(ExitInfo {
-            code: status.exit_status(),
-            signal: status.terminating_signal(),
-        })
+        }
     }
 
     fn reap(&self) {

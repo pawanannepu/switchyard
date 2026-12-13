@@ -5,7 +5,6 @@ import "./ui/tokens.css";
 import "./ui/base.css";
 import "./ui/components.css";
 import "./shell/shell.css";
-import "./styles.css";
 import "./engine/store.ts";
 import "./engine/settings.ts";
 import "./features/approvals/store.ts";

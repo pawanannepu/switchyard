@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import type { DiffFile, DiffHunk, WorkspaceDiff } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
 import { strings } from "../../strings.ts";
-import { Banner, Button, EmptyState, Icon, Spinner, useRoving } from "../../ui/index.ts";
+import { Banner, EmptyState, Icon, IconButton, Spinner, useRoving } from "../../ui/index.ts";
 import { errorText } from "../work/errors.ts";
 
 const t = strings.work.diff;
@@ -36,13 +36,16 @@ function changeLabel(f: DiffFile): string | null {
   }
 }
 
+/** One letter per kind of change, as git writes them. */
+const KIND: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
+
 /** Load a workspace's diff; reload when `version` changes. */
-export function useDiff(workspaceId: string, version: number) {
+export function useDiff(workspaceId: string, version: string) {
   const [diff, setDiff] = useState<WorkspaceDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   // Loading until the current request (not an earlier one) has settled.
-  const request = `${workspaceId}|${String(version)}|${String(tick)}`;
+  const request = `${workspaceId}|${version}|${String(tick)}`;
   const [settled, setSettled] = useState<string | null>(null);
   const loading = settled !== request;
   useEffect(() => {
@@ -86,7 +89,7 @@ const HunkView = memo(function HunkView({
       <tr className="sy-hunk-head" tabIndex={-1} data-hunk-index={index}>
         <td colSpan={3}>
           <div className="sy-row">
-            <span className="sy-mono sy-faint">{hunk.header}</span>
+            <span className="sy-mono sy-faint sy-truncate">{hunk.header}</span>
             <span className="sy-spacer" />
             {review?.hunkActions?.(file, hunk, index)}
           </div>
@@ -147,7 +150,7 @@ function LineRow({
 export function FileDiff({ file, review }: { file: DiffFile; review?: DiffReview | undefined }) {
   const label = changeLabel(file);
   return (
-    <section className="sy-file-diff" aria-label={file.path}>
+    <section aria-label={file.path}>
       <header className="sy-file-diff-head">
         <span className="sy-mono">{file.path}</span>
         {label && <span className="sy-faint">{label}</span>}
@@ -185,7 +188,7 @@ export function DiffView({
   toolbar,
 }: {
   workspaceId: string;
-  version: number;
+  version: string;
   review?: DiffReview;
   toolbar?: ReactNode;
 }) {
@@ -195,6 +198,14 @@ export function DiffView({
   const { active, setActive, onKeyDown } = useRoving(files.length, {
     labels: (i) => files[i]?.path.split("/").pop() ?? "",
   });
+  // The agent adds and removes files while you read one: stay with it.
+  const [reading, setReading] = useState<string | null>(null);
+  const still = files.findIndex((f) => f.path === reading);
+  if (still >= 0 && still !== active) setActive(still);
+  const choose = (i: number) => {
+    setReading(files[i]?.path ?? null);
+    setActive(i);
+  };
   const current = files[active];
 
   const totals = useMemo(
@@ -202,8 +213,8 @@ export function DiffView({
     [files],
   );
 
-  if (!diff && loading) return <Spinner label={t.loading} />;
-  if (error && !diff) return <Banner tone="danger">{error}</Banner>;
+  if (!diff && loading) return <EmptyState icon={<Spinner />} title={t.loading} />;
+  if (error && !diff) return <EmptyState icon={<Icon.Alert size={28} />} title={t.failed} body={error} />;
   if (!diff) return null;
 
   return (
@@ -217,9 +228,7 @@ export function DiffView({
         {loading && <Spinner />}
         <span className="sy-spacer" />
         {toolbar}
-        <Button size="sm" icon={<Icon.Restart />} onClick={reload}>
-          {t.refresh}
-        </Button>
+        <IconButton size="sm" label={t.refresh} icon={<Icon.Restart size={14} />} onClick={reload} />
       </div>
       {diff.truncated && <Banner tone="warning">{t.truncated}</Banner>}
       {files.length === 0 ? (
@@ -234,7 +243,11 @@ export function DiffView({
             tabIndex={0}
             aria-activedescendant={current ? `diff-file-${String(files.indexOf(current))}` : undefined}
             onKeyDown={(e) => {
+              setReading(null);
               onKeyDown(e);
+            }}
+            onBlur={() => {
+              setReading(current?.path ?? null);
             }}
           >
             {files.map((f, i) => (
@@ -248,11 +261,14 @@ export function DiffView({
                 tabIndex={-1}
                 className="sy-option"
                 onClick={() => {
-                  setActive(i);
+                  choose(i);
                   listRef.current?.focus();
                 }}
               >
-                <span className="sy-truncate sy-mono" title={f.path}>
+                <span className="sy-diff-kind" data-kind={f.change} title={changeLabel(f) ?? t.modified}>
+                  {KIND[f.change]}
+                </span>
+                <span className="sy-truncate" title={f.path}>
                   {f.path.split("/").pop()}
                   <span className="sy-faint">
                     {" "}
@@ -305,10 +321,10 @@ export function DiffView({
                   press(3);
                 },
                 "]": () => {
-                  setActive(Math.min(files.length - 1, active + 1));
+                  choose(Math.min(files.length - 1, active + 1));
                 },
                 "[": () => {
-                  setActive(Math.max(0, active - 1));
+                  choose(Math.max(0, active - 1));
                 },
               };
               const run = keys[e.key];

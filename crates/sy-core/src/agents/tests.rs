@@ -10,14 +10,17 @@ use std::time::Duration;
 use sy_adapter_api::{
     AdapterError, AgentAdapter, Capabilities, Decision, Detection, ExitInfo, ExitOutcome, HookCall,
     HookOutcome, HookReply, HookResponse, Launch, LaunchFile, LaunchPlan, LaunchRequest,
-    LiveStatus, Probe, ProbeResult, PtySize, Report, RunDecoder, SignedIn, StatusSource, StopPlan,
+    LiveStatus, Probe, ProbeResult, PtySize, Report, RunDecoder, ScreenView, SignedIn,
+    StatusSource, StopPlan, WaitReason,
 };
 
+use super::activity::Phase;
 use super::ports::*;
 use super::*;
 use crate::ids::{ApprovalId, ProjectId, TaskId, WorkspaceId};
 use crate::model::{LimitKind, LogState, MessageRole, WorkspaceState};
 use crate::ports::{RunLog, RunLogError, TrackedProcess};
+use crate::terminal::PlainTerminals;
 use supervise::LimitOverride;
 
 // ---- port doubles ----
@@ -69,6 +72,8 @@ struct MemWrites {
     processes: Mutex<HashMap<(i64, i64), (String, bool)>>,
     /// Make `track_processes` fail as a full disk would.
     refuse_tracking: AtomicBool,
+    /// The frames kept at each run's end.
+    frames: Mutex<HashMap<RunId, Frame>>,
     /// Panic right after a terminal transition lands.
     panic_after_end: AtomicBool,
 }
@@ -106,6 +111,7 @@ impl RunWrites for MemWrites {
             status: RunStatus::Queued,
             exit_code: None,
             end_reason: None,
+            end_detail: None,
             pid: None,
             pgid: None,
             pid_started_at: None,
@@ -190,6 +196,8 @@ impl RunWrites for MemWrites {
             decided_by: None,
             decided_by_ref: None,
             message: None,
+            always: false,
+            answers: Vec::new(),
         };
         lock(&self.approvals).insert(approval.id.clone(), approval.clone());
         lock(&self.trail).push(format!("requested {}", approval.summary));
@@ -249,6 +257,10 @@ impl RunWrites for MemWrites {
     }
     async fn get_setting(&self, key: &str) -> Result<Option<JsonValue>, StoreError> {
         Ok(lock(&self.settings).get(key).cloned())
+    }
+    async fn save_run_frame(&self, run: &RunId, frame: Frame) -> Result<(), StoreError> {
+        lock(&self.frames).insert(run.clone(), frame);
+        Ok(())
     }
     async fn track_processes(
         &self,
@@ -710,7 +722,8 @@ const HOOK_OK: &[u8] = b"ok";
 /// `session` saves it, `hold` asks for an approval keyed by its stdin;
 /// anything else gets the fallback (exit 2). In output, `ASK:<key>` is a
 /// typed request and `YES:`, `NO:`, `HUH:<key>` say it was answered in the
-/// terminal. Held replies are `approve` or `deny:<message>`; typed ones are
+/// terminal. `DOING:` and `DONE:<text>` are working and a finished turn, with
+/// that text; a screen that shows `STUCK` is an error. Held replies are `approve` or `deny:<message>`; typed ones are
 /// `y\r` or `n\r`.
 struct Words {
     grace_ms: u32,
@@ -737,7 +750,19 @@ impl RunDecoder for Words {
             }
         }
         if text.contains("WAIT") {
-            reports.push(Report::Status(LiveStatus::WaitingInput));
+            reports.push(Report::Status(LiveStatus::Waiting(WaitReason::Unknown)));
+        }
+        let said = |word: &str| {
+            text.split_once(word)
+                .map(|(_, rest)| rest.trim().to_owned())
+        };
+        if let Some(detail) = said("DONE:") {
+            reports.push(Report::Status(LiveStatus::Waiting(WaitReason::TurnDone)));
+            reports.push(Report::Detail(detail));
+        }
+        if let Some(detail) = said("DOING:") {
+            reports.push(Report::Status(LiveStatus::Running));
+            reports.push(Report::Detail(detail));
         }
         if text.contains("GO") {
             reports.push(Report::Status(LiveStatus::Running));
@@ -760,6 +785,7 @@ impl RunDecoder for Words {
                 text,
             })]),
             "session" => reply(vec![Report::SessionRef(text)]),
+            "send" => reply(vec![Report::Send(text)]),
             "panic" => panic!("the decoder panics on purpose"),
             "hold" => HookOutcome {
                 reports: Vec::new(),
@@ -777,6 +803,15 @@ impl RunDecoder for Words {
     fn on_tick(&mut self, _: i64) -> Vec<Report> {
         Vec::new()
     }
+    fn on_screen(&mut self, screen: &ScreenView, _: i64) -> Vec<Report> {
+        match screen.row_with("STUCK") {
+            Some(row) => vec![
+                Report::Status(LiveStatus::Waiting(WaitReason::Error)),
+                Report::Detail(row.to_owned()),
+            ],
+            None => Vec::new(),
+        }
+    }
     fn hold_reply(&mut self, _: &str, decision: &Decision) -> HookReply {
         let stdout = match (decision.verdict, &decision.message) {
             (sy_adapter_api::Verdict::Approve, _) => "approve".to_owned(),
@@ -787,10 +822,10 @@ impl RunDecoder for Words {
             exit_code: 0,
         }
     }
-    fn input_reply(&mut self, _: &str, decision: &Decision) -> Vec<u8> {
+    fn input_reply(&mut self, _: &str, decision: &Decision) -> Vec<Vec<u8>> {
         match decision.verdict {
-            sy_adapter_api::Verdict::Approve => b"y\r".to_vec(),
-            sy_adapter_api::Verdict::Deny => b"n\r".to_vec(),
+            sy_adapter_api::Verdict::Approve => vec![b"y\r".to_vec()],
+            sy_adapter_api::Verdict::Deny => vec![b"n\r".to_vec()],
         }
     }
     fn stop(&mut self) -> StopPlan {
@@ -813,10 +848,12 @@ fn ask(key: &str) -> sy_adapter_api::ApprovalRequest {
     sy_adapter_api::ApprovalRequest {
         key: key.into(),
         summary: key.into(),
+        reason: None,
         detail: sy_adapter_api::ApprovalDetail::Command {
             command: "ls".into(),
             cwd: None,
         },
+        always: None,
         raw: serde_json::Value::Null,
     }
 }
@@ -827,6 +864,7 @@ struct Harness {
     runs: Arc<AgentRuns>,
     table: Arc<MemTable>,
     notices: tokio::sync::Mutex<mpsc::UnboundedReceiver<ApprovalNotice>>,
+    activity: Mutex<mpsc::UnboundedReceiver<ActivityNotice>>,
     store: Arc<MemWrites>,
     pty: Arc<FakePty>,
     runtime: Arc<MemRuntime>,
@@ -840,16 +878,18 @@ fn harness_with(adapter: Scripted, pty: FakePty) -> Harness {
 
 fn harness_on(adapter: Scripted, mut pty: FakePty, table: MemTable) -> Harness {
     let log = Arc::new(MemLog::default());
-    let hub = RunHub::new(log.clone());
+    let hub = RunHub::new(log.clone(), Arc::new(PlainTerminals { keep: 64 * 1024 }));
     let table = Arc::new(table);
     pty.table = Some(Arc::clone(&table));
     let pty = Arc::new(pty);
     let runtime = Arc::new(MemRuntime::default());
-    let mut adapters = AdapterRegistry::default();
+    let adapters = AdapterRegistry::default();
     adapters.register(Arc::new(adapter));
     let (approvals, notices) = mpsc::unbounded_channel();
+    let (activity_tx, activity) = mpsc::unbounded_channel();
     let runs = AgentRuns::new(AgentRunsDeps {
         approvals,
+        activity: activity_tx,
         sandbox: None,
         usage: None,
         adapters,
@@ -879,6 +919,7 @@ fn harness_on(adapter: Scripted, mut pty: FakePty, table: MemTable) -> Harness {
         runs,
         table,
         notices: tokio::sync::Mutex::new(notices),
+        activity: Mutex::new(activity),
         store: Arc::new(MemWrites::default()),
         pty,
         runtime,
@@ -1029,10 +1070,28 @@ impl Harness {
             .respond(
                 self.store.as_ref(),
                 &id,
-                approve,
-                message.map(str::to_owned),
+                Answer {
+                    approve,
+                    message: message.map(str::to_owned),
+                    ..Answer::default()
+                },
             )
             .await
+    }
+
+    /// The phases and details announced so far, in order.
+    fn phases(&self) -> Vec<(Phase, Option<String>)> {
+        let mut activity = lock(&self.activity);
+        std::iter::from_fn(|| activity.try_recv().ok())
+            .map(|n| (n.activity.phase, n.activity.detail))
+            .collect()
+    }
+
+    async fn until_phase(&self, run: &RunId, phase: Phase) {
+        self.until("a phase", |h| {
+            h.runs.activity(run).is_some_and(|a| a.phase == phase)
+        })
+        .await;
     }
 
     /// Every `run_limit_exceeded` journaled, as (limit, threshold, observed).
@@ -1206,6 +1265,24 @@ async fn output_written_just_before_the_exit_should_still_count_as_running() {
     );
 }
 
+#[tokio::test]
+async fn a_failed_run_should_keep_the_last_thing_it_said() {
+    for (code, detail) in [
+        (2, Some("error: unknown option '--nope'")),
+        // One that did its work has nothing to explain.
+        (0, None),
+    ] {
+        let h = harness();
+        let run = h.start().await;
+        h.child(|c| {
+            c.print("starting up\r\nerror: unknown option '--nope'\r\n\r\n");
+            c.exit(code);
+        });
+        h.until_ended().await;
+        assert_eq!(h.store.run(&run).end_detail.as_deref(), detail, "{code}");
+    }
+}
+
 async fn failed_launch(adapter: Scripted, options: &str) -> (Harness, RunId) {
     let h = harness_with(adapter, FakePty::default());
     let run = h.start_with(options).await;
@@ -1236,6 +1313,8 @@ fn assert_spawn_failed(h: &Harness, run: &RunId, reason: &str) {
         log.starts_with("switchyard: ") && log.contains(reason) && log.ends_with("\r\n"),
         "{log:?}"
     );
+    let detail = row.end_detail.unwrap_or_default();
+    assert!(detail.contains(reason), "{detail:?}");
     assert!(lock(&h.runtime.live).is_empty() && h.runs.live_count() == 0);
 }
 
@@ -1696,7 +1775,7 @@ async fn an_answer_seen_in_the_terminal_should_settle_it_and_reply_to_the_held_h
         (
             (held_reply("approve"), held_reply("deny:")),
             (ApprovalStatus::Approved, Some("terminal")),
-            (ApprovalStatus::Cancelled, None, None),
+            (ApprovalStatus::Cancelled, None, Some("terminal")),
             Err(RespondError::NotPending),
         )
     );
@@ -1821,7 +1900,14 @@ async fn an_exit_with_pending_approvals_should_deny_held_hooks_and_cancel_before
     let after = h.hook(1, "status", "GO").await;
     let late = h
         .runs
-        .respond(h.store.as_ref(), &h.store.only_approval().id, true, None)
+        .respond(
+            h.store.as_ref(),
+            &h.store.only_approval().id,
+            Answer {
+                approve: true,
+                ..Answer::default()
+            },
+        )
         .await;
     assert_eq!(
         (reply, h.notice().await, after, late, h.store.trail()),
@@ -1851,7 +1937,15 @@ async fn your_answer_racing_a_stop_should_land_once_and_match_the_held_reply() {
         h.notice().await;
         let id = h.store.only_approval().id;
         let (answer, stop) = tokio::join!(
-            h.runs.respond(h.store.as_ref(), &id, true, None),
+            h.runs.respond(
+                h.store.as_ref(),
+                &id,
+                Answer {
+                    approve: true,
+                    message: None,
+                    ..Answer::default()
+                }
+            ),
             h.runs.stop(h.store.as_ref(), &run)
         );
         stop.unwrap();
@@ -1885,7 +1979,15 @@ async fn unknown_approvals_should_be_not_found() {
     let h = harness();
     let answer = h
         .runs
-        .respond(h.store.as_ref(), &ApprovalId::new(), true, None)
+        .respond(
+            h.store.as_ref(),
+            &ApprovalId::new(),
+            Answer {
+                approve: true,
+                message: None,
+                ..Answer::default()
+            },
+        )
         .await;
     assert_eq!(answer.unwrap_err(), RespondError::NotFound);
 }
@@ -1959,7 +2061,7 @@ impl AgentAdapter for Prober {
 }
 
 fn detector(runner: Arc<Probes>) -> Arc<Detector> {
-    let mut adapters = AdapterRegistry::default();
+    let adapters = AdapterRegistry::default();
     adapters.register(Arc::new(Prober));
     adapters.register(Arc::new(Scripted::default()));
     Detector::new(DetectorDeps {
@@ -2109,7 +2211,7 @@ fn probing_detector(
     login: Arc<dyn LoginEnv>,
     runner: Arc<Probes>,
 ) -> Arc<Detector> {
-    let mut adapters = AdapterRegistry::default();
+    let adapters = AdapterRegistry::default();
     adapters.register(Arc::new(Probing(probes)));
     Detector::new(DetectorDeps {
         adapters,
@@ -2182,6 +2284,143 @@ async fn path_should_be_empty_when_the_first_probe_does_not_resolve() {
     );
 }
 
+// ---- models (spec 0014, AC-5) ----
+
+/// Lists what `agent` printed as its one model, asked through `0`.
+struct Lister(Option<&'static str>);
+
+impl AgentAdapter for Lister {
+    fn id(&self) -> &str {
+        "lister"
+    }
+    fn display_name(&self) -> &str {
+        "Lister"
+    }
+    fn capabilities(&self) -> Capabilities {
+        Scripted::default().capabilities()
+    }
+    fn programs(&self) -> Vec<String> {
+        vec!["agent".into(), "missing-tool".into()]
+    }
+    fn detection_probes(&self) -> Vec<Probe> {
+        Vec::new()
+    }
+    fn interpret_detection(&self, _: &[ProbeResult]) -> Detection {
+        Detection {
+            installed: true,
+            signed_in: SignedIn::Unknown,
+            version: None,
+            hint: None,
+        }
+    }
+    fn model_query(&self, cwd: &str) -> Option<sy_adapter_api::ModelQuery> {
+        Some(sy_adapter_api::ModelQuery {
+            probe: probe(self.0?, 60_000),
+            stdin: cwd.as_bytes().to_vec(),
+        })
+    }
+    fn interpret_models(
+        &self,
+        result: &ProbeResult,
+    ) -> Result<Vec<sy_adapter_api::AgentModel>, String> {
+        let id = String::from_utf8_lossy(sy_adapter_api::model_answer(result)?).into_owned();
+        Ok(vec![sy_adapter_api::AgentModel {
+            id,
+            name: None,
+            description: None,
+        }])
+    }
+    fn launch(&self, _: &LaunchRequest) -> Result<Launch, AdapterError> {
+        Err(AdapterError::Unsupported("lists only".into()))
+    }
+}
+
+fn lister(program: Option<&'static str>, runner: Arc<Probes>) -> Arc<Detector> {
+    let adapters = AdapterRegistry::default();
+    adapters.register(Arc::new(Lister(program)));
+    Detector::new(DetectorDeps {
+        adapters,
+        runner,
+        login: Arc::new(ColorLogin),
+        runtime: Arc::new(MemRuntime::default()),
+        clock: Arc::new(FixedClock),
+    })
+}
+
+#[tokio::test]
+async fn models_should_come_from_the_agents_cli_with_the_projects_variables_set() {
+    let runner = Arc::new(Probes::default());
+    let d = lister(Some("agent"), Arc::clone(&runner));
+    let extra = vec![
+        ("HOME".to_owned(), "/project/home".to_owned()),
+        ("API_KEY".to_owned(), "k".to_owned()),
+    ];
+    let list = d.models("lister", extra).await.unwrap();
+    assert_eq!(
+        (
+            list.models
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            list.problem,
+            list.takes_model
+        ),
+        (vec!["1.2.3 (agent)"], None, true)
+    );
+    let mut ran = lock(&runner.0).remove(0);
+    ran.env.sort();
+    assert_eq!(
+        (
+            ran.program.as_str(),
+            ran.stdin,
+            ran.timeout,
+            ran.output_bytes
+        ),
+        (
+            "/usr/bin/agent",
+            b"/data/agent-runtime".to_vec(),
+            super::detect::MODELS_TIMEOUT,
+            super::ports::MODEL_OUTPUT_BYTES
+        )
+    );
+    let env: Vec<_> = ran.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    assert_eq!(
+        env,
+        [
+            "API_KEY=k",
+            "HOME=/project/home",
+            "NO_COLOR=1",
+            "PATH=/usr/bin",
+            "TERM=dumb"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_agent_that_gives_no_list_should_say_why_and_spawn_nothing() {
+    let runner = Arc::new(Probes::default());
+    let mut problems = Vec::new();
+    for program in [None, Some("missing-tool"), Some("/usr/bin/sneaky")] {
+        let list = lister(program, Arc::clone(&runner))
+            .models("lister", Vec::new())
+            .await
+            .unwrap();
+        assert!(list.models.is_empty());
+        problems.push(list.problem.unwrap());
+    }
+    assert_eq!(
+        problems,
+        [
+            "Lister has no command that lists its models",
+            "missing-tool was not found on your PATH",
+            "/usr/bin/sneaky is not a program this agent may run",
+        ]
+    );
+    assert_eq!(lock(&runner.0).len(), 0);
+    let unknown = lister(None, runner).models("nope", Vec::new()).await;
+    assert_eq!(unknown, None);
+}
+
 // ---- run limits (spec 0004) ----
 
 fn only(limits: LimitOverride) -> LimitOverride {
@@ -2203,6 +2442,13 @@ fn assert_limit_end(h: &Harness, run: &RunId, kind: LimitKind) {
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0].0, kind);
     assert!(events[0].2 >= events[0].1, "{events:?}");
+    let why = match kind {
+        LimitKind::Idle => "No output for",
+        LimitKind::Time => "Worked for",
+        LimitKind::Output => "Printed more than",
+    };
+    let detail = row.end_detail.unwrap_or_default();
+    assert!(detail.starts_with(why), "{detail:?}");
     assert_eq!(lock(&h.store.moves).last().unwrap().1, Actor::Engine);
 }
 
@@ -2731,4 +2977,149 @@ fn the_run_id_should_be_readable_from_the_task_and_thread_locals() {
     let id = RunId::new();
     let seen = rt.block_on(fault::with_run_id(&id, async { current_run_id() }));
     assert_eq!(seen, Some(id.to_string()));
+}
+
+// ---- activity (spec 0032) ----
+
+fn said(phase: Phase, detail: &str) -> (Phase, Option<String>) {
+    (phase, Some(detail.to_owned()))
+}
+
+#[tokio::test]
+async fn a_run_should_say_what_it_does_and_a_request_should_win_until_answered() {
+    let h = harness();
+    let run = h.start().await;
+    h.hook(1, "status", "DOING: Editing a.rs").await.unwrap();
+    h.until_phase(&run, Phase::Working).await;
+    let held = h.hold("npm test");
+    h.until_phase(&run, Phase::Approval).await;
+    assert_eq!(h.runs.activity(&run).unwrap().pending, 1);
+    h.respond("npm test", true, None).await.unwrap();
+    held.await.unwrap().unwrap();
+    h.hook(1, "status", "DONE: All tests pass").await.unwrap();
+    h.until_phase(&run, Phase::TurnDone).await;
+    let mut phases = h.phases();
+    phases.dedup();
+    assert_eq!(
+        phases,
+        [
+            said(Phase::Working, "Editing a.rs"),
+            said(Phase::Approval, "Run npm test"),
+            said(Phase::Working, "Editing a.rs"),
+            said(Phase::TurnDone, "All tests pass"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn what_only_the_screen_says_should_count() {
+    let h = harness();
+    let run = h.start().await;
+    h.child(|c| c.print("STUCK: key expired\r\n"));
+    h.until("the error", |h| {
+        h.hub.flush();
+        h.runs
+            .activity(&run)
+            .is_some_and(|a| a.phase == Phase::Error)
+    })
+    .await;
+    assert_eq!(
+        h.runs.activity(&run).unwrap().detail.as_deref(),
+        Some("STUCK: key expired")
+    );
+    assert_eq!(h.store.run(&run).status, RunStatus::WaitingInput);
+}
+
+#[tokio::test]
+async fn a_run_being_stopped_should_make_no_more_news() {
+    let adapter = Scripted {
+        grace_ms: 5_000,
+        ..Scripted::default()
+    };
+    let h = harness_with(adapter, FakePty::default());
+    let run = h.start().await;
+    h.hook(1, "status", "GO").await.unwrap();
+    h.until_phase(&run, Phase::Working).await;
+    h.runs.stop(h.store.as_ref(), &run).await.unwrap();
+    h.hook(1, "status", "DONE: Interrupted").await.unwrap();
+    let now = h.runs.activity(&run).unwrap();
+    assert_eq!((now.phase, now.detail), said(Phase::Working, "Stopping"));
+    h.child(|c| c.exit(0));
+    h.until_ended().await;
+}
+
+#[tokio::test]
+async fn pausing_should_change_the_activity_and_nothing_else() {
+    let h = harness();
+    let run = h.start().await;
+    h.hook(1, "status", "GO").await.unwrap();
+    h.until_phase(&run, Phase::Working).await;
+    h.runs.set_paused(&run, true);
+    let paused = h.runs.activity(&run).unwrap();
+    assert!(paused.paused && paused.phase == Phase::Working);
+    h.runs.set_paused(&run, false);
+    assert!(!h.runs.activity(&run).unwrap().paused);
+}
+
+#[tokio::test]
+async fn an_interrupt_should_type_the_agents_keys_and_leave_it_running() {
+    let h = harness();
+    let run = h.start().await;
+    assert!(h.runs.interrupt(&run));
+    h.until("the keys", |h| h.child(|c| *lock(&c.input) == b"\x1b"))
+        .await;
+    assert!(h.runs.activity(&run).is_some());
+    assert!(!h.runs.interrupt(&RunId::new()), "no such run");
+}
+
+#[tokio::test]
+async fn a_message_should_be_typed_then_sent_but_never_into_a_question() {
+    let h = harness();
+    let run = h.start().await;
+    let send = |text: &str| h.runs.message(&run, text.to_owned());
+    assert_eq!(send("too early").await, Err(MessageError::NotReady));
+    h.child(|c| c.print("ready"));
+    h.hook(1, "status", "GO").await.unwrap();
+    h.until_phase(&run, Phase::Working).await;
+
+    // Enter comes on its own, after a pause.
+    send("two\nlines").await.unwrap();
+    let typed = b"\x1b[200~two\nlines\x1b[201~";
+    let ends_in = |h: &Harness, end: &[u8]| h.child(|c| lock(&c.input).ends_with(end));
+    h.until("the text", |h| ends_in(h, typed)).await;
+    h.until("Enter", |h| ends_in(h, &[&typed[..], b"\r"].concat()))
+        .await;
+
+    // An agent that takes no message at launch has its decoder ask for it.
+    h.hook(1, "send", "go on").await.unwrap();
+    h.until("the decoder's message", |h| ends_in(h, b"go on\r"))
+        .await;
+
+    // Typing now would answer the request.
+    let held = h.hold("npm test");
+    h.until_phase(&run, Phase::Approval).await;
+    assert_eq!(send("yes").await, Err(MessageError::Asking));
+    h.respond("npm test", true, None).await.unwrap();
+    held.await.unwrap().unwrap();
+    assert_eq!(send("now").await, Ok(()));
+
+    h.child(|c| c.exit(0));
+    h.until_ended().await;
+    assert_eq!(send("late").await, Err(MessageError::NotLive));
+}
+
+#[tokio::test]
+async fn the_last_screen_should_be_kept_and_the_activity_end_with_the_run() {
+    let h = harness();
+    let run = h.start().await;
+    h.child(|c| c.print("the last words"));
+    h.until("the output", |h| {
+        h.hub.flush();
+        h.logged(&run).contains("last words")
+    })
+    .await;
+    h.child(|c| c.exit(0));
+    h.until_ended().await;
+    assert_eq!(h.runs.activity(&run), None);
+    assert_eq!(lock(&h.store.frames)[&run].data, b"the last words".to_vec());
 }

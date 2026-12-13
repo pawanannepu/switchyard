@@ -112,6 +112,17 @@ useEngineStore.subscribe((state) => {
   wasConnected = connected;
 });
 
+/** Open workspaces as the sidebar lists them: by project, newest first. */
+export function openWorkspaces(
+  workspaces: Readonly<Record<string, Workspace>>,
+  order: readonly string[],
+): { projectId: string; items: Workspace[] }[] {
+  const open = Object.values(workspaces)
+    .filter((w) => w.state === "ready" || w.state === "preparing")
+    .sort((a, b) => b.created_at - a.created_at);
+  return order.map((projectId) => ({ projectId, items: open.filter((w) => w.project_id === projectId) }));
+}
+
 /** Agents that can run tasks, installed first. */
 export function launchableAgents(agents: readonly AgentInfo[]): AgentInfo[] {
   return agents

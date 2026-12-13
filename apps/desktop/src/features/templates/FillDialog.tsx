@@ -26,13 +26,13 @@ export function FillDialog() {
   return (
     <Dialog
       title={t.fillTitle(template.name)}
-      size="lg"
       onClose={close}
       footer={
         <>
+          <span className="sy-faint sy-small sy-spacer">{missing && t.missing(missing)}</span>
           <Button onClick={close}>{strings.ui.common.cancel}</Button>
           <Button variant="primary" disabled={missing !== null} onClick={go}>
-            {missing ? t.missing(missing) : t.continue}
+            {t.continue}
           </Button>
         </>
       }
@@ -59,7 +59,7 @@ export function FillDialog() {
         ))}
         <div className="sy-field">
           <span className="sy-field-label">{t.preview}</span>
-          <pre className="sy-approval-code">{text}</pre>
+          <pre className="sy-code">{text}</pre>
         </div>
         <button type="submit" hidden />
       </form>

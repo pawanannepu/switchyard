@@ -1,0 +1,69 @@
+/* The load check, in devtools builds only. */
+
+.sy-load {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sy-space-4);
+  flex: 1;
+  min-height: 0;
+  padding: var(--sy-space-5);
+  overflow: auto;
+}
+
+.sy-load-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sy-space-3) var(--sy-space-7);
+}
+
+.sy-load-stats dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sy-space-7);
+  margin: 0;
+}
+
+.sy-load-stats dt {
+  color: var(--sy-text-faint);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-load-stats dd {
+  margin: 0;
+  font-size: var(--sy-text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.sy-load-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--sy-space-2);
+}
+
+.sy-load-cell {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--sy-radius-md);
+  background: var(--sy-terminal-bg);
+  box-shadow: 0 0 0 1px var(--sy-terminal-border);
+}
+
+.sy-load-terminal {
+  height: 180px;
+  padding: var(--sy-space-1);
+}
+
+.sy-load-paused {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sy-space-2);
+  padding: var(--sy-space-3);
+  background: var(--sy-terminal-veil);
+  color: var(--sy-terminal-text);
+  text-align: center;
+}

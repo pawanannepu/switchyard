@@ -1,19 +1,24 @@
-//! The Claude Code adapter (spec 0003 detection, spec 0007 launch).
+//! The Claude Code adapter (spec 0003 detection, spec 0007 launch, spec 0032
+//! activity and approvals).
 //!
 //! Claude Code runs interactive in the run's terminal through its own CLI:
 //! `claude --settings <launch dir>/settings.json [flags] -- <prompt>`. The
 //! settings file adds hooks that call `sy-signal`, which is how the engine
-//! learns the agent's status, its session (for resume), what it did, and
-//! its permission requests (feature 12). The adapter never reads Claude's
-//! login tokens or any of its files: detection asks the CLI.
+//! learns the agent's status, its session (for resume), what it does and
+//! did, and its permission requests and questions. Claude sends no hook when
+//! you interrupt it, or answer a request in its own terminal, so the screen
+//! fills those gaps. The adapter never reads Claude's login tokens or any of
+//! its files: detection asks the CLI.
 
 use sy_adapter_api::serde_json::{self, Value, json};
 use sy_adapter_api::{
-    AdapterError, AgentAdapter, AgentEvent, ApprovalDetail, ApprovalRequest, Capabilities,
-    Decision, Detection, ExitInfo, ExitOutcome, FileChange, HookCall, HookOutcome, HookReply,
-    HookResponse, Launch, LaunchFile, LaunchPlan, LaunchRequest, LiveStatus, MessageRole,
-    OutputScanner, Probe, ProbeOutcome, ProbeResult, Report, RunDecoder, SignedIn, StatusSource,
-    StopPlan, UsageReport, Verdict, hook_command,
+    AdapterError, AgentAdapter, AgentEvent, AgentModel, ApprovalDetail, ApprovalRequest, Attempt,
+    Capabilities, Decision, Detection, ExitInfo, ExitOutcome, FileChange, HookCall, HookOutcome,
+    HookReply, HookResponse, Launch, LaunchFile, LaunchPlan, LaunchRequest, LiveStatus,
+    MessageRole, ModelQuery, Probe, ProbeOutcome, ProbeResult, Progress, Question, QuestionOption,
+    Report, Retries, RunDecoder, ScreenView, SettledOutcome, SignedIn, StatusSource, StopPlan,
+    UsageReport, Verdict, WaitReason, cut_text, hook_command, model_answer, one_line, relative_to,
+    replacement_diff, str_at, type_message, unique_models,
 };
 
 const PROGRAM: &str = "claude";
@@ -30,8 +35,12 @@ mod hooks {
     pub const SESSION_START: &str = "session_start";
     pub const PROMPT: &str = "prompt";
     pub const STOP: &str = "stop";
+    pub const STOP_FAILED: &str = "stop_failed";
     pub const NOTIFY: &str = "notify";
+    pub const PRE_TOOL: &str = "pre_tool";
     pub const POST_TOOL: &str = "post_tool";
+    pub const TOOL_FAILED: &str = "tool_failed";
+    pub const COMPACT: &str = "compact";
     pub const PERMISSION: &str = "permission";
     pub const STATUS_LINE: &str = "status_line";
 }
@@ -131,14 +140,15 @@ fn settings(req: &LaunchRequest, options: &Options) -> Value {
         "SessionStart": entry(hooks::SESSION_START),
         "UserPromptSubmit": entry(hooks::PROMPT),
         "Stop": entry(hooks::STOP),
+        "StopFailure": entry(hooks::STOP_FAILED),
         "Notification": [{
-            "matcher": "permission_prompt|idle_prompt|elicitation_dialog|agent_needs_input",
+            "matcher": "permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input",
             "hooks": [{ "type": "command", "command": command(hooks::NOTIFY) }]
         }],
-        "PostToolUse": [{
-            "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
-            "hooks": [{ "type": "command", "command": command(hooks::POST_TOOL) }]
-        }],
+        "PreToolUse": entry(hooks::PRE_TOOL),
+        "PostToolUse": entry(hooks::POST_TOOL),
+        "PostToolUseFailure": entry(hooks::TOOL_FAILED),
+        "PreCompact": entry(hooks::COMPACT),
     });
     if options.approvals_inbox
         && let Some(map) = hooks.as_object_mut()
@@ -239,6 +249,63 @@ impl AgentAdapter for ClaudeAdapter {
         }
     }
 
+    /// Claude Code lists its models in the answer to the `initialize` request
+    /// its SDK sends over `stream-json`. No prompt follows, so nothing runs
+    /// and no session is saved; your hooks and MCP servers stay off.
+    fn model_query(&self, _cwd: &str) -> Option<ModelQuery> {
+        let args = [
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--strict-mcp-config",
+            "--no-session-persistence",
+            "--settings",
+            r#"{"disableAllHooks":true}"#,
+        ];
+        let request = json!({
+            "type": "control_request",
+            "request_id": "models",
+            "request": { "subtype": "initialize" },
+        });
+        Some(ModelQuery {
+            probe: Probe {
+                program: PROGRAM.to_owned(),
+                args: args.map(str::to_owned).to_vec(),
+                timeout_ms: 30_000,
+            },
+            stdin: format!("{request}\n").into_bytes(),
+        })
+    }
+
+    fn interpret_models(&self, result: &ProbeResult) -> Result<Vec<AgentModel>, String> {
+        let text = String::from_utf8_lossy(model_answer(result)?);
+        let answer = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|v| v.get("type").and_then(Value::as_str) == Some("control_response"))
+            .ok_or("claude did not answer with its models")?;
+        if let Some(error) = answer.pointer("/response/error").and_then(Value::as_str) {
+            return Err(error.chars().take(300).collect());
+        }
+        let models = answer
+            .pointer("/response/response/models")
+            .and_then(Value::as_array)
+            .ok_or("claude did not answer with its models")?;
+        let text = |m: &Value, key: &str| m.get(key).and_then(Value::as_str).map(str::to_owned);
+        Ok(unique_models(models.iter().filter_map(|m| {
+            // `default` means no `--model` at all, which is leaving it unset.
+            let id = text(m, "value").filter(|id| id != "default" && safe_word(id))?;
+            Some(AgentModel {
+                name: text(m, "displayName").filter(|n| *n != id),
+                description: text(m, "description").filter(|d| !d.is_empty()),
+                id,
+            })
+        })))
+    }
+
     fn launch(&self, req: &LaunchRequest) -> Result<Launch, AdapterError> {
         let options = parse_options(&sy_adapter_api::with_signal(&req.options, &req.signal))?;
         let dir = req.launch_dir.trim_end_matches('/');
@@ -291,33 +358,359 @@ impl AgentAdapter for ClaudeAdapter {
                 files,
                 initial_input: None,
             },
-            decoder: Box::new(ClaudeDecoder::new(req.cwd.clone())),
+            decoder: Box::new(ClaudeDecoder::new(req.cwd.clone(), options.approvals_inbox)),
         })
     }
+}
+
+/// A permission request whose hook the engine holds.
+struct Asked {
+    key: String,
+    tool: String,
+    /// The tool's input: names the call, and goes back with an answer.
+    input: Value,
+    /// Claude's own "don't ask again" updates.
+    suggestions: Value,
+    /// Its dialog was on the screen, so its going away means an answer there.
+    shown: bool,
+}
+
+/// Claude's question whether it may work in this folder, shown at its start.
+struct Trust {
+    /// The keys that pick "yes" from where the selection is now.
+    yes: Vec<u8>,
 }
 
 /// Reads one Claude Code run.
 struct ClaudeDecoder {
     cwd: String,
-    scanner: OutputScanner,
-    trust_prompt: bool,
+    /// Permission requests are held for the inbox.
+    inbox: bool,
+    /// A turn is under way: a prompt went in and no stop came out.
+    turn: bool,
+    /// The first line of the last prompt.
+    prompt: String,
+    /// A notification said that Claude asks something in its own terminal.
+    notified: bool,
+    retries: Retries,
+    asked: Vec<Asked>,
+    trust: Option<Trust>,
     next_key: u64,
+    /// Claude's task list, by task id: (subject, status).
+    tasks: Vec<(String, String, String)>,
 }
 
+/// The screen must hold still this long (ms) before it counts.
+const SETTLED_MS: i64 = 900;
+/// Claude's spinner never holds still this long (ms) while it works.
+const STILL_MS: i64 = 2500;
+/// The key of the trust question's approval.
+const TRUST_KEY: &str = "trust";
+
 impl ClaudeDecoder {
-    fn new(cwd: String) -> Self {
+    const fn new(cwd: String, inbox: bool) -> Self {
         Self {
             cwd,
-            scanner: OutputScanner::new(),
-            trust_prompt: false,
+            inbox,
+            turn: false,
+            prompt: String::new(),
+            notified: false,
+            retries: Retries::new(),
+            asked: Vec::new(),
+            trust: None,
             next_key: 1,
+            tasks: Vec::new(),
         }
     }
 
-    fn relative(&self, path: &str) -> String {
-        let base = format!("{}/", self.cwd.trim_end_matches('/'));
-        path.strip_prefix(&base).unwrap_or(path).to_owned()
+    /// Every request still held is over: the turn moved on without it.
+    fn settle_all(&mut self, outcome: SettledOutcome) -> Vec<Report> {
+        self.asked
+            .drain(..)
+            .map(|a| Report::ApprovalSettled {
+                key: a.key,
+                outcome,
+            })
+            .collect()
     }
+
+    /// An interrupt before Claude answered put the prompt back in its box.
+    fn restored(&self, screen: &ScreenView) -> bool {
+        let boxed = screen
+            .rows
+            .iter()
+            .rev()
+            .find_map(|r| r.trim_start().strip_prefix('❯'))
+            .map(|r| r.trim_matches([' ', '\u{a0}']));
+        // A long first line is wrapped, so only its start is in that row.
+        boxed.is_some_and(|b| !b.is_empty() && self.prompt.starts_with(b))
+    }
+
+    /// What a tool call means, for a card.
+    fn doing(&self, tool: &str, input: &Value) -> String {
+        let named = |verb: &str, what: Option<&str>| match what.map(|w| one_line(w, 160)) {
+            Some(what) if !what.is_empty() => format!("{verb} {what}"),
+            _ => verb.to_owned(),
+        };
+        let path = str_at(input, "file_path")
+            .or_else(|| str_at(input, "notebook_path"))
+            .or_else(|| str_at(input, "path"))
+            .map(|p| relative_to(&self.cwd, p));
+        match tool {
+            "Bash" | "PowerShell" => named("Running", str_at(input, "command")),
+            "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => named("Editing", path.as_deref()),
+            "Read" => named("Reading", path.as_deref()),
+            "Grep" | "Glob" => named("Searching for", str_at(input, "pattern")),
+            "WebFetch" => named("Fetching", str_at(input, "url")),
+            "WebSearch" => named("Searching the web for", str_at(input, "query")),
+            "Agent" | "Task" => named("Working with a subagent:", str_at(input, "description")),
+            "TodoWrite" | "TaskCreate" | "TaskUpdate" | "TaskList" => "Planning".to_owned(),
+            "Skill" => named("Using the skill", str_at(input, "skill")),
+            other => match mcp_name(other) {
+                Some((server, tool)) => format!("Using {tool} from {server}"),
+                None => format!("Using {other}"),
+            },
+        }
+    }
+
+    /// The journal event and progress a finished tool call leaves.
+    fn finished(&mut self, tool: &str, input: &Value, response: &Value) -> Vec<Report> {
+        let mut out = Vec::new();
+        match tool {
+            "Bash" => {
+                if let Some(command) = str_at(input, "command") {
+                    let exit_code = response
+                        .get("exit_code")
+                        .or_else(|| response.get("exitCode"))
+                        .and_then(Value::as_i64)
+                        .and_then(|c| i32::try_from(c).ok());
+                    out.push(Report::Event(AgentEvent::CommandRun {
+                        argv: vec![cut_text(command, 4096)],
+                        exit_code,
+                    }));
+                }
+            }
+            "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
+                if let Some(path) =
+                    str_at(input, "file_path").or_else(|| str_at(input, "notebook_path"))
+                {
+                    let created = str_at(response, "type") == Some("create");
+                    out.push(Report::Event(AgentEvent::FileChanged {
+                        path: relative_to(&self.cwd, path),
+                        change: if created {
+                            FileChange::Added
+                        } else {
+                            FileChange::Modified
+                        },
+                        from_path: None,
+                    }));
+                }
+            }
+            "TodoWrite" => {
+                let todos = input.get("todos").and_then(Value::as_array);
+                self.tasks = todos
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(i, t)| {
+                        let text = |key: &str| str_at(t, key).unwrap_or_default().to_owned();
+                        (i.to_string(), text("content"), text("status"))
+                    })
+                    .collect();
+                out.push(self.progress());
+            }
+            "TaskCreate" => {
+                let id = response
+                    .pointer("/task/id")
+                    .map(|id| id.as_str().map_or_else(|| id.to_string(), str::to_owned));
+                let subject = str_at(input, "subject").unwrap_or_default();
+                if let Some(id) = id {
+                    self.tasks
+                        .push((id, subject.to_owned(), "pending".to_owned()));
+                    out.push(self.progress());
+                }
+            }
+            "TaskUpdate" => {
+                let id = str_at(input, "taskId").unwrap_or_default();
+                let status = str_at(input, "status");
+                if status == Some("deleted") {
+                    self.tasks.retain(|(task, ..)| task != id);
+                } else if let (Some(status), Some(task)) =
+                    (status, self.tasks.iter_mut().find(|(task, ..)| task == id))
+                {
+                    task.2 = status.to_owned();
+                }
+                out.push(self.progress());
+            }
+            _ => {}
+        }
+        out
+    }
+
+    fn progress(&self) -> Report {
+        Report::Progress(Progress::count(
+            self.tasks
+                .iter()
+                .map(|(_, s, st)| (s.as_str(), st.as_str())),
+        ))
+    }
+
+    /// A tool call that ran was allowed, wherever you allowed it.
+    fn ran(&mut self, tool: &str, input: &Value) -> Vec<Report> {
+        let Some(i) = self
+            .asked
+            .iter()
+            .position(|a| a.tool == tool && same_call(&a.input, input))
+        else {
+            return Vec::new();
+        };
+        vec![Report::ApprovalSettled {
+            key: self.asked.remove(i).key,
+            outcome: SettledOutcome::Approved,
+        }]
+    }
+
+    /// The trust question at the start: an approval, answered by typing.
+    fn trust_question(&mut self, screen: &ScreenView) -> Vec<Report> {
+        let yes = screen
+            .rows
+            .iter()
+            .position(|r| r.contains("Yes, I trust this folder") || r.contains("Yes, proceed"));
+        let Some(yes) = yes else {
+            // Answered: in the inbox, or right there.
+            return match self.trust.take() {
+                Some(_) => vec![Report::ApprovalSettled {
+                    key: TRUST_KEY.to_owned(),
+                    outcome: SettledOutcome::Unknown,
+                }],
+                None => Vec::new(),
+            };
+        };
+        let selected = screen
+            .rows
+            .iter()
+            .position(|r| r.trim_start().starts_with('❯'));
+        let steps = |from: usize, to: usize, key: &str| key.repeat(to.saturating_sub(from));
+        let keys = match selected {
+            Some(at) if at < yes => steps(at, yes, "\x1b[B"),
+            Some(at) => steps(yes, at, "\x1b[A"),
+            None => String::new(),
+        };
+        let first = self.trust.is_none();
+        self.trust = Some(Trust {
+            yes: format!("{keys}\r").into_bytes(),
+        });
+        if !first {
+            return Vec::new();
+        }
+        vec![Report::ApprovalRequested(ApprovalRequest {
+            key: TRUST_KEY.to_owned(),
+            summary: "Trust the files in this folder".to_owned(),
+            reason: Some(
+                "Claude Code asks this once for a folder it hasn't worked in. Without a yes it exits."
+                    .to_owned(),
+            ),
+            detail: ApprovalDetail::Trust {
+                path: self.cwd.clone(),
+            },
+            always: None,
+            raw: Value::Null,
+        })]
+    }
+
+    fn permission(&mut self, input: Value) -> HookOutcome {
+        let tool = str_at(&input, "tool_name").unwrap_or("tool").to_owned();
+        let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
+        let (summary, reason, detail) = describe(&tool, &tool_input, &self.cwd);
+        let key = format!("perm-{}", self.next_key);
+        self.next_key += 1;
+        let suggestions = input
+            .get("permission_suggestions")
+            .cloned()
+            .unwrap_or(Value::Null);
+        self.asked.push(Asked {
+            key: key.clone(),
+            tool,
+            input: tool_input,
+            suggestions: suggestions.clone(),
+            shown: false,
+        });
+        HookOutcome {
+            reports: Vec::new(),
+            response: HookResponse::Hold(ApprovalRequest {
+                key,
+                summary,
+                reason,
+                detail,
+                always: always_text(&suggestions),
+                raw: input,
+            }),
+        }
+    }
+}
+
+/// Claude adds defaults to an input between asking and running, so a call is
+/// the same when everything it asked with is still there.
+fn same_call(asked: &Value, ran: &Value) -> bool {
+    match (asked.as_object(), ran.as_object()) {
+        (Some(asked), Some(ran)) => asked.iter().all(|(k, v)| ran.get(k) == Some(v)),
+        _ => asked == ran,
+    }
+}
+
+/// `mcp__server__tool` as its server and tool.
+fn mcp_name(tool: &str) -> Option<(&str, &str)> {
+    tool.strip_prefix("mcp__")?.split_once("__")
+}
+
+/// What Claude's "don't ask again" would cover, for people.
+fn always_text(suggestions: &Value) -> Option<String> {
+    let mut covers = Vec::new();
+    for s in suggestions.as_array()? {
+        match str_at(s, "type") {
+            Some("addRules") => {
+                let rules = s.get("rules").and_then(Value::as_array);
+                covers.extend(rules.into_iter().flatten().filter_map(|r| {
+                    let tool = str_at(r, "toolName")?;
+                    Some(match str_at(r, "ruleContent") {
+                        Some(rule) => rule.trim_start_matches("domain:").to_owned(),
+                        None => format!("every {tool} call"),
+                    })
+                }));
+            }
+            Some("setMode") if str_at(s, "mode") == Some("acceptEdits") => {
+                covers.push("every file edit".to_owned());
+            }
+            Some("addDirectories") => {
+                let dirs = s.get("directories").and_then(Value::as_array);
+                covers.extend(
+                    dirs.into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned),
+                );
+            }
+            _ => {}
+        }
+    }
+    (!covers.is_empty()).then(|| covers.join(", "))
+}
+
+/// The same updates, kept to this session: "always" must not leave a
+/// settings file behind in the worktree.
+fn for_session(suggestions: &Value) -> Value {
+    let updates = suggestions.as_array().cloned().unwrap_or_default();
+    Value::Array(
+        updates
+            .into_iter()
+            .map(|mut u| {
+                if let Some(map) = u.as_object_mut() {
+                    map.insert("destination".to_owned(), json!("session"));
+                }
+                u
+            })
+            .collect(),
+    )
 }
 
 fn reply(reports: Vec<Report>) -> HookOutcome {
@@ -325,17 +718,6 @@ fn reply(reports: Vec<Report>) -> HookOutcome {
         reports,
         response: HookResponse::Reply(HookReply::default()),
     }
-}
-
-fn cut(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_owned();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &text[..end])
 }
 
 /// Usage from the status line hook's input, when it carries any.
@@ -364,17 +746,25 @@ fn usage_of(input: &Value) -> Option<UsageReport> {
     (usage != UsageReport::default()).then_some(usage)
 }
 
-fn str_at<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str)
-}
-
-/// One line for people about a permission request.
-fn describe(tool: &str, input: &Value, cwd: &str) -> (String, ApprovalDetail) {
+/// A permission request as its one line, Claude's reason, and the detail.
+fn describe(tool: &str, input: &Value, cwd: &str) -> (String, Option<String>, ApprovalDetail) {
+    let why = str_at(input, "description").map(|d| cut_text(d, 1000));
+    let other = |summary: String| {
+        (
+            summary,
+            why.clone(),
+            ApprovalDetail::Other {
+                tool: tool.to_owned(),
+                input: input.clone(),
+            },
+        )
+    };
     match tool {
-        "Bash" => {
+        "Bash" | "PowerShell" => {
             let command = str_at(input, "command").unwrap_or_default().to_owned();
             (
-                format!("Run {}", command.lines().next().unwrap_or_default()),
+                one_line(&command, 200),
+                why,
                 ApprovalDetail::Command {
                     command,
                     cwd: Some(cwd.to_owned()),
@@ -384,68 +774,173 @@ fn describe(tool: &str, input: &Value, cwd: &str) -> (String, ApprovalDetail) {
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
             let path = str_at(input, "file_path")
                 .or_else(|| str_at(input, "notebook_path"))
-                .unwrap_or_default()
-                .to_owned();
-            let diff = match (str_at(input, "old_string"), str_at(input, "new_string")) {
-                (Some(old), Some(new)) => Some(format!(
-                    "{}\n{}",
-                    old.lines()
-                        .map(|l| format!("-{l}"))
+                .map(|p| relative_to(cwd, p))
+                .unwrap_or_default();
+            let edits = input.get("edits").and_then(Value::as_array);
+            let replaced = |v: &Value| {
+                Some(replacement_diff(
+                    str_at(v, "old_string")?,
+                    str_at(v, "new_string")?,
+                ))
+            };
+            let diff = match edits {
+                Some(edits) => Some(
+                    edits
+                        .iter()
+                        .filter_map(replaced)
                         .collect::<Vec<_>>()
-                        .join("\n"),
-                    new.lines()
-                        .map(|l| format!("+{l}"))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                )),
-                _ => str_at(input, "content").map(|c| {
-                    c.lines()
-                        .map(|l| format!("+{l}"))
-                        .collect::<Vec<_>>()
-                        .join("\n")
+                        .join("\n\n"),
+                ),
+                None => replaced(input).or_else(|| {
+                    str_at(input, "content")
+                        .or_else(|| str_at(input, "new_source"))
+                        .map(|new| replacement_diff("", new))
                 }),
             };
-            (
-                format!("{tool} {}", path.rsplit('/').next().unwrap_or(&path)),
-                ApprovalDetail::FileEdit { path, diff },
-            )
+            (path.clone(), why, ApprovalDetail::FileEdit { path, diff })
         }
         "WebFetch" => {
             let url = str_at(input, "url").unwrap_or_default().to_owned();
-            (format!("Fetch {url}"), ApprovalDetail::Fetch { url })
+            let why = str_at(input, "prompt").map(|p| cut_text(p, 1000));
+            (url.clone(), why, ApprovalDetail::Fetch { url })
         }
-        other if other.starts_with("mcp__") => {
-            let mut parts = other.splitn(3, "__").skip(1);
-            let server = parts.next().unwrap_or_default().to_owned();
-            let tool = parts.next().unwrap_or_default().to_owned();
-            (
-                format!("Use {tool} from {server}"),
+        "AskUserQuestion" => {
+            let questions = questions(input);
+            match questions.first() {
+                Some(first) => (
+                    one_line(&first.question, 200),
+                    None,
+                    ApprovalDetail::Question { questions },
+                ),
+                None => other("Claude has a question".to_owned()),
+            }
+        }
+        "ExitPlanMode" => {
+            let plan = str_at(input, "plan").unwrap_or_default().to_owned();
+            let title = one_line(&plan, 200);
+            let title = title.trim_start_matches(['#', ' ']).to_owned();
+            (title, None, ApprovalDetail::Plan { plan })
+        }
+        _ => match mcp_name(tool) {
+            Some((server, name)) => (
+                format!("{name} from {server}"),
+                why.clone(),
                 ApprovalDetail::McpTool {
-                    server,
-                    tool,
+                    server: server.to_owned(),
+                    tool: name.to_owned(),
                     input: input.clone(),
                 },
-            )
-        }
-        other => (
-            format!("Use {other}"),
-            ApprovalDetail::Other {
-                tool: other.to_owned(),
-                input: input.clone(),
-            },
-        ),
+            ),
+            None => other(format!("Use {tool}")),
+        },
     }
 }
 
+/// `AskUserQuestion`'s questions.
+fn questions(input: &Value) -> Vec<Question> {
+    let list = input.get("questions").and_then(Value::as_array);
+    list.into_iter()
+        .flatten()
+        .filter_map(|q| {
+            let options = q.get("options").and_then(Value::as_array);
+            Some(Question {
+                question: str_at(q, "question")?.to_owned(),
+                header: str_at(q, "header").unwrap_or_default().to_owned(),
+                options: options
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|o| {
+                        Some(QuestionOption {
+                            label: str_at(o, "label")?.to_owned(),
+                            description: str_at(o, "description").unwrap_or_default().to_owned(),
+                        })
+                    })
+                    .collect(),
+                multiple: q
+                    .get("multiSelect")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                // Claude always offers "Other".
+                custom: true,
+            })
+        })
+        .collect()
+}
+
+/// Your answers in `AskUserQuestion`'s own shape: the input it asked with,
+/// plus `answers` from each question's text to what you picked.
+fn answered(input: &Value, answers: &[Vec<String>]) -> Value {
+    let mut filled = input.clone();
+    let list = input.get("questions").and_then(Value::as_array);
+    let map: serde_json::Map<String, Value> = list
+        .into_iter()
+        .flatten()
+        .zip(answers)
+        .filter_map(|(q, picked)| {
+            Some((
+                str_at(q, "question")?.to_owned(),
+                Value::String(picked.join(", ")),
+            ))
+        })
+        .collect();
+    if let Some(object) = filled.as_object_mut() {
+        object.insert("answers".to_owned(), Value::Object(map));
+    }
+    filled
+}
+
+/// Why a turn failed, in words.
+fn failure_text(input: &Value) -> String {
+    let said = str_at(input, "last_assistant_message")
+        .or_else(|| str_at(input, "error_details"))
+        .unwrap_or_default();
+    let said = one_line(said.trim_start_matches("API Error: "), 300);
+    if !said.is_empty() {
+        return said;
+    }
+    match str_at(input, "error") {
+        Some("rate_limit") => "Rate limit reached",
+        Some("authentication_failed") => "Not signed in, or the key is no longer valid",
+        Some("billing_error") => "A billing problem stopped the request",
+        Some("server_error") => "The model's server had an error",
+        Some("max_output_tokens") => "The answer was longer than the model allows",
+        Some("model_not_found") => "The model doesn't exist or isn't available to you",
+        _ => "The request to the model failed",
+    }
+    .to_owned()
+}
+
+/// Claude's prompt box is on the screen and no dialog covers it.
+fn at_prompt(screen: &ScreenView) -> bool {
+    let chosen = |r: &String| {
+        let r = r.trim_start();
+        r.starts_with('❯') && !r.trim_start_matches(['❯', ' ', '\u{a0}']).starts_with("1.")
+    };
+    screen.rows.iter().any(chosen) && !asking(screen)
+}
+
+/// `✻ 401 Invalid key. · retrying in 4s · attempt 4/10`, in our words.
+fn retry_line(row: &str) -> Option<Attempt> {
+    let (why, rest) = row.split_once(" · retrying in ")?;
+    let (_, attempt) = rest.split_once(" · attempt ")?;
+    let (nth, of) = attempt.split_whitespace().next()?.split_once('/')?;
+    let (nth, of) = (nth.parse::<u32>().ok()?, of.parse::<u32>().ok()?);
+    let why = why.trim_start_matches(|c: char| !c.is_alphanumeric());
+    Some(Attempt::new(why, nth, of))
+}
+
+/// A dialog is on the screen: numbered answers, or the keys that close it.
+fn asking(screen: &ScreenView) -> bool {
+    screen.rows.iter().any(|r| {
+        let r = r.trim_start();
+        r.strip_prefix('❯')
+            .is_some_and(|rest| rest.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+            || r.to_ascii_lowercase().contains("esc to cancel")
+    })
+}
+
 impl RunDecoder for ClaudeDecoder {
-    fn on_output(&mut self, chunk: &[u8], now_ms: i64) -> Vec<Report> {
-        let lines = self.scanner.feed(chunk, now_ms);
-        let seen = lines.iter().any(|l| l.contains("trust the files"))
-            || self.scanner.partial().contains("trust the files");
-        if seen && !self.trust_prompt {
-            self.trust_prompt = true;
-            return vec![Report::Status(LiveStatus::WaitingInput)];
-        }
+    fn on_output(&mut self, _chunk: &[u8], _now_ms: i64) -> Vec<Report> {
         Vec::new()
     }
 
@@ -453,88 +948,112 @@ impl RunDecoder for ClaudeDecoder {
         let Ok(input) = serde_json::from_slice::<Value>(&call.stdin) else {
             return reply(Vec::new());
         };
+        let tool = str_at(&input, "tool_name").unwrap_or_default().to_owned();
+        let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
+        // The hook says something newer than the retry line did.
+        self.retries.over();
         match call.hook.as_str() {
-            hooks::SESSION_START => {
-                self.trust_prompt = false;
-                let mut reports = Vec::new();
-                if let Some(id) = str_at(&input, "session_id").filter(|s| safe_word(s)) {
-                    reports.push(Report::SessionRef(id.to_owned()));
-                }
-                reply(reports)
-            }
+            hooks::SESSION_START => reply(
+                str_at(&input, "session_id")
+                    .filter(|s| safe_word(s))
+                    .map(|id| vec![Report::SessionRef(id.to_owned())])
+                    .unwrap_or_default(),
+            ),
             hooks::PROMPT => {
-                self.trust_prompt = false;
-                let mut reports = vec![Report::Status(LiveStatus::Running)];
+                self.turn = true;
+                let mut reports = self.settle_all(SettledOutcome::Unknown);
+                reports.push(Report::Status(LiveStatus::Running));
+                self.prompt.clear();
                 if let Some(prompt) = str_at(&input, "prompt") {
+                    let first = prompt.lines().next().unwrap_or_default();
+                    self.prompt.push_str(first.trim());
                     reports.push(Report::Event(AgentEvent::Message {
                         role: MessageRole::User,
-                        text: cut(prompt, MESSAGE_BYTES),
+                        text: cut_text(prompt, MESSAGE_BYTES),
                     }));
                 }
                 reply(reports)
             }
-            hooks::STOP => {
-                let mut reports = vec![Report::Status(LiveStatus::WaitingInput)];
-                if let Some(text) =
-                    str_at(&input, "last_assistant_message").filter(|t| !t.is_empty())
-                {
+            hooks::STOP | hooks::STOP_FAILED => {
+                self.turn = false;
+                let failed = call.hook == hooks::STOP_FAILED;
+                let text = str_at(&input, "last_assistant_message").unwrap_or_default();
+                let mut reports = self.settle_all(SettledOutcome::Unknown);
+                if !failed && !text.is_empty() {
                     reports.push(Report::Event(AgentEvent::Message {
                         role: MessageRole::Agent,
-                        text: cut(text, MESSAGE_BYTES),
+                        text: cut_text(text, MESSAGE_BYTES),
                     }));
                 }
+                let (reason, detail) = if failed {
+                    (WaitReason::Error, failure_text(&input))
+                } else {
+                    (WaitReason::TurnDone, one_line(text, 200))
+                };
+                reports.push(Report::Status(LiveStatus::Waiting(reason)));
+                reports.push(Report::Detail(detail));
                 reply(reports)
             }
-            hooks::NOTIFY => reply(vec![Report::Status(LiveStatus::WaitingInput)]),
-            hooks::POST_TOOL => {
-                let mut reports = vec![Report::Status(LiveStatus::Running)];
-                let tool = str_at(&input, "tool_name").unwrap_or_default();
-                let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
-                match tool {
-                    "Bash" => {
-                        if let Some(command) = str_at(&tool_input, "command") {
-                            let exit_code = input
-                                .get("tool_response")
-                                .and_then(|r| r.get("exit_code").or_else(|| r.get("exitCode")))
-                                .and_then(Value::as_i64)
-                                .and_then(|c| i32::try_from(c).ok());
-                            reports.push(Report::Event(AgentEvent::CommandRun {
-                                argv: vec![cut(command, 4096)],
-                                exit_code,
-                            }));
+            hooks::NOTIFY => {
+                let message = str_at(&input, "message").unwrap_or_default();
+                let reason = match str_at(&input, "notification_type") {
+                    // The held request already says this, with the details.
+                    Some("permission_prompt") if self.inbox => return reply(Vec::new()),
+                    Some("idle_prompt") => {
+                        // Claude waited a minute at its prompt: no turn runs.
+                        if !self.turn {
+                            return reply(Vec::new());
                         }
+                        self.turn = false;
+                        WaitReason::TurnDone
                     }
-                    "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
-                        if let Some(path) = str_at(&tool_input, "file_path")
-                            .or_else(|| str_at(&tool_input, "notebook_path"))
-                        {
-                            reports.push(Report::Event(AgentEvent::FileChanged {
-                                path: self.relative(path),
-                                change: FileChange::Modified,
-                                from_path: None,
-                            }));
-                        }
+                    // Said in passing: nothing waits for you.
+                    Some("auth_success" | "elicitation_complete" | "elicitation_response") => {
+                        return reply(Vec::new());
                     }
-                    _ => {}
+                    _ => {
+                        self.notified = true;
+                        WaitReason::Question
+                    }
+                };
+                reply(vec![
+                    Report::Status(LiveStatus::Waiting(reason)),
+                    Report::Detail(one_line(message, 200)),
+                ])
+            }
+            hooks::PRE_TOOL => {
+                self.turn = true;
+                // Asks through its own request, when the inbox takes those.
+                if matches!(tool.as_str(), "AskUserQuestion" | "ExitPlanMode") {
+                    let (summary, ..) = describe(&tool, &tool_input, &self.cwd);
+                    return reply(if self.inbox {
+                        Vec::new()
+                    } else {
+                        vec![
+                            Report::Status(LiveStatus::Waiting(WaitReason::Question)),
+                            Report::Detail(summary),
+                        ]
+                    });
+                }
+                reply(vec![
+                    Report::Status(LiveStatus::Running),
+                    Report::Detail(self.doing(&tool, &tool_input)),
+                ])
+            }
+            hooks::POST_TOOL | hooks::TOOL_FAILED => {
+                let mut reports = self.ran(&tool, &tool_input);
+                reports.push(Report::Status(LiveStatus::Running));
+                reports.push(Report::Detail(String::new()));
+                let response = input.get("tool_response").unwrap_or(&Value::Null).clone();
+                if call.hook == hooks::POST_TOOL || tool == "Bash" {
+                    reports.extend(self.finished(&tool, &tool_input, &response));
                 }
                 reply(reports)
             }
-            hooks::PERMISSION => {
-                let tool = str_at(&input, "tool_name").unwrap_or("tool").to_owned();
-                let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
-                let (summary, detail) = describe(&tool, &tool_input, &self.cwd);
-                let key = format!("perm-{}", self.next_key);
-                self.next_key += 1;
-                HookOutcome {
-                    reports: vec![Report::Status(LiveStatus::WaitingInput)],
-                    response: HookResponse::Hold(ApprovalRequest {
-                        key,
-                        summary,
-                        detail,
-                        raw: input,
-                    }),
-                }
-            }
+            hooks::COMPACT => reply(vec![Report::Detail(
+                "Summarising the conversation to free up context".to_owned(),
+            )]),
+            hooks::PERMISSION => self.permission(input),
             // Usage and cost (spec 0023): the status line hook sees the session's
             // running totals. The status line itself stays empty.
             hooks::STATUS_LINE => reply(
@@ -550,16 +1069,80 @@ impl RunDecoder for ClaudeDecoder {
         Vec::new()
     }
 
-    fn hold_reply(&mut self, _key: &str, decision: &Decision) -> HookReply {
-        let decision = match decision.verdict {
-            Verdict::Approve => json!({ "behavior": "allow" }),
-            Verdict::Deny => json!({
+    /// What no hook says: the trust question, an interrupted turn, and a
+    /// request you answered in Claude's own terminal.
+    fn on_screen(&mut self, screen: &ScreenView, now_ms: i64) -> Vec<Report> {
+        // Claude's countdown keeps the screen moving, so this can't wait for
+        // rest. It isn't part of the news: that would come every second.
+        let attempt = screen.rows.iter().rev().find_map(|r| retry_line(r));
+        let mut reports = if self.turn {
+            self.retries.see(attempt, now_ms)
+        } else {
+            Vec::new()
+        };
+        if screen.quiet_ms < SETTLED_MS {
+            for a in &mut self.asked {
+                a.shown |= asking(screen);
+            }
+            return reports;
+        }
+        reports.extend(self.trust_question(screen));
+        if self.trust.is_some() {
+            return reports;
+        }
+        let dialog = asking(screen);
+        if dialog {
+            for a in &mut self.asked {
+                a.shown = true;
+            }
+            return reports;
+        }
+        let working = screen.shows("esc to interrupt");
+        if self.asked.iter().any(|a| a.shown) {
+            reports.extend(self.settle_all(if working {
+                SettledOutcome::Approved
+            } else {
+                SettledOutcome::Denied
+            }));
+        }
+        if std::mem::take(&mut self.notified) && (working || self.turn) {
+            reports.push(Report::Status(LiveStatus::Running));
+        }
+        let over =
+            screen.shows("Interrupted") || self.restored(screen) || screen.quiet_ms >= STILL_MS;
+        if self.turn && self.asked.is_empty() && !working && at_prompt(screen) && over {
+            self.turn = false;
+            reports.push(Report::Status(LiveStatus::Waiting(WaitReason::TurnDone)));
+            reports.push(Report::Detail("Interrupted".to_owned()));
+        }
+        reports
+    }
+
+    fn hold_reply(&mut self, key: &str, decision: &Decision) -> HookReply {
+        let asked = self
+            .asked
+            .iter()
+            .position(|a| a.key == key)
+            .map(|i| self.asked.remove(i));
+        let allowed = decision.verdict == Verdict::Approve;
+        let body = match (allowed, &asked) {
+            (true, Some(a)) if a.tool == "AskUserQuestion" => json!({
+                "behavior": "allow", "updatedInput": answered(&a.input, &decision.answers),
+            }),
+            (true, Some(a)) if a.tool == "ExitPlanMode" => {
+                json!({ "behavior": "allow", "updatedInput": a.input })
+            }
+            (true, Some(a)) if decision.always => json!({
+                "behavior": "allow", "updatedPermissions": for_session(&a.suggestions),
+            }),
+            (true, _) => json!({ "behavior": "allow" }),
+            (false, _) => json!({
                 "behavior": "deny",
                 "message": decision.message.clone().unwrap_or_else(|| "Denied in switchyard".to_owned()),
             }),
         };
         let body = json!({
-            "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision }
+            "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": body }
         });
         HookReply {
             stdout: serde_json::to_vec(&body).unwrap_or_default(),
@@ -567,8 +1150,25 @@ impl RunDecoder for ClaudeDecoder {
         }
     }
 
-    fn input_reply(&mut self, _key: &str, _decision: &Decision) -> Vec<u8> {
-        Vec::new()
+    /// Only the trust question is answered by typing.
+    fn input_reply(&mut self, key: &str, decision: &Decision) -> Vec<Vec<u8>> {
+        match self.trust.take().filter(|_| key == TRUST_KEY) {
+            Some(trust) if decision.verdict == Verdict::Approve => vec![trust.yes],
+            Some(_) => vec![b"\x1b".to_vec()],
+            None => Vec::new(),
+        }
+    }
+
+    /// Esc twice empties the prompt box, so that a message isn't added to a
+    /// prompt an interrupt put back there. On an empty box it would open a
+    /// menu instead, and during a turn it would end that.
+    fn message(&mut self, text: &str, screen: &ScreenView) -> Vec<Vec<u8>> {
+        let mut keys = Vec::new();
+        if self.restored(screen) && !screen.shows("esc to interrupt") {
+            keys.extend([b"\x1b".to_vec(), b"\x1b".to_vec()]);
+        }
+        keys.extend(type_message(text, screen));
+        keys
     }
 
     fn stop(&mut self) -> StopPlan {
@@ -611,6 +1211,51 @@ mod tests {
     }
 
     #[test]
+    fn models_should_come_from_the_initialize_answer_without_the_default_alias() {
+        let query = ClaudeAdapter.model_query("/d").unwrap();
+        let answered = |stdout: &str| {
+            ClaudeAdapter.interpret_models(&ProbeResult {
+                probe: query.probe.clone(),
+                outcome: ProbeOutcome::Exited(ExitInfo {
+                    code: Some(0),
+                    signal: None,
+                }),
+                stdout: stdout.into(),
+                stderr: Vec::new(),
+            })
+        };
+        assert_eq!(
+            [
+                answered(concat!(
+                    r#"{"type":"system","subtype":"other"}"#,
+                    "\n",
+                    r#"{"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"models":[{"value":"default","displayName":"Default (recommended)"},{"value":"opus","displayName":"Opus 5.5","description":"For complex work"},{"value":"opus[1m]","displayName":"opus[1m]"}]}}}"#,
+                )),
+                answered(
+                    r#"{"type":"control_response","response":{"subtype":"error","request_id":"models","error":"not signed in"}}"#
+                ),
+                answered(""),
+            ],
+            [
+                Ok(vec![
+                    AgentModel {
+                        id: "opus".into(),
+                        name: Some("Opus 5.5".into()),
+                        description: Some("For complex work".into()),
+                    },
+                    AgentModel {
+                        id: "opus[1m]".into(),
+                        name: None,
+                        description: None,
+                    },
+                ]),
+                Err("not signed in".to_owned()),
+                Err("claude did not answer with its models".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
     fn launch_should_pass_settings_flags_and_the_prompt_last() {
         let launch = ClaudeAdapter
             .launch(&request(
@@ -646,39 +1291,427 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_stop_hook_should_wait_for_input_and_journal_the_message() {
-        let mut d = ClaudeDecoder::new("/w/t".into());
-        let out = d.on_hook(
+    fn decoder() -> ClaudeDecoder {
+        ClaudeDecoder::new("/w/t".into(), true)
+    }
+
+    fn hook(d: &mut ClaudeDecoder, name: &str, payload: Value) -> HookOutcome {
+        d.on_hook(
             &HookCall {
-                hook: "stop".into(),
+                hook: name.into(),
                 args: vec![],
-                stdin: br#"{"last_assistant_message":"done"}"#.to_vec(),
+                stdin: payload.to_string().into_bytes(),
             },
             0,
+        )
+    }
+
+    fn held(outcome: HookOutcome) -> ApprovalRequest {
+        match outcome.response {
+            HookResponse::Hold(request) => request,
+            HookResponse::Reply(_) => panic!("not held"),
+        }
+    }
+
+    fn decision(reply: &HookReply) -> Value {
+        let body: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        body["hookSpecificOutput"]["decision"].clone()
+    }
+
+    fn screen(rows: &[&str]) -> ScreenView {
+        ScreenView {
+            rows: rows.iter().map(|r| (*r).to_owned()).collect(),
+            quiet_ms: SETTLED_MS,
+            ..ScreenView::default()
+        }
+    }
+
+    const WAITING: Report = Report::Status(LiveStatus::Waiting(WaitReason::TurnDone));
+
+    #[test]
+    fn a_finished_turn_should_say_so_and_journal_the_message() {
+        let mut d = decoder();
+        let out = hook(
+            &mut d,
+            "stop",
+            json!({ "last_assistant_message": "Done.\nTests pass." }),
         );
-        assert_eq!(out.reports[0], Report::Status(LiveStatus::WaitingInput));
+        assert_eq!(
+            out.reports,
+            [
+                Report::Event(AgentEvent::Message {
+                    role: MessageRole::Agent,
+                    text: "Done.\nTests pass.".into()
+                }),
+                WAITING,
+                Report::Detail("Done.".into()),
+            ]
+        );
     }
 
     #[test]
-    fn a_permission_hook_should_hold_and_answer_allow() {
-        let mut d = ClaudeDecoder::new("/w/t".into());
-        let out = d.on_hook(
-            &HookCall {
-                hook: "permission".into(),
-                args: vec![],
-                stdin: br#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#.to_vec(),
-            },
-            0,
+    fn a_turn_that_failed_should_say_why() {
+        let mut d = decoder();
+        let out = hook(
+            &mut d,
+            "stop_failed",
+            json!({ "error": "rate_limit", "last_assistant_message": "API Error: Rate limit reached" }),
         );
-        assert!(matches!(out.response, HookResponse::Hold(_)));
-        let r = d.hold_reply(
-            "perm-1",
-            &Decision {
-                verdict: Verdict::Approve,
-                message: None,
-            },
+        assert_eq!(
+            out.reports,
+            [
+                Report::Status(LiveStatus::Waiting(WaitReason::Error)),
+                Report::Detail("Rate limit reached".into()),
+            ]
         );
-        assert!(String::from_utf8(r.stdout).unwrap().contains("allow"));
+    }
+
+    #[test]
+    fn retries_should_be_told_once_each_and_cleared_when_over() {
+        let mut d = decoder();
+        let line = "✻ 401 This API key has expired. · retrying in 4s · attempt 4/10";
+        let moving = |row: &str| ScreenView {
+            quiet_ms: 0,
+            ..screen(&[row, "❯ ", "esc to interrupt"])
+        };
+        assert_eq!(d.on_screen(&moving(line), 0), [], "no turn, no retry");
+        hook(&mut d, "prompt", json!({ "prompt": "go" }));
+        let told = |n| {
+            Report::Detail(format!(
+                "401 This API key has expired. · trying again ({n} of 10)"
+            ))
+        };
+        // No attempt can make an expired key work, so it needs you right away.
+        assert_eq!(
+            d.on_screen(&moving(line), 0),
+            [
+                Report::Status(LiveStatus::Waiting(WaitReason::Error)),
+                told(4)
+            ]
+        );
+        assert_eq!(
+            d.on_screen(&moving(&line.replace("4s", "3s")), 0),
+            [],
+            "the countdown alone is no news"
+        );
+        assert_eq!(
+            d.on_screen(&moving(&line.replace("4/10", "5/10")), 0),
+            [told(5)]
+        );
+        assert_eq!(d.on_screen(&moving("✻ Thinking…"), 0), []);
+        assert_eq!(
+            d.on_screen(&moving("It kept retrying in 4s steps"), 60_000),
+            [
+                Report::Status(LiveStatus::Running),
+                Report::Detail(String::new())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tool_call_should_say_what_runs_then_journal_it() {
+        let mut d = decoder();
+        let call = json!({ "tool_name": "Edit", "tool_input": { "file_path": "/w/t/src/a.rs" } });
+        assert_eq!(
+            hook(&mut d, "pre_tool", call.clone()).reports,
+            [
+                Report::Status(LiveStatus::Running),
+                Report::Detail("Editing src/a.rs".into())
+            ]
+        );
+        assert_eq!(
+            hook(&mut d, "post_tool", call).reports,
+            [
+                Report::Status(LiveStatus::Running),
+                Report::Detail(String::new()),
+                Report::Event(AgentEvent::FileChanged {
+                    path: "src/a.rs".into(),
+                    change: FileChange::Modified,
+                    from_path: None
+                })
+            ]
+        );
+    }
+
+    #[test]
+    fn a_permission_should_carry_the_command_reason_and_what_always_covers() {
+        let mut d = decoder();
+        let request = held(hook(
+            &mut d,
+            "permission",
+            json!({ "tool_name": "Bash",
+                "tool_input": { "command": "npm test", "description": "Run the tests" },
+                "permission_suggestions": [{ "type": "addRules", "behavior": "allow", "destination": "localSettings",
+                    "rules": [{ "toolName": "Bash", "ruleContent": "npm test *" }] }] }),
+        ));
+        assert_eq!(
+            (
+                request.summary.as_str(),
+                request.reason.as_deref(),
+                request.always.as_deref()
+            ),
+            ("npm test", Some("Run the tests"), Some("npm test *"))
+        );
+        let always = Decision {
+            always: true,
+            ..Decision::approve()
+        };
+        // "Always" lasts for the session: no settings file appears in the worktree.
+        assert_eq!(
+            decision(&d.hold_reply(&request.key, &always)),
+            json!({ "behavior": "allow", "updatedPermissions": [{ "type": "addRules", "behavior": "allow",
+                "destination": "session", "rules": [{ "toolName": "Bash", "ruleContent": "npm test *" }] }] })
+        );
+    }
+
+    #[test]
+    fn a_question_should_get_your_answers_in_claudes_own_shape() {
+        let mut d = decoder();
+        let asked = json!({ "questions": [{ "question": "Which storage?", "header": "Storage", "multiSelect": true,
+            "options": [{ "label": "A", "description": "a" }, { "label": "B", "description": "b" }] }] });
+        let request = held(hook(
+            &mut d,
+            "permission",
+            json!({ "tool_name": "AskUserQuestion", "tool_input": asked }),
+        ));
+        let ApprovalDetail::Question { questions } = &request.detail else {
+            panic!("not a question");
+        };
+        assert!(questions[0].multiple && questions[0].custom);
+        let answer = Decision {
+            answers: vec![vec!["A".into(), "B".into()]],
+            ..Decision::approve()
+        };
+        assert_eq!(
+            decision(&d.hold_reply(&request.key, &answer))["updatedInput"]["answers"],
+            json!({ "Which storage?": "A, B" })
+        );
+    }
+
+    const DIALOG: &[&str] = &[" Do you want to proceed?", " ❯ 1. Yes", "   2. No"];
+
+    fn asks(d: &mut ClaudeDecoder) -> String {
+        hook(d, "prompt", json!({ "prompt": "go" }));
+        let key = held(hook(
+            d,
+            "permission",
+            json!({ "tool_name": "Bash", "tool_input": { "command": "npm test" } }),
+        ))
+        .key;
+        assert_eq!(d.on_screen(&screen(DIALOG), 0), []);
+        key
+    }
+
+    #[test]
+    fn a_request_answered_in_the_terminal_should_leave_the_inbox() {
+        let mut d = decoder();
+        let key = asks(&mut d);
+        // Yes: the dialog is gone and Claude works.
+        assert_eq!(
+            d.on_screen(&screen(&["✽ Working…", "❯ ", "esc to interrupt"]), 0),
+            [Report::ApprovalSettled {
+                key,
+                outcome: SettledOutcome::Approved
+            }]
+        );
+        // No: the dialog is gone, and so is the turn. Claude sends no hook for it.
+        let key = asks(&mut d);
+        assert_eq!(
+            d.on_screen(
+                &screen(&[
+                    "  ⎿  Interrupted · What should Claude do instead?",
+                    "❯ ",
+                    "? for shortcuts"
+                ]),
+                0
+            ),
+            [
+                Report::ApprovalSettled {
+                    key,
+                    outcome: SettledOutcome::Denied
+                },
+                WAITING,
+                Report::Detail("Interrupted".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tool_that_ran_should_settle_its_own_request_only() {
+        let mut d = decoder();
+        let first = held(hook(
+            &mut d,
+            "permission",
+            json!({ "tool_name": "Bash", "tool_input": { "command": "npm test" } }),
+        ))
+        .key;
+        held(hook(
+            &mut d,
+            "permission",
+            json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } }),
+        ));
+        let out = hook(
+            &mut d,
+            "post_tool",
+            json!({ "tool_name": "Bash", "tool_input": { "command": "npm test", "timeout": 5 } }),
+        );
+        assert_eq!(
+            out.reports[0],
+            Report::ApprovalSettled {
+                key: first,
+                outcome: SettledOutcome::Approved
+            }
+        );
+        assert_eq!(d.asked.len(), 1);
+    }
+
+    #[test]
+    fn an_interrupted_turn_should_read_as_done_only_at_the_prompt() {
+        let mut d = decoder();
+        hook(&mut d, "prompt", json!({ "prompt": "go" }));
+        let moving = ScreenView {
+            quiet_ms: 0,
+            ..screen(&["Interrupted", "❯ "])
+        };
+        assert_eq!(d.on_screen(&moving, 0), []);
+        // An old "Interrupted" further up, while Claude works again.
+        assert_eq!(
+            d.on_screen(&screen(&["Interrupted", "❯ ", "esc to interrupt"]), 0),
+            []
+        );
+        let idle = screen(&["Interrupted", "❯ ", "? for shortcuts"]);
+        assert_eq!(
+            d.on_screen(&idle, 0),
+            [WAITING, Report::Detail("Interrupted".into())]
+        );
+        assert_eq!(d.on_screen(&idle, 0), []);
+    }
+
+    #[test]
+    fn an_early_interrupt_should_end_the_turn_and_empty_the_box_for_the_next_message() {
+        let mut d = decoder();
+        hook(
+            &mut d,
+            "prompt",
+            json!({ "prompt": "Add dark mode\nand tests" }),
+        );
+        let working = screen(&[
+            "❯ Add dark mode",
+            "✽ Working…",
+            "❯\u{a0}",
+            "esc to interrupt",
+        ]);
+        assert_eq!(d.on_screen(&working, 0), []);
+        assert_eq!(
+            d.message("more", &working),
+            [b"more".to_vec(), b"\r".to_vec()]
+        );
+        // Claude takes the prompt back out of the conversation, and says nothing.
+        let back = screen(&["❯ Add dark mode", "  and tests", "⏸ manual mode on"]);
+        assert_eq!(
+            d.on_screen(&back, 0),
+            [WAITING, Report::Detail("Interrupted".into())]
+        );
+        assert_eq!(
+            d.message("more", &back),
+            [
+                b"\x1b".to_vec(),
+                b"\x1b".to_vec(),
+                b"more".to_vec(),
+                b"\r".to_vec()
+            ]
+        );
+        // The same prompt further up, as part of the conversation.
+        let sent = screen(&["❯ Add dark mode", "⏺ Done.", "❯\u{a0}", "⏸ manual mode on"]);
+        assert_eq!(d.message("more", &sent), [b"more".to_vec(), b"\r".to_vec()]);
+    }
+
+    #[test]
+    fn a_turn_that_ends_without_a_word_should_be_over_once_the_screen_is_still() {
+        let mut d = decoder();
+        hook(&mut d, "prompt", json!({ "prompt": "go" }));
+        let idle = |quiet_ms| ScreenView {
+            quiet_ms,
+            ..screen(&["⏺ Half an answer", "❯ ", "⏸ manual mode on"])
+        };
+        assert_eq!(d.on_screen(&idle(SETTLED_MS), 0), []);
+        assert_eq!(
+            d.on_screen(&idle(STILL_MS), 0),
+            [WAITING, Report::Detail("Interrupted".into())]
+        );
+    }
+
+    #[test]
+    fn a_dialog_claude_only_notifies_about_should_count_until_it_is_gone() {
+        let mut d = decoder();
+        hook(&mut d, "prompt", json!({ "prompt": "go" }));
+        let out = hook(
+            &mut d,
+            "notify",
+            json!({ "message": "Needs your choice", "notification_type": "new_kind" }),
+        );
+        assert_eq!(
+            out.reports,
+            [
+                Report::Status(LiveStatus::Waiting(WaitReason::Question)),
+                Report::Detail("Needs your choice".into())
+            ]
+        );
+        let dialog = screen(&[" ❯ No", "   Yes", " tab to amend · esc to cancel"]);
+        assert_eq!(d.on_screen(&dialog, 0), []);
+        let working = screen(&["✽ Working…", "❯ ", "esc to interrupt"]);
+        assert_eq!(
+            d.on_screen(&working, 0),
+            [Report::Status(LiveStatus::Running)]
+        );
+        assert_eq!(d.on_screen(&working, 0), []);
+        let aside = hook(
+            &mut d,
+            "notify",
+            json!({ "message": "Signed in", "notification_type": "auth_success" }),
+        );
+        assert_eq!(aside.reports, []);
+    }
+
+    #[test]
+    fn the_trust_question_should_be_an_approval_that_picks_yes() {
+        let mut d = decoder();
+        let asks = screen(&[
+            " Quick safety check",
+            " ❯ No, exit",
+            "   Yes, I trust this folder",
+        ]);
+        let out = d.on_screen(&asks, 0);
+        assert!(
+            matches!(&out[..], [Report::ApprovalRequested(r)] if r.detail == ApprovalDetail::Trust { path: "/w/t".into() })
+        );
+        assert_eq!(d.on_screen(&asks, 0), [], "asked once");
+        assert_eq!(
+            d.input_reply(TRUST_KEY, &Decision::approve()),
+            [b"\x1b[B\r"]
+        );
+    }
+
+    #[test]
+    fn the_task_list_should_count_as_progress() {
+        let mut d = decoder();
+        for (id, subject) in [("1", "Read"), ("2", "Write")] {
+            hook(
+                &mut d,
+                "post_tool",
+                json!({ "tool_name": "TaskCreate", "tool_input": { "subject": subject }, "tool_response": { "task": { "id": id } } }),
+            );
+        }
+        let update = |status: &str, id: &str| json!({ "tool_name": "TaskUpdate", "tool_input": { "taskId": id, "status": status } });
+        hook(&mut d, "post_tool", update("completed", "1"));
+        let out = hook(&mut d, "post_tool", update("in_progress", "2"));
+        assert_eq!(
+            out.reports.last(),
+            Some(&Report::Progress(Progress {
+                done: 1,
+                total: 2,
+                current: Some("Write".into())
+            }))
+        );
     }
 }

@@ -240,7 +240,7 @@ impl RunDecoder for ScriptDecoder {
         HookReply::default()
     }
 
-    fn input_reply(&mut self, _key: &str, _decision: &Decision) -> Vec<u8> {
+    fn input_reply(&mut self, _key: &str, _decision: &Decision) -> Vec<Vec<u8>> {
         Vec::new()
     }
 

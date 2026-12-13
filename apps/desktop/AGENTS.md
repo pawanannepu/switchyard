@@ -16,11 +16,15 @@ The switchyard app: a Tauri 2 window whose Rust host (`src-tauri/`) owns the win
 | `src-tauri/src/engine.rs` | the host's one engine connection: find or start, hello, relay, connection state |
 | `src-tauri/src/launcher.rs` | spawns `switchyardd` detached so it outlives the app |
 | `src-tauri/src/tray.rs`, `quit.rs` | menu bar item; quit asks first when agents run |
-| `src-tauri/capabilities/default.json` | the webview's only permissions: engine send, subscribe, restart |
+| `src-tauri/src/menu.rs`, `window.rs` | the menu bar (the page says which commands it can run now); the window's remembered place |
+| `src-tauri/capabilities/default.json` | the webview's only permissions: the host's own commands, and dragging and zooming its window |
 | `src/engine/` | transport choice (Tauri channel or dev bridge), client, connection store |
 | `src/terminal/` | one xterm.js terminal per run, and the `run.output` router |
 | `src/router.tsx` | routes, memory history |
-| `src/strings.ts` | every UI string |
+| `src/shell/` | sidebar, toolbar (also the title bar), menu bar state, what shows without an engine |
+| `src/ui/` | the UI kit and its tokens; see [design.md](design.md) before you build a screen |
+| `src/features/work/status.ts` | which board group a status belongs to; every count uses it |
+| `src/i18n/en/` | every UI string (`src/strings.ts` re exports it) |
 
 ## Commands
 
@@ -41,11 +45,14 @@ pnpm app:build                              # universal signed .app
 - The host has no business logic. It rewrites only the request `id` when relaying.
 - Agent supplied text is rendered as text, never as HTML. Terminal bytes go straight to xterm.js, bypassing React.
 - Zustand stores use narrow selectors so one status tick redraws one card.
-- Every UI string goes in `src/strings.ts` (the catalog format comes with feature 7).
+- Every UI string goes in the catalog, `src/i18n/en/<area>.ts`.
+- Every action is a command (`useCommands`), so the palette, the menus and the menu bar share its name and key. A command the menu bar offers also needs its id in `HostCommandId` (`sy-protocol`) and a row in `menu.rs`.
 - WCAG 2.2 AA and keyboard first: every action reachable by keyboard, visible focus, labelled controls.
 
 ## Gotchas
 
+- WebKit on macOS 13.0 and 13.1 has no `color-mix()` and no regex lookbehind. Tints are tokens in `src/ui/tokens.css`.
+- The content reaches under the window's own buttons: a new screen starts with `Toolbar`, which leaves them room.
 - Notifications and the menu bar only behave correctly in the built, signed `.app`, never in `tauri dev`.
 - Tauri WebDriver doesn't work on macOS; Playwright drives the Vite build through `sy-devbridge` instead.
 - A webview reload fails every in flight request; the UI must attach again rather than assume the stream continued.
@@ -75,5 +82,7 @@ Declined: xterm-js (ssv445), signing-tauri-apps (dchuk)
 ## Related specs
 
 - [0001 Stack & architecture](../../docs/specs/0001-stack-architecture/index.md)
+- [0032 Agent activity, screens, approvals](../../docs/specs/0032-agent-activity-screens-approvals.md)
+- [0033 Interface redesign](../../docs/specs/0033-interface-redesign.md)
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

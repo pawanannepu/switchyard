@@ -1,27 +1,44 @@
-// The sidebar's project list (spec 0007, AC-13).
+// The sidebar's projects, each with its open workspaces and their live state
+// (spec 0007, AC-13; spec 0033): every agent in sight from every screen.
 
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { memo, useEffect, useMemo } from "react";
+import type { Project, Workspace } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
+import { isBoolean } from "../../engine/guards.ts";
+import { useEngineStore } from "../../engine/store.ts";
+import { toggleFolded, useLayout } from "../../shell/layout.ts";
 import { strings } from "../../strings.ts";
-import { Icon, IconButton, MenuButton, confirm, toast, toastError } from "../../ui/index.ts";
+import {
+  AgentTile,
+  Badge,
+  Icon,
+  IconButton,
+  MenuButton,
+  StatusMark,
+  confirm,
+  contextMenu,
+  toast,
+  toastError,
+  type MenuItem,
+} from "../../ui/index.ts";
+import { loadProjectSettings, setProjectSetting, useProjectSetting } from "../project/settings.ts";
+import { workspaceMenu } from "../workspace/actions.tsx";
 import { openAddProject, openNewTask } from "./dialogs.ts";
-import { useWorkStore } from "./store.ts";
+import { countWorkspaces, hasNews } from "./status.ts";
+import { agentName, openWorkspaces, useWorkStore } from "./store.ts";
 
 const t = strings.work.projects;
+const s = strings.ui.shell;
 
-async function toggleMute(id: string, name: string): Promise<void> {
+const n = strings.work.notifications;
+const MUTED = "notifications.muted";
+
+async function mute(id: string, on: boolean): Promise<void> {
   try {
-    const current = await engine.call("project.settings", { project_id: id });
-    const muted = current.values["notifications.muted"] === true;
-    await engine.call("project.setting_set", {
-      project_id: id,
-      key: "notifications.muted",
-      value: !muted as never,
-    });
-    toast(muted ? strings.work.notifications.unmuted(name) : strings.work.notifications.muted(name));
+    await setProjectSetting(id, MUTED, on);
   } catch (e) {
-    toastError(strings.work.notifications.mute, e);
+    toastError(n.mute, e);
   }
 }
 
@@ -36,111 +53,153 @@ async function archive(id: string, name: string): Promise<void> {
   }
 }
 
-export function ProjectsNav() {
+/** One workspace: its sign, its title, and a dot for news you haven't seen. */
+const WorkspaceRow = memo(function WorkspaceRow({ id }: { id: string }) {
   const navigate = useNavigate();
-  const projects = useWorkStore((s) => s.projects);
-  const order = useWorkStore((s) => s.projectOrder);
-  const workspaces = useWorkStore((s) => s.workspaces);
-  const counts = useMemo(() => {
-    const c: Record<string, { open: number; attention: number }> = {};
-    for (const w of Object.values(workspaces)) {
-      if (w.state === "merged" || w.state === "discarded") continue;
-      const entry = (c[w.project_id] ??= { open: 0, attention: 0 });
-      entry.open += 1;
-      if (w.attention_at != null || w.status === "waiting_input") entry.attention += 1;
-    }
-    return c;
-  }, [workspaces]);
-
+  const ws = useWorkStore((st) => st.workspaces[id]);
+  const agent = useWorkStore((st) => (ws ? agentName(st.agents, ws.agent_id) : ""));
+  if (!ws) return null;
+  const status = strings.ui.status[ws.status];
+  const says = [status, ws.detail].filter(Boolean).join(": ");
   return (
-    <>
-      <div className="sy-sidebar-section">
-        <span className="sy-section-title sy-spacer">{strings.ui.shell.projects}</span>
-        <IconButton label={t.add} icon={<Icon.Plus />} size="sm" onClick={openAddProject} />
-      </div>
-      <nav className="sy-nav sy-sidebar-projects" aria-label={strings.ui.shell.projects}>
-        {order.length === 0 && (
-          <p className="sy-faint" style={{ padding: "0 var(--sy-space-2)" }}>
-            {strings.ui.shell.noProjects}
-          </p>
+    <li>
+      <Link
+        to="/workspace/$workspaceId"
+        params={{ workspaceId: id }}
+        className="sy-nav-link sy-nav-ws"
+        title={`${ws.title}\n${agent} · ${says}`}
+        aria-label={`${ws.title}, ${agent}, ${status}`}
+        onContextMenu={contextMenu(strings.work.workspace.menu(ws.title), () =>
+          workspaceMenu(ws, {
+            open: () => void navigate({ to: "/workspace/$workspaceId", params: { workspaceId: id } }),
+          }),
         )}
-        {order.map((id) => {
-          const p = projects[id];
-          if (!p) return null;
-          const count = counts[id];
-          return (
-            <div key={id} className="sy-row" style={{ gap: 0 }}>
-              <Link
-                to="/project/$projectId"
-                params={{ projectId: id }}
-                className="sy-nav-link"
-                style={{ flex: 1, minWidth: 0 }}
-              >
-                <Icon.Folder />
-                <span className="sy-truncate">{p.name}</span>
-                {count && count.attention > 0 ? (
-                  <span className="sy-nav-count">{count.attention}</span>
-                ) : count ? (
-                  <span className="sy-faint" style={{ marginLeft: "auto" }}>
-                    {count.open}
-                  </span>
-                ) : null}
-              </Link>
-              <MenuButton
-                label={t.menu(p.name)}
-                trigger={<Icon.ChevronDown size={12} />}
-                items={[
-                  {
-                    id: "new",
-                    label: t.newTaskIn(p.name),
-                    icon: <Icon.Plus />,
-                    onSelect: () => {
-                      openNewTask(id);
-                    },
-                  },
-                  {
-                    id: "mute",
-                    label: `${strings.work.notifications.mute} / ${strings.work.notifications.unmute.toLowerCase()}`,
-                    icon: <Icon.BellOff />,
-                    onSelect: () => void toggleMute(id, p.name),
-                  },
-                  {
-                    id: "settings",
-                    label: strings.work.projectSettings.open,
-                    icon: <Icon.Settings />,
-                    onSelect: () => void navigate({ to: "/project/$projectId/settings", params: { projectId: id } }),
-                  },
-                  { id: "archive", label: t.archive, onSelect: () => void archive(id, p.name) },
-                ]}
-              />
-            </div>
-          );
-        })}
-      </nav>
-    </>
+      >
+        <StatusMark status={ws.status} />
+        <span className="sy-truncate">{ws.title}</span>
+        <span className="sy-spacer" />
+        {/* Agents that share a task share its title. */}
+        {ws.siblings > 1 && <AgentTile id={ws.agent_id} name={agent} />}
+        {hasNews(ws) && <span className="sy-unread" title={strings.work.board.unread} />}
+      </Link>
+    </li>
   );
-}
+});
 
-export function WorkStatus() {
-  const workspaces = useWorkStore((s) => s.workspaces);
-  let running = 0;
-  let queued = 0;
-  let waiting = 0;
-  for (const w of Object.values(workspaces)) {
-    if (w.status === "running" || w.status === "starting") running += 1;
-    else if (w.status === "queued") queued += 1;
-    else if (w.status === "waiting_input") waiting += 1;
-  }
-  const s = strings.ui.shell;
+function ProjectGroup({ project, items }: { project: Project; items: readonly Workspace[] }) {
+  const navigate = useNavigate();
+  const folded = useLayout((l) => l.folded.includes(project.id));
+  const { needsYou } = useMemo(() => countWorkspaces(items), [items]);
+  const { id, name } = project;
+  const connections = useEngineStore((e) => e.connections);
+  const muted = useProjectSetting(id, MUTED, isBoolean) === true;
+  useEffect(() => {
+    // Without it, the project only looks as if it weren't muted.
+    loadProjectSettings(id).catch(() => {});
+  }, [id, connections]);
+  const menu = (): MenuItem[] => [
+    {
+      id: "new",
+      label: t.newTaskIn(name),
+      icon: <Icon.Plus />,
+      onSelect: () => {
+        openNewTask(id);
+      },
+    },
+    {
+      id: "settings",
+      label: strings.work.projectSettings.open,
+      icon: <Icon.Settings />,
+      onSelect: () => void navigate({ to: "/project/$projectId/settings", params: { projectId: id } }),
+    },
+    {
+      id: "mute",
+      label: n.mute,
+      icon: <Icon.BellOff />,
+      checked: muted,
+      onSelect: () => void mute(id, !muted),
+    },
+    {
+      id: "archive",
+      label: `${t.archive}…`,
+      icon: <Icon.Trash />,
+      apart: true,
+      onSelect: () => void archive(id, name),
+    },
+  ];
   return (
-    <span className="sy-row" style={{ gap: "var(--sy-space-3)" }}>
-      <span>{s.running(running)}</span>
-      {queued > 0 && <span>{s.queued(queued)}</span>}
-      {waiting > 0 && <span style={{ color: "var(--sy-status-waiting)" }}>{s.waiting(waiting)}</span>}
-    </span>
+    <li className="sy-nav-project">
+      <div className="sy-nav-project-head">
+        <button
+          type="button"
+          className="sy-nav-fold"
+          aria-expanded={!folded}
+          aria-label={folded ? s.unfold(name) : s.fold(name)}
+          onClick={() => {
+            toggleFolded(id);
+          }}
+        >
+          <Icon.Chevron size={12} />
+        </button>
+        <Link
+          to="/project/$projectId"
+          params={{ projectId: id }}
+          className="sy-nav-link"
+          onContextMenu={contextMenu(t.menu(name), menu)}
+        >
+          <span className="sy-truncate">{name}</span>
+          {muted && (
+            <span className="sy-nav-muted" role="img" aria-label={n.mutedHere} title={n.mutedHere}>
+              <Icon.BellOff size={12} />
+            </span>
+          )}
+          {needsYou > 0 && <Badge count={needsYou} label={s.waiting(needsYou)} tone="waiting" />}
+        </Link>
+        <span className="sy-nav-project-actions">
+          <IconButton
+            size="sm"
+            label={t.newTaskIn(name)}
+            icon={<Icon.Plus size={14} />}
+            onClick={() => {
+              openNewTask(id);
+            }}
+          />
+          <MenuButton size="sm" label={t.menu(name)} items={menu()} />
+        </span>
+      </div>
+      {!folded && (
+        <ul>
+          {items.map((w) => (
+            <WorkspaceRow key={w.id} id={w.id} />
+          ))}
+          {items.length === 0 && <li className="sy-nav-none">{t.nothingOpen}</li>}
+        </ul>
+      )}
+    </li>
   );
 }
 
-export function WorkDialogs() {
-  return null;
+export function ProjectsNav() {
+  const projects = useWorkStore((st) => st.projects);
+  const order = useWorkStore((st) => st.projectOrder);
+  const workspaces = useWorkStore((st) => st.workspaces);
+  const loaded = useWorkStore((st) => st.loaded);
+  const groups = useMemo(() => openWorkspaces(workspaces, order), [workspaces, order]);
+  return (
+    <nav className="sy-nav sy-nav-projects" aria-labelledby="nav-projects">
+      <div className="sy-nav-title">
+        <h2 id="nav-projects" className="sy-section-title">
+          {s.projects}
+        </h2>
+        <IconButton size="sm" label={t.add} icon={<Icon.Plus size={14} />} onClick={openAddProject} />
+      </div>
+      {loaded && order.length === 0 && <p className="sy-nav-none">{s.noProjects}</p>}
+      <ul>
+        {groups.map(({ projectId, items }) => {
+          const project = projects[projectId];
+          return project ? <ProjectGroup key={projectId} project={project} items={items} /> : null;
+        })}
+      </ul>
+    </nav>
+  );
 }

@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::type_message;
+
 /// An agent adapter: what an agent is, how to detect it, and how to launch it.
 ///
 /// Every method is synchronous and does no I/O. The engine calls them and
@@ -29,6 +31,27 @@ pub trait AgentAdapter: Send + Sync + 'static {
 
     /// Turn the probe results (in probe order) into a detection result.
     fn interpret_detection(&self, results: &[ProbeResult]) -> Detection;
+
+    /// The command that asks the agent which models it can use now. `None`
+    /// when it has no such command. `cwd` is the directory it will run in.
+    fn model_query(&self, cwd: &str) -> Option<ModelQuery> {
+        let _ = cwd;
+        None
+    }
+
+    /// Read the models from what [`AgentAdapter::model_query`] printed. Every
+    /// returned id must be one [`AgentAdapter::launch`] accepts as the
+    /// `model` option. An error is one line for people, in the agent's own
+    /// words where it has some.
+    fn interpret_models(&self, result: &ProbeResult) -> Result<Vec<AgentModel>, String> {
+        let _ = result;
+        Ok(Vec::new())
+    }
+
+    /// Whether [`AgentAdapter::launch`] passes the `model` option on.
+    fn takes_model(&self) -> bool {
+        true
+    }
 
     /// Plan one run: the program, its arguments and files, plus the decoder
     /// that will read this run.
@@ -70,6 +93,27 @@ pub struct Probe {
     pub args: Vec<String>,
     /// How long it may run, in ms. The engine caps it at 5000.
     pub timeout_ms: u32,
+}
+
+/// The command that lists an agent's models.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelQuery {
+    /// The command. The engine caps its time at 30000 ms, and keeps 4 MiB of
+    /// its output instead of a probe's 64 KiB.
+    pub probe: Probe,
+    /// What it reads on stdin, which then closes.
+    pub stdin: Vec<u8>,
+}
+
+/// A model an agent said it can use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentModel {
+    /// What the `model` option takes.
+    pub id: String,
+    /// Its name for people, when the agent gave one other than the id.
+    pub name: Option<String>,
+    /// One line about it, when the agent gave one.
+    pub description: Option<String>,
 }
 
 /// What one probe did.
@@ -232,12 +276,35 @@ pub trait RunDecoder: Send {
     /// Called every 250 ms while the run is live, for quiet period timers.
     fn on_tick(&mut self, now_ms: i64) -> Vec<Report>;
 
+    /// What the terminal shows, at most once per tick and only after it
+    /// changed. For what the agent reports no other way: an interrupted turn,
+    /// a prompt answered in its own terminal, a question at start (spec 0032).
+    fn on_screen(&mut self, screen: &ScreenView, now_ms: i64) -> Vec<Report> {
+        let _ = (screen, now_ms);
+        Vec::new()
+    }
+
     /// The reply for a held hook (`HookResponse::Hold`) once it is decided.
     fn hold_reply(&mut self, key: &str, decision: &Decision) -> HookReply;
 
-    /// The bytes to type for a decision on a request reported with
-    /// [`Report::ApprovalRequested`] (answered in the terminal).
-    fn input_reply(&mut self, key: &str, decision: &Decision) -> Vec<u8>;
+    /// The key presses for a decision on a request reported with
+    /// [`Report::ApprovalRequested`] (answered in the terminal), typed one
+    /// after the other with a short pause.
+    fn input_reply(&mut self, key: &str, decision: &Decision) -> Vec<Vec<u8>>;
+
+    /// The key presses that interrupt the agent's current turn and leave it
+    /// running, typed one after the other with a short pause.
+    fn interrupt(&mut self) -> Vec<Vec<u8>> {
+        vec![b"\x1b".to_vec()]
+    }
+
+    /// What to type to send the agent a message, one after the other with a
+    /// short pause. `screen` is what its terminal shows. The engine only asks
+    /// while the agent isn't asking for something itself, since typed text
+    /// would answer it.
+    fn message(&mut self, text: &str, screen: &ScreenView) -> Vec<Vec<u8>> {
+        type_message(text, screen)
+    }
 
     /// How to stop this run gracefully, before the engine's signals.
     fn stop(&mut self) -> StopPlan;
@@ -287,8 +354,10 @@ pub struct HookReply {
 /// What a decoder tells the engine.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Report {
-    /// The agent's live status.
+    /// The agent's live status. A new one clears the last [`Report::Detail`].
     Status(LiveStatus),
+    /// One line about its status: what it runs, asks or is stuck on.
+    Detail(String),
     /// A permission request answered by typing ([`RunDecoder::input_reply`]).
     ApprovalRequested(ApprovalRequest),
     /// A request was answered in the terminal.
@@ -302,9 +371,45 @@ pub enum Report {
     Event(AgentEvent),
     /// The agent's own session handle, for resume. The last one wins.
     SessionRef(String),
+    /// How far the agent is through its own task list. The last one wins.
+    Progress(Progress),
+    /// Type this message for the agent now ([`RunDecoder::message`]). For an
+    /// agent that takes no message along with a session to resume: its
+    /// decoder reports this once the agent sits at its prompt.
+    Send(String),
     /// Token usage and cost so far for this run, cumulative: the last one
     /// wins. A field the agent doesn't report stays `None` (spec 0023).
     Usage(UsageReport),
+}
+
+/// The agent's own task list, counted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// Tasks done.
+    pub done: u32,
+    /// Tasks in all. 0 means it has no list (any more).
+    pub total: u32,
+    /// The task it works on.
+    pub current: Option<String>,
+}
+
+impl Progress {
+    /// Count a list of (text, status) tasks. Both `completed` and
+    /// `cancelled` are over with; `in_progress` is the current one.
+    pub fn count<'a>(tasks: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        let mut progress = Self::default();
+        for (text, status) in tasks {
+            progress.total += 1;
+            match status {
+                "completed" | "cancelled" => progress.done += 1,
+                "in_progress" if progress.current.is_none() => {
+                    progress.current = Some(crate::one_line(text, 120));
+                }
+                _ => {}
+            }
+        }
+        progress
+    }
 }
 
 /// Usage an agent reported for one run, cumulative.
@@ -329,8 +434,72 @@ pub struct UsageReport {
 pub enum LiveStatus {
     /// The agent is working.
     Running,
-    /// The agent wants you.
-    WaitingInput,
+    /// The agent waits for you, and why.
+    Waiting(WaitReason),
+}
+
+/// Why an agent waits for you (spec 0032). A pending approval is never
+/// reported here: the engine knows about those itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitReason {
+    /// It finished its turn: read what it did, then reply, review or merge.
+    TurnDone,
+    /// It asks something only you can answer, in its terminal.
+    Question,
+    /// Its turn ended on an error, such as a rate limit or an expired key.
+    Error,
+    /// It waits, and nothing says why.
+    Unknown,
+}
+
+/// What a run's terminal shows right now (spec 0032).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScreenView {
+    /// The visible rows, top to bottom, trailing blanks removed.
+    pub rows: Vec<String>,
+    /// The cursor's row and column, from 0.
+    pub cursor: (usize, usize),
+    /// A full screen program draws it (the alternate screen).
+    pub full_screen: bool,
+    /// The program wants pasted text marked as such (bracketed paste).
+    pub takes_paste: bool,
+    /// How long it has not changed, in ms. A half drawn frame reads as 0.
+    pub quiet_ms: i64,
+}
+
+impl ScreenView {
+    /// Nothing is on it.
+    pub fn is_blank(&self) -> bool {
+        self.rows.iter().all(|r| r.trim().is_empty())
+    }
+
+    /// Whether any row contains `text`.
+    pub fn shows(&self, text: &str) -> bool {
+        self.rows.iter().any(|r| r.contains(text))
+    }
+
+    /// The last row that contains `text`, trimmed.
+    pub fn row_with(&self, text: &str) -> Option<&str> {
+        self.rows
+            .iter()
+            .rev()
+            .find(|r| r.contains(text))
+            .map(|r| r.trim())
+    }
+
+    /// The last `count` rows that aren't blank, joined.
+    pub fn tail(&self, count: usize) -> String {
+        let mut rows: Vec<&str> = self
+            .rows
+            .iter()
+            .rev()
+            .map(|r| r.trim_end())
+            .filter(|r| !r.trim().is_empty())
+            .take(count)
+            .collect();
+        rows.reverse();
+        rows.join("\n")
+    }
 }
 
 /// How a request answered in the terminal ended.
@@ -403,10 +572,16 @@ pub enum FileChange {
 pub struct ApprovalRequest {
     /// The adapter's own id for it, unique among the run's pending approvals.
     pub key: String,
-    /// One line for people (the engine cuts it to 200 characters).
+    /// What exactly is asked for, in one line: the command, the file, the
+    /// question (the engine cuts it to 200 characters).
     pub summary: String,
+    /// Why the agent wants it, in its own words, when it said.
+    pub reason: Option<String>,
     /// What is asked for; the variant is `approval.kind`.
     pub detail: ApprovalDetail,
+    /// What "always allow" would cover from now on (`npm test *`), when the
+    /// agent offers that. [`Decision::always`] is only ever true with this set.
+    pub always: Option<String>,
     /// The agent's raw payload (the engine cuts it to fit 64 KiB).
     pub raw: serde_json::Value,
 }
@@ -442,6 +617,26 @@ pub enum ApprovalDetail {
         /// Its input.
         input: serde_json::Value,
     },
+    /// Answer questions ([`Decision::answers`]).
+    Question {
+        /// The questions, in order.
+        questions: Vec<Question>,
+    },
+    /// Go ahead with a plan.
+    Plan {
+        /// The plan, as Markdown.
+        plan: String,
+    },
+    /// Use a folder outside the workspace.
+    Folder {
+        /// The folder.
+        path: String,
+    },
+    /// Trust the folder it starts in.
+    Trust {
+        /// The folder.
+        path: String,
+    },
     /// Anything else.
     Other {
         /// The tool's name.
@@ -449,6 +644,35 @@ pub enum ApprovalDetail {
         /// Its input.
         input: serde_json::Value,
     },
+}
+
+/// One question an agent asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// The question.
+    pub question: String,
+    /// A short label for it.
+    #[serde(default)]
+    pub header: String,
+    /// The answers it offers.
+    #[serde(default)]
+    pub options: Vec<QuestionOption>,
+    /// More than one answer may be picked.
+    #[serde(default)]
+    pub multiple: bool,
+    /// An answer of your own is fine too.
+    #[serde(default)]
+    pub custom: bool,
+}
+
+/// One answer a question offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionOption {
+    /// The answer.
+    pub label: String,
+    /// What picking it means.
+    #[serde(default)]
+    pub description: String,
 }
 
 impl ApprovalDetail {
@@ -459,6 +683,10 @@ impl ApprovalDetail {
             Self::FileEdit { .. } => "file_edit",
             Self::Fetch { .. } => "fetch",
             Self::McpTool { .. } => "mcp_tool",
+            Self::Question { .. } => "question",
+            Self::Plan { .. } => "plan",
+            Self::Folder { .. } => "folder",
+            Self::Trust { .. } => "trust",
             Self::Other { .. } => "other",
         }
     }
@@ -469,8 +697,34 @@ impl ApprovalDetail {
 pub struct Decision {
     /// Allow or refuse.
     pub verdict: Verdict,
+    /// Also allow what [`ApprovalRequest::always`] names, from now on.
+    pub always: bool,
+    /// The answers to a [`ApprovalDetail::Question`]: one list per question.
+    pub answers: Vec<Vec<String>>,
     /// An optional message for the agent.
     pub message: Option<String>,
+}
+
+impl Decision {
+    /// Allow this once.
+    pub fn approve() -> Self {
+        Self {
+            verdict: Verdict::Approve,
+            always: false,
+            answers: Vec::new(),
+            message: None,
+        }
+    }
+
+    /// Refuse, with an optional message.
+    pub fn deny(message: Option<String>) -> Self {
+        Self {
+            verdict: Verdict::Deny,
+            always: false,
+            answers: Vec::new(),
+            message,
+        }
+    }
 }
 
 /// Allow or refuse.

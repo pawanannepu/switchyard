@@ -26,6 +26,7 @@
 //! reach it on the control lane, so the first change wins and a held hook's
 //! one reply always matches its row.
 
+pub mod activity;
 mod approvals;
 pub mod detect;
 mod driver;
@@ -48,20 +49,22 @@ use std::time::{Duration, Instant};
 
 use sy_adapter_api::{
     AgentAdapter, HookCall, HookReply, LaunchRequest, PtySize, RunDecoder, SignalEndpoint,
-    serde_json,
+    one_line, serde_json,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tracing::Instrument;
 
 use crate::adapters::AdapterRegistry;
-use crate::ids::{ApprovalId, ProjectId, RunId};
+use crate::ids::{ApprovalId, ProjectId, RunId, WorkspaceId};
 use crate::model::{
     Actor, AdapterEvent, Approval, ApprovalDecision, ApprovalStatus, EndReason, JsonValue,
     NewApproval, NewRun, Run, RunEnd, RunKind, RunStatus, RunTransition, Workspace,
 };
 use crate::ports::{Clock, Committed, RunProcess, Store, StoreError, TrackedProcess};
 use crate::runs::{RunControl, RunError, RunHub, RunWriter};
-pub use approvals::{ApprovalNotice, RespondError, new_approval};
+use crate::terminal::Frame;
+use activity::{Activity, ActivityNotice};
+pub use approvals::{Answer, ApprovalNotice, RespondError, new_approval};
 use driver::{Control, Driver, StopCause};
 pub use fault::current_run_id;
 use fault::{RunKit, set_thread_run, with_run_id};
@@ -77,10 +80,23 @@ use supervise::{
 
 /// The PTY reader's largest read.
 pub const READ_CHUNK: usize = 16 * 1024;
+/// Most characters of a line about why a run ended.
+const MAX_END_DETAIL: usize = 240;
+
+/// What a run left behind in the hub.
+#[derive(Default)]
+struct LastSeen {
+    log_bytes: u64,
+    frame: Option<Frame>,
+    /// The last line it printed, unless a full screen program drew it.
+    last_line: Option<String>,
+}
 /// Chunks the decoder's output lane holds before chunks are dropped for it.
 pub const DECODER_LANE: usize = 256;
 /// The longest grace an adapter's stop plan may ask for.
 pub const MAX_STOP_GRACE: Duration = Duration::from_millis(10_000);
+/// The pause between two key presses the engine types.
+const KEY_PAUSE: Duration = Duration::from_millis(150);
 /// Input writes queued for the PTY writer thread.
 const WRITER_QUEUE: usize = 64;
 /// At most one "dropped decoder chunks" warning per run in this window.
@@ -137,6 +153,8 @@ pub trait RunWrites: Send + Sync {
         run: &RunId,
         message: Option<String>,
     ) -> Result<Committed<Vec<Approval>>, StoreError>;
+    /// `Store::save_run_frame`.
+    async fn save_run_frame(&self, run: &RunId, frame: Frame) -> Result<(), StoreError>;
     /// `Store::track_processes`.
     async fn track_processes(
         &self,
@@ -227,6 +245,9 @@ impl RunWrites for StoreWrites {
     ) -> Result<Committed<Vec<Approval>>, StoreError> {
         self.0.cancel_pending_approvals(actor, run, message).await
     }
+    async fn save_run_frame(&self, run: &RunId, frame: Frame) -> Result<(), StoreError> {
+        self.0.save_run_frame(run, frame).await
+    }
     async fn track_processes(
         &self,
         run: &RunId,
@@ -314,6 +335,8 @@ pub struct AgentRunsDeps {
     pub timings: Timings,
     /// Where approval changes go, for the engine to send to its clients.
     pub approvals: mpsc::UnboundedSender<ApprovalNotice>,
+    /// Where activity changes go (spec 0032).
+    pub activity: mpsc::UnboundedSender<ActivityNotice>,
     /// The process sandbox, where the OS has one (feature 11).
     pub sandbox: Option<Arc<dyn Sandbox>>,
     /// Where usage reports go (spec 0023).
@@ -412,6 +435,20 @@ pub enum StopError {
     Store(StoreError),
 }
 
+/// Why [`AgentRuns::message`] sent nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MessageError {
+    /// No live run has that id.
+    #[error("the agent isn't running")]
+    NotLive,
+    /// It still starts, or is ending.
+    #[error("the agent isn't ready yet; try again in a moment")]
+    NotReady,
+    /// It asks you something, and typing would answer that.
+    #[error("the agent is waiting for your answer; answer it first")]
+    Asking,
+}
+
 /// Why a hook call got no decoder reply. `sy-signal` answers each of these
 /// with the fallback in its own arguments (the agent's own prompt).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -446,6 +483,8 @@ impl Drop for OpenCall {
 
 struct LiveRun {
     control: mpsc::UnboundedSender<Control>,
+    workspace: WorkspaceId,
+    activity: Activity,
 }
 
 /// A launched run's process tracking, from its spawn until its sweep ends.
@@ -491,6 +530,7 @@ pub struct AgentRuns {
     socket: String,
     timings: Timings,
     approvals: mpsc::UnboundedSender<ApprovalNotice>,
+    activity: mpsc::UnboundedSender<ActivityNotice>,
     /// Confines agent processes when a run asks for it (feature 11).
     sandbox: Option<Arc<dyn Sandbox>>,
     /// Where usage reports go, for the engine to store (spec 0023).
@@ -541,6 +581,7 @@ impl AgentRuns {
             socket: deps.socket,
             timings: deps.timings,
             approvals: deps.approvals,
+            activity: deps.activity,
             sandbox: deps.sandbox,
             usage: deps.usage,
             next_call: AtomicU64::new(1),
@@ -655,8 +696,7 @@ impl AgentRuns {
         &self,
         store: &dyn RunWrites,
         approval: &ApprovalId,
-        approve: bool,
-        message: Option<String>,
+        decision: Answer,
     ) -> Result<Approval, RespondError> {
         let row = store
             .get_approval(approval)
@@ -668,6 +708,9 @@ impl AgentRuns {
         if row.status != ApprovalStatus::Pending {
             return Err(RespondError::NotPending);
         }
+        if let Some(why) = decision.refused(&row) {
+            return Err(RespondError::Invalid(why));
+        }
         // No driver: the run's end is under way, and it cancels the row.
         let control = lock(&self.live)
             .get(&row.run_id)
@@ -677,12 +720,70 @@ impl AgentRuns {
         control
             .send(Control::Decide {
                 approval: approval.clone(),
-                approve,
-                message,
+                decision,
                 answer,
             })
             .map_err(|_| RespondError::NotPending)?;
         answered.await.unwrap_or(Err(RespondError::NotPending))
+    }
+
+    /// What a live run is doing. `None` once it ended.
+    pub fn activity(&self, run: &RunId) -> Option<Activity> {
+        lock(&self.live).get(run).map(|r| r.activity.clone())
+    }
+
+    /// The workspaces whose agents are working right now.
+    pub fn working(&self) -> Vec<WorkspaceId> {
+        lock(&self.live)
+            .values()
+            .filter(|r| r.activity.phase == activity::Phase::Working && !r.activity.paused)
+            .map(|r| r.workspace.clone())
+            .collect()
+    }
+
+    /// Change a live run's activity, and tell everyone if it did change.
+    fn set_activity(&self, run: &RunId, change: impl FnOnce(&mut Activity)) {
+        let notice = {
+            let mut live = lock(&self.live);
+            let Some(run_state) = live.get_mut(run) else {
+                return;
+            };
+            let before = run_state.activity.clone();
+            change(&mut run_state.activity);
+            if run_state.activity == before {
+                return;
+            }
+            ActivityNotice {
+                run: run.clone(),
+                workspace: run_state.workspace.clone(),
+                from: before.phase,
+                activity: run_state.activity.clone(),
+            }
+        };
+        let _ = self.activity.send(notice);
+    }
+
+    /// You paused or continued a live run's processes.
+    pub fn set_paused(&self, run: &RunId, paused: bool) {
+        self.set_activity(run, |a| a.paused = paused);
+    }
+
+    /// Type the keys that interrupt a live run's turn. False when no live
+    /// run has that id.
+    pub fn interrupt(&self, run: &RunId) -> bool {
+        lock(&self.live)
+            .get(run)
+            .is_some_and(|r| r.control.send(Control::Interrupt).is_ok())
+    }
+
+    /// Send a live run's agent a message, as its user would type it.
+    pub async fn message(&self, run: &RunId, text: String) -> Result<(), MessageError> {
+        let (answer, sent) = oneshot::channel();
+        lock(&self.live)
+            .get(run)
+            .and_then(|r| r.control.send(Control::Message { text, answer }).ok())
+            .ok_or(MessageError::NotLive)?;
+        sent.await.unwrap_or(Err(MessageError::NotLive))
     }
 
     /// Send an approval change to the engine's clients.
@@ -724,7 +825,7 @@ impl AgentRuns {
                 id
             }
         };
-        let (writer, hub_control) = self.hub.create_run(id.clone())?;
+        let (writer, hub_control) = self.hub.create_run(id.clone(), req.size)?;
         if let Err(err) = store
             .transition_run(Actor::Engine, &id, RunTransition::to(RunStatus::Starting))
             .await
@@ -738,6 +839,8 @@ impl AgentRuns {
             id.clone(),
             LiveRun {
                 control: control_tx.clone(),
+                workspace: req.workspace.id.clone(),
+                activity: Activity::starting(self.clock.now_ms()),
             },
         );
         lock(&self.signals).insert(token.clone(), control_tx.clone());
@@ -1136,13 +1239,14 @@ impl AgentRuns {
         if let Some(writer) = writer {
             writer.write(format!("switchyard: {reason}\r\n").as_bytes());
         }
-        let log_bytes = self.remove_from_hub(id).await;
+        let log_bytes = self.remove_from_hub(id).await.log_bytes;
         let end = RunTransition::end(
             RunStatus::Failed,
             RunEnd {
                 reason: EndReason::SpawnFailed,
                 exit_code: None,
                 log_bytes,
+                detail: Some(one_line(reason, MAX_END_DETAIL)),
             },
         );
         if let Err(err) = store.transition_run(Actor::Engine, id, end).await {
@@ -1152,15 +1256,21 @@ impl AgentRuns {
         self.finish(id);
     }
 
-    /// The final flush and delivery; returns the run's `log_bytes`.
-    async fn remove_from_hub(&self, id: &RunId) -> u64 {
+    /// The final flush and delivery; returns the run's `log_bytes` and what
+    /// its terminal showed last.
+    async fn remove_from_hub(&self, id: &RunId) -> LastSeen {
         let hub = Arc::clone(&self.hub);
         let run = id.clone();
         tokio::task::spawn_blocking(move || hub.remove(&run))
             .await
             .ok()
             .flatten()
-            .map_or(0, |removed| removed.log_bytes)
+            .map(|removed| LastSeen {
+                log_bytes: removed.log_bytes,
+                frame: Some(removed.frame),
+                last_line: removed.last_line,
+            })
+            .unwrap_or_default()
     }
 
     async fn remove_launch_dir(&self, id: &RunId) {
@@ -1233,6 +1343,7 @@ impl AgentRuns {
                         reason: EndReason::UserStop,
                         exit_code: None,
                         log_bytes: 0,
+                        detail: None,
                     },
                 ),
             )
@@ -1273,6 +1384,8 @@ async fn blocking<T: Send + 'static>(
 enum PtyCommand {
     Write(Vec<u8>),
     Resize(PtySize),
+    /// Let the program read what it got before the next write.
+    Pause(Duration),
 }
 
 /// Merge `run.input`/`run.resize` (the hub's bounded lane, so a full one
@@ -1280,7 +1393,7 @@ enum PtyCommand {
 /// writer thread's queue, waiting for a free slot. Ends when both close.
 async fn pump(
     mut hub: mpsc::Receiver<RunControl>,
-    mut driver: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut driver: mpsc::UnboundedReceiver<PtyCommand>,
     writer: mpsc::Sender<PtyCommand>,
 ) {
     let (mut hub_open, mut driver_open) = (true, true);
@@ -1291,8 +1404,8 @@ async fn pump(
                 Some(RunControl::Resize { cols, rows }) => PtyCommand::Resize(PtySize { cols, rows }),
                 None => { hub_open = false; continue }
             },
-            data = driver.recv(), if driver_open => match data {
-                Some(data) => PtyCommand::Write(data),
+            command = driver.recv(), if driver_open => match command {
+                Some(command) => command,
                 None => { driver_open = false; continue }
             },
         };
@@ -1344,6 +1457,10 @@ fn spawn_writer(
             let result = match command {
                 PtyCommand::Write(data) => io.write_all(&data),
                 PtyCommand::Resize(size) => io.resize(size),
+                PtyCommand::Pause(time) => {
+                    std::thread::sleep(time);
+                    Ok(())
+                }
             };
             if let Err(err) = result {
                 tracing::debug!(err = %sy_log::chain(&err), "terminal write failed");
@@ -1386,6 +1503,7 @@ fn spawn_reader(
                 first = false;
                 let _ = control.send(Control::FirstOutput);
             }
+            writer.wait_for_room();
             if let Err(mpsc::error::TrySendError::Full(_)) = decoder.try_send(chunk.to_vec()) {
                 dropped += 1;
                 if warned.is_none_or(|at| at.elapsed() >= DROP_WARN_EVERY) {

@@ -21,6 +21,9 @@ use crate::connection::{CallError, Connection, Notifications};
 /// Delivers one frame (a JSON text, no trailing newline) to the UI.
 pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
 
+/// Shown each engine notification line as it passes.
+pub type Tap = Arc<dyn Fn(&str) + Send + Sync>;
+
 #[derive(Default)]
 struct SlotState {
     generation: u64,
@@ -170,7 +173,7 @@ impl Relay {
         hello: HelloResult,
         mut notifications: Notifications,
         slot: Arc<FrontendSlot>,
-        tap: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+        tap: Option<Tap>,
     ) -> Self {
         let forward_slot = Arc::clone(&slot);
         tokio::spawn(async move {

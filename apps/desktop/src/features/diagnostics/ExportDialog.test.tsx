@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -75,14 +75,20 @@ async function openDialog(host: DiagnosticsHost) {
 
 describe("ExportDialog", () => {
   beforeEach(() => {
+    // jsdom has <dialog> but not its methods; without them the content stays hidden.
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+    };
     useDiagnosticsStore.setState({ open: false, opener: null, focusTick: 0 });
   });
   afterEach(cleanup);
 
   it("should be a labelled modal with the masking note and the engine reason", async () => {
     await openDialog(fakeHost());
-    const dialog = screen.getByRole("dialog", { name: t.title });
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(screen.getByRole("dialog", { name: t.title })).toBeDefined();
     expect(screen.getByText(t.note)).toBeDefined();
     expect(screen.getByText(t.engineLeftOut("not running"))).toBeDefined();
   });
@@ -95,16 +101,25 @@ describe("ExportDialog", () => {
     }
   });
 
-  it("should trap focus, close on Escape and return focus to the opener", async () => {
-    const user = await openDialog(fakeHost());
-    const dialog = screen.getByRole("dialog");
-    for (let i = 0; i < 12; i += 1) {
-      await user.tab();
-      expect(dialog.contains(document.activeElement)).toBe(true);
-    }
-    await user.keyboard("{Escape}");
+  it("should close on Escape and return focus to the opener", async () => {
+    await openDialog(fakeHost());
+    // What Escape does to a modal dialog in a browser; e2e covers the focus trap.
+    act(() => {
+      screen.getByRole("dialog").dispatchEvent(new Event("cancel", { cancelable: true }));
+    });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "opener" }));
+  });
+
+  it("should come back to your attention when asked for again", async () => {
+    await openDialog(fakeHost());
+    const button = screen.getByRole("button", { name: t.save });
+    button.focus();
+    act(() => {
+      openExport();
+    });
+    expect(document.activeElement).not.toBe(button);
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
   });
 
   it("should show a file's text and load the next page with Show more", async () => {
@@ -133,7 +148,7 @@ describe("ExportDialog", () => {
     const user = await openDialog(fakeHost({ save: () => Promise.resolve(null) }));
     await user.click(screen.getByRole("button", { name: t.save }));
     expect(screen.getByRole("dialog")).toBeDefined();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(t.saved("/Users/x/Downloads/b.zip"))).toBeNull();
   });
 
   it("should show a write failure and keep the bundle", async () => {

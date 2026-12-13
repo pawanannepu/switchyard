@@ -29,4 +29,6 @@ pub mod scripts;
 pub mod secrets;
 pub mod tasks;
 pub mod templates;
+pub mod terminal;
+pub mod turns;
 pub mod write_queue;

@@ -98,6 +98,8 @@ pub struct EventFilter {
     pub workspace_id: Option<WorkspaceId>,
     /// Only this run's events.
     pub run_id: Option<RunId>,
+    /// Read backwards: the newest matching events below this id.
+    pub before: Option<i64>,
 }
 
 /// What [`Store::reconcile_log_bytes`] changed and what it leaves for the
@@ -430,6 +432,18 @@ pub trait Store: Send + Sync {
 
     /// Record the process a run launched. Writes no event.
     async fn set_run_process(&self, run: &RunId, process: RunProcess) -> Result<Run, StoreError>;
+
+    /// Keep what a run's terminal showed last (spec 0032, AC-9). A frame
+    /// with no data records only the size, and leaves a kept picture alone.
+    /// Writes no event; best effort while degraded.
+    async fn save_run_frame(
+        &self,
+        run: &RunId,
+        frame: crate::terminal::Frame,
+    ) -> Result<(), StoreError>;
+
+    /// What a run's terminal showed last, if anything was kept.
+    async fn run_frame(&self, run: &RunId) -> Result<Option<crate::terminal::Frame>, StoreError>;
 
     /// Record processes a run started (`INSERT OR IGNORE`). Writes no
     /// event. With `main` (the run's own process, spec 0004 AC-1) the write

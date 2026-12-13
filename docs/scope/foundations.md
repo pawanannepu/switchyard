@@ -33,7 +33,7 @@ spec [0002](../specs/0002-data-model/index.md) · code in `crates/sy-core/`, `cr
 ### 4. Agent adapter contract & fake agent
 The one interface every agent plugs into: detect, launch through its official CLI, stream output, report status, relay approvals, stop. Plus a fake agent that tests drive.
 **Done when:** an adapter covers detection, launch, streaming, the four statuses (running, waiting for input, finished, failed), approval requests and stopping; adding an adapter needs no core change; no adapter ever reads, stores or reuses login tokens; a scriptable fake agent runs orchestration tests fast and deterministically. (basis: your modularity requirement; decide the interface before its first implementation)
-spec [0003](../specs/0003-agent-adapter-contract-fake-agent/index.md) · code in `crates/sy-adapter-api/`, `crates/sy-core/src/agents/`, `crates/sy-infra/src/agents/`, `crates/sy-adapters/`, `crates/sy-fake-agent/`, `crates/sy-signal/`, `crates/sy-daemon/`
+spec [0003](../specs/0003-agent-adapter-contract-fake-agent/index.md), [0032](../specs/0032-agent-activity-screens-approvals.md) · code in `crates/sy-adapter-api/`, `crates/sy-core/src/agents/`, `crates/sy-infra/src/agents/`, `crates/sy-adapters/`, `crates/sy-fake-agent/`, `crates/sy-signal/`, `crates/sy-daemon/`
 - [x] Design it (spec): `/architect agent adapter contract & fake agent`
 - [x] Build it: `/develop agent adapter contract & fake agent`
   - [x] A fake run through a real PTY end to end: contract, ports, launcher, fake agent, `dev.agent_run`, `run.stop` (AC-1, AC-2, AC-4, AC-5, AC-6, AC-12, AC-13, AC-14, AC-17)
@@ -79,7 +79,7 @@ spec [0005](../specs/0005-logging-diagnostics/index.md) · code in `crates/sy-lo
 ### 7. Design system & UI foundation · in-progress
 Visual language, layout and base components for a polished, consistent, keyboard first app in dark and light themes.
 **Done when:** `design.md` covers type, color, spacing and components for both themes; base components meet WCAG 2.2 AA (contrast, visible focus, screen reader labels); every action is reachable by keyboard and a command palette; all UI strings live in one catalog, ready for translation.
-spec [0006](../specs/0006-design-system-ui-foundation.md) · code in `apps/desktop/src/ui/`, `apps/desktop/src/i18n/`, `apps/desktop/src/shell/`, `crates/sy-daemon/src/api/settings.rs`
+spec [0006](../specs/0006-design-system-ui-foundation.md), [0033](../specs/0033-interface-redesign.md) · code in `apps/desktop/src/ui/`, `apps/desktop/src/i18n/`, `apps/desktop/src/shell/`, `crates/sy-daemon/src/api/settings.rs`
 - [x] Design it (spec): `/architect design system & ui foundation`
 - [x] Build it: `/develop design system & ui foundation`
   - [x] Tokens, both themes and the theme setting (AC-1, AC-2, AC-3, AC-10, AC-11)

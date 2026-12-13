@@ -543,7 +543,7 @@ impl Store for QueuedStore {
             .direct(
                 &mut st,
                 "transition_run",
-                self.inner.transition_run(actor, run, change),
+                self.inner.transition_run(actor, run, change.clone()),
             )
             .await
         {
@@ -554,7 +554,7 @@ impl Store for QueuedStore {
         }
         let current = self.run_now(&st, run).await?;
         let now = self.clock.now_ms();
-        let Some(next) = current.transition(change, now)? else {
+        let Some(next) = current.transition(change.clone(), now)? else {
             return Ok(Committed {
                 value: current,
                 events: Vec::new(),
@@ -578,6 +578,7 @@ impl Store for QueuedStore {
                 status: next.status,
                 end_reason: next.end_reason,
                 exit_code: next.exit_code,
+                end_detail: next.end_detail.clone(),
                 at: now,
             }));
         Ok(Committed {
@@ -912,6 +913,19 @@ impl Store for QueuedStore {
             },
         );
         Ok(next)
+    }
+
+    async fn save_run_frame(
+        &self,
+        run: &RunId,
+        frame: crate::terminal::Frame,
+    ) -> Result<(), StoreError> {
+        self.unqueued("save_run_frame", self.inner.save_run_frame(run, frame))
+            .await
+    }
+
+    async fn run_frame(&self, run: &RunId) -> Result<Option<crate::terminal::Frame>, StoreError> {
+        self.inner.run_frame(run).await
     }
 
     async fn track_processes(

@@ -72,6 +72,9 @@ error_codes! {
     EngineDraining = -32010,
     /// The engine is shutting down.
     EngineShuttingDown = -32011,
+    /// The request, or its answer, is over the line limit. Only that request
+    /// failed; the connection carries on.
+    MessageTooLarge = -32012,
 
     // project
     /// No project has that id.

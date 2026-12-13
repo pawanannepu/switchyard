@@ -2,16 +2,16 @@
 
 use rusqlite::{OptionalExtension, params};
 use sy_core::app_store::{
-    AppStore, BoardQuery, BoardRow, CheckRow, EnvTargets, EnvVar, Extension, PullRequestRow,
-    TaskHit, Template, UsageGroup, UsageRow,
+    AppStore, ApprovalRecord, BoardQuery, BoardRow, CheckRow, EnvTargets, EnvVar, Extension,
+    PullRequestRow, TaskHit, Template, UsageGroup, UsageRow,
 };
-use sy_core::ids::{ProjectId, RunId, WorkspaceId};
+use sy_core::ids::{ApprovalId, ProjectId, RunId, WorkspaceId};
 use sy_core::ports::StoreError;
 use sy_core::review::{CommentState, ReviewComment, Side};
 
 use super::{
-    Db, RUN_COLUMNS, SqliteStore, TASK_COLUMNS, WORKSPACE_COLUMNS, map_err, parse_id, run_row,
-    workspace_row,
+    APPROVAL_COLUMNS, APPROVAL_FROM, Db, RUN_COLUMNS, SqliteStore, TASK_COLUMNS, WORKSPACE_COLUMNS,
+    approval_row, map_err, parse_id, run_row, workspace_row,
 };
 
 /// Failed workspaces stay on the board this long after they closed.
@@ -45,6 +45,8 @@ fn board_sql(filter: &str) -> String {
     )
 }
 
+/// Columns [`APPROVAL_COLUMNS`] selects.
+const APPROVAL_WIDTH: usize = 12;
 const WORKSPACE_WIDTH: usize = 13;
 const TASK_WIDTH: usize = 8;
 
@@ -218,7 +220,8 @@ fn hit_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskHit> {
         snippet: r.get(8)?,
         workspaces: r.get(9)?,
         open_workspaces: r.get(10)?,
-        project_name: r.get(11)?,
+        merged_workspaces: r.get(11)?,
+        project_name: r.get(12)?,
     })
 }
 
@@ -444,6 +447,7 @@ impl AppStore for SqliteStore {
             let task_cols = prefixed(TASK_COLUMNS, "t");
             let counts = "(SELECT COUNT(*) FROM workspace w WHERE w.task_id = t.id),
                 (SELECT COUNT(*) FROM workspace w WHERE w.task_id = t.id AND w.state IN ('preparing', 'ready')),
+                (SELECT COUNT(*) FROM workspace w WHERE w.task_id = t.id AND w.state = 'merged'),
                 p.name";
             let filter = "(?2 IS NULL OR t.project_id = ?2) AND (?3 OR (t.archived_at IS NULL AND p.archived_at IS NULL))";
             let project = project.map(|p| p.as_str().to_owned());
@@ -1004,6 +1008,64 @@ impl AppStore for SqliteStore {
                 )
                 .map_err(map_err)?;
             Ok(())
+        })
+        .await
+    }
+
+    async fn clear_attention(&self, workspace: &WorkspaceId) -> Result<(), StoreError> {
+        let workspace = workspace.clone();
+        self.call("clear_attention", move |db| {
+            db.conn
+                .execute(
+                    "UPDATE workspace SET attention_at = NULL WHERE id = ?1 AND attention_at IS NOT NULL",
+                    params![workspace.as_str()],
+                )
+                .map_err(map_err)?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn decided_approvals(
+        &self,
+        workspace: Option<&WorkspaceId>,
+        before: Option<&ApprovalId>,
+        limit: u32,
+    ) -> Result<(Vec<ApprovalRecord>, bool), StoreError> {
+        let workspace = workspace.map(|w| w.as_str().to_owned());
+        let before = before.map(|a| a.as_str().to_owned());
+        let limit = sy_core::ports::approval_page_size(limit);
+        self.call("decided_approvals", move |db| {
+            let sql = format!(
+                "SELECT {APPROVAL_COLUMNS}, w.agent_id, t.title, p.id, p.name
+                 FROM {APPROVAL_FROM}
+                 JOIN workspace w ON w.id = r.workspace_id
+                 JOIN task t ON t.id = w.task_id
+                 JOIN project p ON p.id = w.project_id
+                 WHERE a.decided_at IS NOT NULL AND (?1 IS NULL OR w.id = ?1)
+                   AND (?2 IS NULL OR (a.decided_at, a.id) <
+                        (SELECT b.decided_at, b.id FROM approval b WHERE b.id = ?2))
+                 ORDER BY a.decided_at DESC, a.id DESC LIMIT ?3"
+            );
+            let mut rows = db
+                .conn
+                .prepare_cached(&sql)
+                .and_then(|mut st| {
+                    st.query_map(params![workspace, before, i64::from(limit) + 1], |r| {
+                        Ok(ApprovalRecord {
+                            approval: approval_row(r)?,
+                            agent_id: r.get(APPROVAL_WIDTH)?,
+                            title: r.get(APPROVAL_WIDTH + 1)?,
+                            project_id: parse_id(r.get(APPROVAL_WIDTH + 2)?, ProjectId::parse)?,
+                            project_name: r.get(APPROVAL_WIDTH + 3)?,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .map_err(map_err)?;
+            let more = rows.len() > limit as usize;
+            rows.truncate(limit as usize);
+            Ok((rows, more))
         })
         .await
     }

@@ -1,70 +1,77 @@
-// The approvals inbox (spec 0011, AC-1 to AC-3): every agent's permission
-// requests in one keyboard driven list.
+// The inbox (spec 0011, AC-1 to AC-3; spec 0032, AC-9 to AC-12): everything
+// that needs you, from every agent, in one keyboard driven list.
 
 import { useNavigate } from "@tanstack/react-router";
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { Approval } from "@switchyard/protocol";
-import { formatRelative } from "../../i18n/format.ts";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { Approval, Workspace } from "@switchyard/protocol";
+import { Toolbar } from "../../shell/Toolbar.tsx";
 import { strings } from "../../strings.ts";
-import { Button, EmptyState, Icon, TextField, toast, useCommands } from "../../ui/index.ts";
-import { errorText, hasCode } from "../work/errors.ts";
+import {
+  AgentTile,
+  Button,
+  EmptyState,
+  Icon,
+  Segmented,
+  SplitPane,
+  StatusMark,
+  useCommands,
+  type StatusKey,
+} from "../../ui/index.ts";
+import { Age } from "../../ui/time.tsx";
+import { QuickActions } from "../board/QuickActions.tsx";
+import { countWorkspaces, needsYou } from "../work/status.ts";
 import { agentName, useWorkStore } from "../work/store.ts";
-import { respond, sortedPending, useApprovals } from "./store.ts";
+import { ApprovalHistory } from "./History.tsx";
+import { LedUp } from "./LedUp.tsx";
+import { Request, type RequestHandle } from "./Request.tsx";
+import { sortedPending, useApprovals } from "./store.ts";
 import "./approvals.css";
 
 const t = strings.approvals;
 
-function str(detail: unknown, key: string): string | null {
-  if (typeof detail !== "object" || detail === null) return null;
-  const v = (detail as Record<string, unknown>)[key];
-  return typeof v === "string" ? v : null;
+/** One row: a request, or a workspace that needs you for another reason. */
+interface Item {
+  id: string;
+  workspaceId: string;
+  ws: Workspace | undefined;
+  approval: Approval | null;
+  title: string;
+  since: number;
 }
 
-/** The request's detail, as text, never as markup. */
-export function ApprovalDetail({ approval }: { approval: Approval }) {
-  // Agent supplied JSON: narrow it here rather than trust the declared shape.
-  const d: unknown = approval.detail;
-  switch (approval.kind) {
-    case "command":
-      return (
-        <div className="sy-stack" style={{ gap: "var(--sy-space-1)" }}>
-          <pre className="sy-approval-code">{str(d, "command") ?? approval.summary}</pre>
-          {str(d, "cwd") && <span className="sy-faint sy-mono">{str(d, "cwd")}</span>}
-        </div>
-      );
-    case "file_edit":
-      return (
-        <div className="sy-stack" style={{ gap: "var(--sy-space-1)" }}>
-          <span className="sy-mono">{str(d, "path")}</span>
-          {str(d, "diff") && (
-            <pre className="sy-approval-code">
-              {(str(d, "diff") ?? "").split("\n").map((line, i) => (
-                <span key={i} className={line.startsWith("+") ? "sy-add" : line.startsWith("-") ? "sy-del" : undefined}>
-                  {line}
-                  {"\n"}
-                </span>
-              ))}
-            </pre>
-          )}
-        </div>
-      );
-    case "fetch":
-      return <span className="sy-mono">{str(d, "url")}</span>;
-    case "mcp_tool":
-    case "other": {
-      const input = typeof d === "object" && d !== null ? (d as Record<string, unknown>).input : undefined;
-      return (
-        <div className="sy-stack" style={{ gap: "var(--sy-space-1)" }}>
-          <span className="sy-mono">
-            {approval.kind === "mcp_tool"
-              ? `${str(d, "server") ?? ""} · ${str(d, "tool") ?? ""}`
-              : (str(d, "tool") ?? "")}
-          </span>
-          {input !== undefined && <pre className="sy-approval-code">{JSON.stringify(input, null, 2)}</pre>}
-        </div>
-      );
-    }
-  }
+/** Keys this soon (ms) after the row under them changed are ignored. */
+const SETTLE_MS = 600;
+
+function itemsOf(pending: Record<string, Approval>, workspaces: Record<string, Workspace>): Item[] {
+  const requests = sortedPending(pending);
+  const asking = new Set(requests.map((a) => a.workspace_id));
+  return [
+    ...requests.map((a) => ({
+      id: a.id,
+      workspaceId: a.workspace_id,
+      ws: workspaces[a.workspace_id],
+      approval: a,
+      // Its kind says it all; what differs is the task.
+      title: a.kind === "trust" ? (workspaces[a.workspace_id]?.title ?? a.summary) : a.summary,
+      since: a.requested_at,
+    })),
+    ...Object.values(workspaces)
+      .filter((w) => needsYou(w) && !asking.has(w.id))
+      .map((w) => ({
+        id: w.id,
+        workspaceId: w.id,
+        ws: w,
+        approval: null,
+        title: w.error ?? w.detail ?? strings.ui.status[w.status],
+        since: w.status_since ?? w.created_at,
+      }))
+      .sort((a, b) => a.since - b.since),
+  ];
+}
+
+function statusOf(item: Item): StatusKey {
+  if (item.approval) return item.approval.kind === "question" ? "needs_answer" : "needs_approval";
+  return item.ws?.status ?? "waiting_input";
 }
 
 export function InboxScreen() {
@@ -73,72 +80,85 @@ export function InboxScreen() {
   const workspaces = useWorkStore((s) => s.workspaces);
   const projects = useWorkStore((s) => s.projects);
   const agents = useWorkStore((s) => s.agents);
-  const list = useMemo(() => sortedPending(pending), [pending]);
-  const [picked, setActive] = useState(0);
-  // Answering an approval shortens the list, so keep the selection inside it.
-  const active = Math.min(picked, Math.max(0, list.length - 1));
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const listRef = useRef<HTMLDivElement>(null);
-  const messageRef = useRef<HTMLInputElement>(null);
+  const [tab, setTab] = useState<"waiting" | "answered">("waiting");
+  const list = useMemo(() => itemsOf(pending, workspaces), [pending, workspaces]);
+  const count = useMemo(() => countWorkspaces(Object.values(workspaces)).needsYou, [workspaces]);
+
+  // The pick is an id, so that a request that comes or goes never puts
+  // another one under your keys. The index only says where to go next.
+  const [picked, setPicked] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
+  const found = list.findIndex((i) => i.id === picked.id);
+  const active = found >= 0 ? found : Math.min(picked.index, Math.max(0, list.length - 1));
   const current = list[active];
-
-  const decide = async (approve: boolean) => {
-    if (!current || busy) return;
-    setBusy(true);
-    try {
-      await respond(current.id, approve, message);
-      toast(approve ? t.approved : t.denied, "success");
-      setMessage("");
-    } catch (e) {
-      toast(hasCode(e, "ApprovalNotPending") ? t.already : errorText(e), "danger");
-    } finally {
-      setBusy(false);
-      listRef.current?.focus();
-    }
+  const currentId = current?.id;
+  const shownAt = useRef(0);
+  const choose = (index: number) => {
+    setPicked({ id: list[index]?.id ?? null, index });
   };
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    shownAt.current = Date.now();
+    // The keys work at once, unless you are somewhere else on the page.
+    if (document.activeElement === document.body) listRef.current?.focus();
+  }, [currentId]);
 
+  const request = useRef<RequestHandle>(null);
   const openCurrent = () => {
-    if (current) void navigate({ to: "/workspace/$workspaceId", params: { workspaceId: current.workspace_id } });
+    if (current) void navigate({ to: "/workspace/$workspaceId", params: { workspaceId: current.workspaceId } });
   };
 
+  const approval = current?.approval;
   useCommands(
-    current
+    approval
       ? [
           {
             id: "approval.approve",
-            title: `${t.approve}: ${current.summary}`,
+            title: `${t.approve}: ${approval.summary}`,
             group: "workspace",
-            run: () => void decide(true),
+            run: () => request.current?.approve(),
           },
           {
             id: "approval.deny",
-            title: `${t.deny}: ${current.summary}`,
+            title: `${t.deny}: ${approval.summary}`,
             group: "workspace",
-            run: () => void decide(false),
+            run: () => request.current?.deny(),
           },
         ]
       : [],
   );
 
+  const answer = (run: ((r: RequestHandle) => void) | null) => {
+    if (run && request.current && Date.now() - shownAt.current >= SETTLE_MS) run(request.current);
+  };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const next = () => {
+      choose(Math.min(list.length - 1, active + 1));
+    };
+    const previous = () => {
+      choose(Math.max(0, active - 1));
+    };
     const keys: Record<string, () => void> = {
-      j: () => {
-        setActive(Math.min(list.length - 1, active + 1));
+      j: next,
+      ArrowDown: next,
+      k: previous,
+      ArrowUp: previous,
+      a: () => {
+        answer((r) => {
+          r.approve();
+        });
       },
-      ArrowDown: () => {
-        setActive(Math.min(list.length - 1, active + 1));
+      A: () => {
+        answer((r) => {
+          r.always();
+        });
       },
-      k: () => {
-        setActive(Math.max(0, active - 1));
+      d: () => {
+        answer((r) => {
+          r.deny();
+        });
       },
-      ArrowUp: () => {
-        setActive(Math.max(0, active - 1));
-      },
-      a: () => void decide(true),
-      d: () => void decide(false),
-      m: () => messageRef.current?.focus(),
+      m: () => request.current?.focusMessage(),
       Enter: openCurrent,
     };
     const run = keys[e.key];
@@ -147,141 +167,155 @@ export function InboxScreen() {
     run();
   };
 
+  const ws = current?.ws;
+  const name = ws ? agentName(agents, ws.agent_id) : "";
   return (
     <div className="sy-screen">
-      <header className="sy-screen-header">
-        <h1>{t.title}</h1>
-        <span className="sy-faint">{t.pending(list.length)}</span>
-        <span className="sy-spacer" />
-        {list.length > 0 && <span className="sy-faint">{t.keys}</span>}
-      </header>
+      <Toolbar title={t.title} detail={count > 0 ? strings.ui.shell.waiting(count) : t.empty}>
+        <Segmented
+          label={t.title}
+          selected={tab}
+          onSelect={setTab}
+          segments={[
+            { id: "waiting", label: t.waiting },
+            { id: "answered", label: t.history },
+          ]}
+        />
+      </Toolbar>
       <div className="sy-screen-body" data-flush="true">
-        {list.length === 0 ? (
-          <EmptyState icon={<Icon.Inbox size={28} />} title={t.empty} body={t.emptyBody} />
+        {tab === "answered" ? (
+          <ApprovalHistory />
+        ) : list.length === 0 || !current ? (
+          <EmptyState icon={<StatusMark status="finished" size={30} />} title={t.empty} body={t.emptyBody} />
         ) : (
-          <div className="sy-inbox">
-            <div
-              ref={listRef}
-              className="sy-listbox sy-inbox-list"
-              role="listbox"
-              aria-label={t.title}
-              tabIndex={0}
-              aria-activedescendant={current ? `apr-${current.id}` : undefined}
-              onKeyDown={onKeyDown}
-              // eslint-disable-next-line jsx-a11y/no-autofocus
-              autoFocus
-            >
-              {list.map((a, i) => {
-                const ws = workspaces[a.workspace_id];
-                return (
+          <SplitPane
+            name="inbox"
+            label={t.listWidth}
+            initial={340}
+            min={260}
+            max={520}
+            stacks
+            start={
+              <div
+                ref={listRef}
+                className="sy-listbox sy-inbox-list"
+                role="listbox"
+                aria-label={t.list}
+                tabIndex={0}
+                aria-activedescendant={`apr-${current.id}`}
+                onKeyDown={onKeyDown}
+              >
+                {list.map((item, i) => (
                   // The list owns focus (aria-activedescendant); clicks still select.
                   // eslint-disable-next-line jsx-a11y/click-events-have-key-events
                   <div
-                    key={a.id}
-                    id={`apr-${a.id}`}
+                    key={item.id}
+                    id={`apr-${item.id}`}
                     role="option"
-                    aria-selected={a === current}
+                    aria-selected={item === current}
                     tabIndex={-1}
                     className="sy-option sy-inbox-item"
                     onClick={() => {
-                      setActive(i);
+                      choose(i);
                       listRef.current?.focus();
                     }}
                   >
-                    <div className="sy-stack" style={{ gap: 2, minWidth: 0 }}>
-                      <span className="sy-truncate" style={{ fontWeight: 600 }}>
-                        {a.summary}
-                      </span>
-                      <span className="sy-faint sy-truncate">
-                        {ws ? `${agentName(agents, ws.agent_id)} ${t.in} ${ws.title}` : a.workspace_id} ·{" "}
-                        {formatRelative(a.requested_at)}
-                      </span>
+                    <StatusMark status={statusOf(item)} />
+                    <div className="sy-inbox-item-main">
+                      <div className="sy-inbox-item-top">
+                        <span className="sy-truncate">
+                          {item.approval ? t.kinds[item.approval.kind] : strings.ui.status[statusOf(item)]}
+                        </span>
+                        <span className="sy-spacer" />
+                        <span className="sy-faint sy-small">
+                          <Age at={item.since} />
+                        </span>
+                      </div>
+                      <div className="sy-inbox-item-title">{item.title}</div>
+                      {item.ws && (
+                        <div className="sy-inbox-item-who">
+                          <AgentTile id={item.ws.agent_id} name={agentName(agents, item.ws.agent_id)} />
+                          <span className="sy-truncate">{item.ws.title}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
-                );
-              })}
-            </div>
-            {current && (
-              <section className="sy-inbox-detail" aria-label={current.summary}>
-                <div className="sy-stack">
-                  <span className="sy-section-title">{t.kinds[current.kind]}</span>
-                  <h2>{current.summary}</h2>
-                  {workspaces[current.workspace_id] && (
-                    <p className="sy-muted">
-                      {agentName(agents, workspaces[current.workspace_id]?.agent_id ?? "")} ·{" "}
-                      {workspaces[current.workspace_id]?.title} ·{" "}
-                      {projects[workspaces[current.workspace_id]?.project_id ?? ""]?.name}
-                    </p>
-                  )}
-                  <ApprovalDetail approval={current} />
-                  <TextField
-                    ref={messageRef}
-                    label={t.message}
-                    hint={t.messageHint}
-                    value={message}
-                    onChange={(e) => {
-                      setMessage(e.target.value);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.preventDefault();
-                        listRef.current?.focus();
-                      }
-                    }}
-                  />
-                  <div className="sy-row">
-                    <Button variant="primary" icon={<Icon.Check />} disabled={busy} onClick={() => void decide(true)}>
-                      {t.approve}
-                    </Button>
-                    <Button variant="danger" icon={<Icon.Close />} disabled={busy} onClick={() => void decide(false)}>
-                      {t.deny}
-                    </Button>
-                    <span className="sy-spacer" />
-                    <Button variant="ghost" icon={<Icon.External />} onClick={openCurrent}>
+                ))}
+              </div>
+            }
+            end={
+              <section className="sy-inbox-detail" aria-label={current.title}>
+                <div className="sy-inbox-card">
+                  <header className="sy-inbox-head">
+                    <StatusMark status={statusOf(current)} size={20} />
+                    <div className="sy-inbox-head-main">
+                      <h2>
+                        {current.approval ? t.kinds[current.approval.kind] : strings.ui.status[statusOf(current)]}
+                      </h2>
+                      {ws && (
+                        <p className="sy-muted sy-small">
+                          {[name, ws.title, projects[ws.project_id]?.name].filter(Boolean).join(" · ")}
+                        </p>
+                      )}
+                    </div>
+                    <Button icon={<Icon.Terminal />} onClick={openCurrent}>
                       {t.openWorkspace}
                     </Button>
-                  </div>
+                  </header>
+                  {current.approval ? (
+                    <Request
+                      key={current.approval.id}
+                      approval={current.approval}
+                      agent={name}
+                      home={ws?.worktree_path}
+                      handle={request}
+                      onDone={() => listRef.current?.focus()}
+                    />
+                  ) : (
+                    <>
+                      <p className="sy-inbox-said">{current.title}</p>
+                      {ws && (
+                        <div className="sy-request-actions">
+                          <QuickActions ws={ws} approval={undefined} />
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
+                {ws && (
+                  <LedUp
+                    key={current.id}
+                    workspaceId={ws.id}
+                    approvalId={current.approval?.id ?? null}
+                    agent={{ id: ws.agent_id, name }}
+                  />
+                )}
               </section>
-            )}
-          </div>
+            }
+          />
         )}
       </div>
     </div>
   );
 }
 
-/** Pending approvals of one workspace, as a banner (spec 0011, AC-5). */
+/** The oldest pending request of one workspace, to answer in place (spec 0011, AC-5). */
 export function WorkspaceApprovals({ workspaceId }: { workspaceId: string }) {
   const pending = useApprovals((s) => s.pending);
+  const agentId = useWorkStore((s) => s.workspaces[workspaceId]?.agent_id ?? "");
+  const home = useWorkStore((s) => s.workspaces[workspaceId]?.worktree_path);
+  const agent = useWorkStore((s) => agentName(s.agents, agentId));
   const mine = sortedPending(pending).filter((a) => a.workspace_id === workspaceId);
   const first = mine[0];
   if (!first) return null;
   return (
-    <div className="sy-inbox-banner" role="status">
-      <Icon.Alert />
-      <div className="sy-stack" style={{ gap: 2, flex: 1, minWidth: 0 }}>
-        <strong>{t.banner(mine.length)}</strong>
-        <span className="sy-truncate">{first.summary}</span>
-      </div>
-      <Button
-        size="sm"
-        variant="primary"
-        onClick={() => {
-          respond(first.id, true).catch((e: unknown) => toast(errorText(e), "danger"));
-        }}
-      >
-        {t.approve}
-      </Button>
-      <Button
-        size="sm"
-        variant="danger"
-        onClick={() => {
-          respond(first.id, false).catch((e: unknown) => toast(errorText(e), "danger"));
-        }}
-      >
-        {t.deny}
-      </Button>
-    </div>
+    <section className="sy-inbox-card sy-request-dock" aria-label={t.kinds[first.kind]}>
+      <header className="sy-inbox-head">
+        <StatusMark status={first.kind === "question" ? "needs_answer" : "needs_approval"} size={18} />
+        <h2>{t.kinds[first.kind]}</h2>
+        {mine.length > 1 && <span className="sy-faint sy-small">{t.more(mine.length - 1)}</span>}
+      </header>
+      <Request key={first.id} approval={first} agent={agent} home={home} />
+    </section>
   );
 }

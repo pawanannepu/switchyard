@@ -3,10 +3,25 @@
 //! but outside the degraded write queue: while storage is degraded, these
 //! writes fail fast with `StoreError::Full` instead of queueing.
 
-use crate::ids::{ProjectId, RunId, TaskId, WorkspaceId};
-use crate::model::{Run, Task, Workspace};
+use crate::ids::{ApprovalId, ProjectId, RunId, TaskId, WorkspaceId};
+use crate::model::{Approval, Run, Task, Workspace};
 use crate::ports::StoreError;
 use crate::review::{CommentState, ReviewComment, Side};
+
+/// A decided approval with where it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalRecord {
+    /// The approval.
+    pub approval: Approval,
+    /// The agent that asked.
+    pub agent_id: String,
+    /// Its task's title.
+    pub title: String,
+    /// Its project.
+    pub project_id: ProjectId,
+    /// The project's name.
+    pub project_name: String,
+}
 
 /// Which workspaces [`AppStore::board`] returns.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -188,6 +203,8 @@ pub struct TaskHit {
     pub workspaces: u32,
     /// Those still open (preparing or ready).
     pub open_workspaces: u32,
+    /// Those that were merged. The others were discarded.
+    pub merged_workspaces: u32,
     /// The project's name.
     pub project_name: String,
 }
@@ -244,6 +261,19 @@ pub trait AppStore: Send + Sync {
 
     /// Mark that a workspace wants attention now (feature 10).
     async fn set_attention(&self, workspace: &WorkspaceId, at: i64) -> Result<(), StoreError>;
+
+    /// What wanted attention is over: the agent works again (spec 0032, AC-4).
+    async fn clear_attention(&self, workspace: &WorkspaceId) -> Result<(), StoreError>;
+
+    /// Decided approvals, newest decision first, of one workspace or all,
+    /// from right after `before` (spec 0032, AC-15). Also says whether older
+    /// ones match.
+    async fn decided_approvals(
+        &self,
+        workspace: Option<&WorkspaceId>,
+        before: Option<&ApprovalId>,
+        limit: u32,
+    ) -> Result<(Vec<ApprovalRecord>, bool), StoreError>;
 
     /// Mark a workspace's attention as seen (feature 10).
     async fn mark_seen(&self, workspace: &WorkspaceId, at: i64) -> Result<(), StoreError>;

@@ -1,0 +1,73 @@
+/* New task (spec 0007; spec 0033). */
+
+.sy-newtask {
+  width: min(680px, calc(100vw - 48px));
+}
+
+.sy-newtask .sy-stack {
+  gap: 14px;
+}
+
+.sy-newtask-prompt {
+  min-height: 132px;
+  padding: 10px 12px;
+  border-color: var(--sy-border);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.sy-newtask-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 10px;
+}
+
+.sy-newtask-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.sy-newtask-agents > legend {
+  padding: 0 0 5px;
+}
+
+.sy-newtask-agent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.sy-newtask-agent > .sy-field {
+  flex: 1;
+}
+
+.sy-newtask-agents .sy-row > .sy-button {
+  margin-left: -8px;
+}
+
+/* A path, and the button that finds it. */
+.sy-folder {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sy-space-2);
+}
+
+.sy-folder > .sy-field {
+  flex: 1;
+}
+
+/* Beside the field itself, below its label. */
+.sy-folder > .sy-button {
+  margin-top: 22px;
+}
+
+@media (max-width: 640px) {
+  .sy-newtask-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

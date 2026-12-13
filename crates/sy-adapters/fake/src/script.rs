@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use sy_adapter_api::serde_json::Value;
-use sy_adapter_api::{AgentEvent, ApprovalDetail, FileChange, LiveStatus, MessageRole};
+use sy_adapter_api::{AgentEvent, ApprovalDetail, FileChange, LiveStatus, MessageRole, WaitReason};
 
 /// The most a `flood` step may write per second.
 pub const MAX_FLOOD_BYTES_PER_SEC: u64 = 64 * 1024 * 1024;
@@ -18,6 +18,8 @@ pub enum Step {
     PrintB64(String),
     /// Report a status through `sy-signal --hook status`.
     Status(Status),
+    /// Say what it does or asks through `sy-signal --hook detail`.
+    Detail(String),
     /// Report the agent's session id through `sy-signal --hook session`.
     Session(String),
     /// Journal an event through `sy-signal --hook event`.
@@ -59,15 +61,24 @@ pub enum Step {
 pub enum Status {
     /// Working.
     Running,
-    /// Wants you.
+    /// Wants you, without saying why.
     WaitingInput,
+    /// Finished its turn.
+    TurnDone,
+    /// Asks something in its terminal.
+    Question,
+    /// Its turn ended on an error.
+    Error,
 }
 
 impl From<Status> for LiveStatus {
     fn from(status: Status) -> Self {
         match status {
             Status::Running => Self::Running,
-            Status::WaitingInput => Self::WaitingInput,
+            Status::WaitingInput => Self::Waiting(WaitReason::Unknown),
+            Status::TurnDone => Self::Waiting(WaitReason::TurnDone),
+            Status::Question => Self::Waiting(WaitReason::Question),
+            Status::Error => Self::Waiting(WaitReason::Error),
         }
     }
 }
@@ -127,13 +138,19 @@ impl From<Event> for AgentEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Approval {
-    /// `command`, `file_edit`, `fetch`, `mcp_tool` or `other`.
+    /// Any `approval.kind`: `command`, `file_edit`, `question`, …
     pub kind: String,
     /// One line for people.
     pub summary: String,
     /// The kind's fields.
     #[serde(default)]
     pub detail: Value,
+    /// Why it asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// What "always allow" would cover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<String>,
     /// Steps to run when approved.
     #[serde(default)]
     pub on_approve: Vec<Step>,
@@ -153,6 +170,12 @@ pub struct ApprovalAsk {
     /// The kind's fields.
     #[serde(default)]
     pub detail: Value,
+    /// Why it asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// What "always allow" would cover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<String>,
 }
 
 fn field(detail: &Value, name: &str) -> Result<String, String> {
@@ -186,6 +209,19 @@ pub fn approval_detail(kind: &str, detail: &Value) -> Result<ApprovalDetail, Str
             server: field(detail, "server")?,
             tool: field(detail, "tool")?,
             input: input(),
+        },
+        "question" => ApprovalDetail::Question {
+            questions: serde_json::from_value(detail.get("questions").cloned().unwrap_or_default())
+                .map_err(|e| format!("detail.questions: {e}"))?,
+        },
+        "plan" => ApprovalDetail::Plan {
+            plan: field(detail, "plan")?,
+        },
+        "folder" => ApprovalDetail::Folder {
+            path: field(detail, "path")?,
+        },
+        "trust" => ApprovalDetail::Trust {
+            path: field(detail, "path")?,
         },
         "other" => ApprovalDetail::Other {
             tool: field(detail, "tool")?,

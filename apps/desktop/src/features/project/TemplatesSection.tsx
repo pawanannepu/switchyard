@@ -4,7 +4,17 @@ import { useState } from "react";
 import type { PromptTemplate } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
 import { strings } from "../../strings.ts";
-import { Button, Icon, IconButton, TextArea, TextField, confirm, toast, toastError } from "../../ui/index.ts";
+import {
+  Button,
+  Icon,
+  IconButton,
+  SettingsGroup,
+  TextArea,
+  TextField,
+  confirm,
+  toast,
+  toastError,
+} from "../../ui/index.ts";
 import { loadTemplates, templateVariables, useTemplates } from "../templates/store.ts";
 
 const t = strings.work.templates;
@@ -47,15 +57,14 @@ export function TemplatesSection({ projectId }: { projectId: string }) {
   };
 
   return (
-    <section className="sy-stack" aria-labelledby="ps-templates">
-      <h2 id="ps-templates">{t.title}</h2>
-      <p className="sy-muted">{t.intro}</p>
+    <SettingsGroup id="ps-templates" title={t.title} intro={t.intro}>
       {all.length === 0 && !editing && <p className="sy-faint">{t.none}</p>}
       {all.map((tpl) => (
-        <div key={tpl.id} className="sy-row sy-card" style={{ padding: "var(--sy-space-2) var(--sy-space-3)" }}>
-          <Icon.Template />
-          <strong style={{ flex: 1 }}>{tpl.name}</strong>
-          <span className="sy-faint">{t.variables(tpl.variables.length)}</span>
+        <div key={tpl.id} className="sy-item">
+          <div className="sy-item-main">
+            <strong>{tpl.name}</strong>
+            <div className="sy-field-hint">{t.variables(tpl.variables.length)}</div>
+          </div>
           <IconButton
             label={t.edit(tpl.name)}
             icon={<Icon.Editor />}
@@ -67,7 +76,7 @@ export function TemplatesSection({ projectId }: { projectId: string }) {
         </div>
       ))}
       {editing ? (
-        <div className="sy-card sy-stack" style={{ padding: "var(--sy-space-4)" }}>
+        <div className="sy-stack">
           <TextField
             label={t.name}
             value={editing.name}
@@ -109,7 +118,8 @@ export function TemplatesSection({ projectId }: { projectId: string }) {
       ) : (
         <div>
           <Button
-            icon={<Icon.Plus />}
+            size="sm"
+            icon={<Icon.Plus size={14} />}
             onClick={() => {
               setEditing({ id: null, name: "", body: "" });
             }}
@@ -118,6 +128,6 @@ export function TemplatesSection({ projectId }: { projectId: string }) {
           </Button>
         </div>
       )}
-    </section>
+    </SettingsGroup>
   );
 }

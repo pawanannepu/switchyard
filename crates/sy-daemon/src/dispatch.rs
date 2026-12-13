@@ -1,30 +1,33 @@
 //! Turns one request into one response.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine as _;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use sy_adapter_api::HookCall;
-use sy_core::agents::{HookError, RespondError, StopError, StoreWrites};
+use sy_adapter_api::{HookCall, PtySize};
+use sy_core::agents::{Answer, HookError, RespondError, StopError, StoreWrites};
 use sy_core::ids::ApprovalId;
 use sy_core::model::{APPROVAL_MESSAGE_BYTES, ApprovalStatus};
 use sy_core::ports::{ApprovalFilter, Keyset, ListQuery};
 use sy_core::ports::{Store, StoreError};
-use sy_core::run_logs::{LogReadError, read_run_log};
+use sy_core::run_logs::{LogReadError, read_run_log, replay_frame};
 use sy_core::runs::{RunControl, RunError, RunId};
+use sy_core::terminal::Frame;
 use sy_protocol::{
     AgentDetectParams, AgentListResult, ApprovalListParams, ApprovalListResult,
     ApprovalRespondParams, ApprovalRespondResult, ApprovalVerdict, ClientKind, DiagnosticsSetting,
     DiagnosticsSnapshot, Empty, EngineInfo, EnvRefreshResult, ErrorCode, EventSinceParams,
     EventSinceResult, HelloParams, HelloResult, LogSetDetailedParams, LogSetDetailedResult,
-    MAX_INPUT_BYTES, MAX_LOG_READ_BYTES, MAX_SIGNAL_PAYLOAD_BYTES, Message, OpenFileLimit,
-    PROTOCOL, RpcError, RunAttachParams, RunAttachResult, RunInputParams, RunLogReadParams,
-    RunLogReadResult, RunResizeParams, RunStopParams, SignalHookParams, SignalHookResult,
-    StorageRecoverParams, StorageRecoverResult, StorageStatus, envelope::ParseFailure, methods,
-    response_line,
+    MAX_ENGINE_LINE_BYTES, MAX_INPUT_BYTES, MAX_LOG_READ_BYTES, MAX_SIGNAL_PAYLOAD_BYTES, Message,
+    OpenFileLimit, PROTOCOL, RpcError, RunAttachParams, RunAttachResult, RunDetachParams,
+    RunInputParams, RunLogReadParams, RunLogReadResult, RunResizeParams, RunScreenParams,
+    RunScreenResult, RunStopParams, SignalHookParams, SignalHookResult, StorageRecoverParams,
+    StorageRecoverResult, StorageStatus, envelope::ParseFailure, methods, response_line,
 };
+use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
@@ -57,12 +60,22 @@ pub struct ConnectionCtx {
     pub outbox: Arc<Outbox>,
     /// The `signal.hook` call under way, answered by its own task.
     pub hook: Option<JoinHandle<()>>,
+    /// Places for slow requests that run side by side.
+    pub slots: Arc<Semaphore>,
 }
 
 impl ConnectionCtx {
     /// A `signal.hook` call is still waiting for its answer.
     pub fn hook_open(&self) -> bool {
         self.hook.as_ref().is_some_and(|h| !h.is_finished())
+    }
+
+    /// An answered call's task ends a moment after its answer went out, and
+    /// the next call can be here by then.
+    async fn settle_hook(&mut self) {
+        if let Some(hook) = self.hook.as_mut().filter(|h| !h.is_finished()) {
+            let _ = tokio::time::timeout(Duration::from_millis(50), hook).await;
+        }
     }
 }
 
@@ -78,9 +91,17 @@ pub async fn line(engine: &Arc<Engine>, ctx: &mut ConnectionCtx, text: &str) -> 
             &Err(RpcError::new(ErrorCode::InvalidRequest, reason)),
         )),
         Ok(Message::Request { id, method, params }) if method == methods::SIGNAL_HOOK => {
+            ctx.settle_hook().await;
             let span = rpc_span(ctx.id, Some(&id), &method);
             let _entered = span.enter();
             signal_hook(engine, ctx, &id, params)
+                .err()
+                .map(|err| response_line(&id, &Err(err)))
+        }
+        Ok(Message::Request { id, method, params }) if SLOW.contains(&method.as_str()) => {
+            let span = rpc_span(ctx.id, Some(&id), &method);
+            let _entered = span.enter();
+            answer_later(engine, ctx, &id, method, params)
                 .err()
                 .map(|err| response_line(&id, &Err(err)))
         }
@@ -94,7 +115,7 @@ pub async fn line(engine: &Arc<Engine>, ctx: &mut ConnectionCtx, text: &str) -> 
                 let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 tracing::debug!(duration_ms, ok = result.is_ok(), "handled");
             });
-            Some(response_line(&id, &result))
+            Some(answer_line(&id, &result))
         }
         Ok(Message::Notification { method, .. }) => {
             rpc_span(ctx.id, None, &method).in_scope(|| {
@@ -104,6 +125,27 @@ pub async fn line(engine: &Arc<Engine>, ctx: &mut ConnectionCtx, text: &str) -> 
         }
         Ok(Message::Response { .. }) => None,
     }
+}
+
+/// The answer to one request. One over the limit every client reads up to
+/// becomes an error, so it fails alone instead of costing the client its
+/// connection.
+fn answer_line(id: &Value, result: &Result<Value, RpcError>) -> String {
+    let line = response_line(id, result);
+    if line.len() <= MAX_ENGINE_LINE_BYTES {
+        return line;
+    }
+    tracing::error!(bytes = line.len(), "answer over the line limit");
+    response_line(
+        id,
+        &Err(RpcError::new(
+            ErrorCode::MessageTooLarge,
+            format!(
+                "the answer is {} bytes, over the {MAX_ENGINE_LINE_BYTES} byte limit",
+                line.len()
+            ),
+        )),
+    )
 }
 
 /// The `rpc` span every request runs in (spec 0005, AC-8). `request_id` is
@@ -225,6 +267,75 @@ async fn log_read(engine: &Arc<Engine>, p: RunLogReadParams) -> Result<Value, Rp
     })
 }
 
+/// `run.screen` (spec 0032, AC-9): what a run's terminal showed last. A run
+/// whose engine ended before it did is drawn again from its log, once.
+async fn run_screen(engine: &Arc<Engine>, p: RunScreenParams) -> Result<Value, RpcError> {
+    let run = core_run_id(&p.run_id)?;
+    let hub = Arc::clone(&engine.hub);
+    let id = run.clone();
+    let live = tokio::task::spawn_blocking(move || hub.frame(&id))
+        .await
+        .map_err(|e| RpcError::new(ErrorCode::InternalError, e.to_string()))?;
+    let frame = match live {
+        Some(frame) => frame,
+        None => ended_frame(engine, &run).await?,
+    };
+    ok(&RunScreenResult {
+        cols: frame.size.cols,
+        rows: frame.size.rows,
+        full_screen: frame.full_screen,
+        data_b64: base64::engine::general_purpose::STANDARD.encode(&frame.data),
+    })
+}
+
+async fn ended_frame(engine: &Arc<Engine>, run: &RunId) -> Result<Frame, RpcError> {
+    let store = store(engine)?;
+    let row = store.get_run(run).await.map_err(|err| match err {
+        StoreError::NotFound => RpcError::new(ErrorCode::RunNotFound, format!("no run {run}")),
+        other => store_error(&other),
+    })?;
+    let kept = store.run_frame(run).await.map_err(|e| store_error(&e))?;
+    if let Some(frame) = kept.as_ref().filter(|f| !f.data.is_empty()) {
+        return Ok(frame.clone());
+    }
+    let hub = Arc::clone(&engine.hub);
+    let log = Arc::clone(&engine.run_log);
+    let frame = tokio::task::spawn_blocking(move || {
+        replay_frame(
+            log.as_ref(),
+            &row,
+            hub.terminals().as_ref(),
+            kept.map(|f| f.size),
+        )
+    })
+    .await
+    .map_err(|e| RpcError::new(ErrorCode::InternalError, e.to_string()))?
+    .map_err(|err| match err {
+        LogReadError::Unavailable => log_unavailable(run),
+        LogReadError::Io(e) => RpcError::new(ErrorCode::InternalError, e.to_string()),
+    })?;
+    if let Err(err) = store.save_run_frame(run, frame.clone()).await {
+        tracing::debug!(run_id = %run, err = %sy_log::chain(&err), "could not keep a run's last frame");
+    }
+    Ok(frame)
+}
+
+/// Keep a live run's terminal size, so it can be drawn again at that size if
+/// this engine dies before the run ends.
+fn remember_size(engine: &Arc<Engine>, run: RunId, size: PtySize) {
+    let Some(store) = engine.store() else { return };
+    tokio::spawn(async move {
+        let frame = Frame {
+            size,
+            full_screen: false,
+            data: Vec::new(),
+        };
+        if let Err(err) = store.save_run_frame(&run, frame).await {
+            tracing::debug!(run_id = %run, err = %sy_log::chain(&err), "could not keep a run's terminal size");
+        }
+    });
+}
+
 /// `event.since`: journal events after a cursor (AC-11).
 async fn event_since(engine: &Arc<Engine>, p: EventSinceParams) -> Result<Value, RpcError> {
     if p.cursor < 0 {
@@ -317,12 +428,17 @@ async fn approval_respond(
         .respond(
             &writes,
             &id,
-            p.decision == ApprovalVerdict::Approve,
-            p.message.clone(),
+            Answer {
+                approve: p.decision == ApprovalVerdict::Approve,
+                always: p.always,
+                answers: p.answers.clone(),
+                message: p.message.clone(),
+            },
         )
         .await
         .map_err(|err| match err {
             RespondError::NotFound => not_found(),
+            RespondError::Invalid(why) => RpcError::new(ErrorCode::InvalidParams, why),
             RespondError::NotPending => RpcError::new(
                 ErrorCode::ApprovalNotPending,
                 format!(
@@ -478,10 +594,100 @@ fn signal_hook(
                 }),
                 Err(err) => Err(hook_error(err)),
             };
-            outbox.push(response_line(&id, &outcome));
+            outbox.push(answer_line(&id, &outcome));
         }
         .in_current_span(),
     ));
+    Ok(())
+}
+
+/// Methods that run git, another program, an agent or the network, or read a
+/// lot. Each is answered from its own task, so that this connection's next
+/// requests, typing in a terminal and answering an agent above all, never
+/// wait for a push. Their answers can come in any order; all other methods
+/// are quick and keep theirs.
+const SLOW: &[&str] = &[
+    methods::AGENT_ADD,
+    methods::AGENT_DETECT,
+    methods::AGENT_MODELS,
+    methods::AGENT_UPDATE,
+    methods::DIAGNOSTICS_SNAPSHOT,
+    methods::ENV_DELETE,
+    methods::ENV_LIST,
+    methods::ENV_REFRESH,
+    methods::ENV_SET,
+    methods::HANDOFF_APPS,
+    methods::PR_CREATE,
+    methods::PR_DRAFT,
+    methods::PR_FIX_CHECK,
+    methods::PR_GET,
+    methods::PR_PUSH,
+    methods::PR_REFRESH,
+    methods::PROJECT_ADD,
+    methods::PROJECT_BRANCHES,
+    methods::PROJECT_INSPECT,
+    methods::PROJECT_SCRIPTS,
+    methods::REVIEW_SEND,
+    methods::RUN_LOG_READ,
+    methods::RUN_SCREEN,
+    methods::SYSTEM_CHECK,
+    methods::TASK_CREATE,
+    methods::TASK_DELETE,
+    methods::WORKSPACE_COMMIT,
+    methods::WORKSPACE_DIFF,
+    methods::WORKSPACE_DISCARD,
+    methods::WORKSPACE_FILE_READ,
+    methods::WORKSPACE_FILE_WRITE,
+    methods::WORKSPACE_FOLLOW_UP,
+    methods::WORKSPACE_HUNK,
+    methods::WORKSPACE_MERGE,
+    methods::WORKSPACE_OPEN,
+    methods::WORKSPACE_PICK_WINNER,
+    methods::WORKSPACE_RESTART,
+    methods::WORKSPACE_RESUME,
+    methods::WORKSPACE_RESUME_ALL,
+    methods::WORKSPACE_RUN_SCRIPT,
+    methods::WORKSPACE_SCRIPTS,
+];
+
+/// How many slow requests of one connection run at once.
+pub const SLOW_AT_ONCE: usize = 16;
+
+/// Answer a [`SLOW`] request from its own task. The engine stays up until it
+/// is done, even when the client leaves.
+fn answer_later(
+    engine: &Arc<Engine>,
+    ctx: &ConnectionCtx,
+    id: &Value,
+    method: String,
+    raw: Value,
+) -> Result<(), RpcError> {
+    gate(engine, ctx, &method)?;
+    let (engine, outbox) = (Arc::clone(engine), Arc::clone(&ctx.outbox));
+    let (id, slots) = (id.clone(), Arc::clone(&ctx.slots));
+    engine.lifecycle.client_connected();
+    tokio::spawn(
+        async move {
+            // Only a closed semaphore gives none, and nobody closes it.
+            let slot = slots.acquire_owned().await;
+            let started = std::time::Instant::now();
+            let work = Arc::clone(&engine);
+            // In a task of its own: a panic must not cost the answer, or the
+            // count below.
+            let result =
+                tokio::spawn(async move { answer(&work, &method, raw).await }.in_current_span())
+                    .await
+                    .unwrap_or_else(|err| {
+                        Err(RpcError::new(ErrorCode::InternalError, err.to_string()))
+                    });
+            drop(slot);
+            let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            tracing::debug!(duration_ms, ok = result.is_ok(), "handled");
+            outbox.push(answer_line(&id, &result));
+            engine.lifecycle.client_disconnected();
+        }
+        .in_current_span(),
+    );
     Ok(())
 }
 
@@ -584,6 +790,7 @@ async fn request(
                 pid: engine.pid,
                 protocol: PROTOCOL,
                 running_agents: u32::try_from(engine.hub.len()).unwrap_or(u32::MAX),
+                needs_you: crate::api::workspaces::needs_you(engine).await,
                 storage: Some(engine.storage.info()),
                 login_env: engine.login.current().as_deref().map(wire::login_env),
                 log_detailed: Some(sy_log::detailed()),
@@ -592,10 +799,6 @@ async fn request(
                     kind: engine.agents.sandbox_kind().map(str::to_owned),
                 }),
             })
-        }
-        methods::DIAGNOSTICS_SNAPSHOT => {
-            let _: Empty = params(raw)?;
-            ok(&diagnostics_snapshot(engine).await)
         }
         methods::LOG_SET_DETAILED => {
             let p: LogSetDetailedParams = params(raw)?;
@@ -628,14 +831,21 @@ async fn request(
             let p: RunAttachParams = params(raw)?;
             let run = core_run_id(&p.run_id)?;
             let sink = Arc::new(ClientSinkHandle(Arc::clone(&ctx.sink)));
-            let (replay, end_offset) = engine
+            let attached = engine
                 .hub
                 .attach(&run, ctx.id, sink)
                 .map_err(|e| run_error(e, &run))?;
             ok(&RunAttachResult {
-                replay_b64: base64::engine::general_purpose::STANDARD.encode(replay),
-                end_offset,
+                replay_b64: base64::engine::general_purpose::STANDARD.encode(attached.redraw),
+                end_offset: attached.end_offset,
+                cols: Some(attached.size.cols),
+                rows: Some(attached.size.rows),
             })
+        }
+        methods::RUN_DETACH => {
+            let p: RunDetachParams = params(raw)?;
+            engine.hub.detach(&core_run_id(&p.run_id)?, ctx.id);
+            ok(&Empty {})
         }
         methods::RUN_INPUT => {
             let p: RunInputParams = params(raw)?;
@@ -671,6 +881,13 @@ async fn request(
                     },
                 )
                 .map_err(|e| run_error(e, &run))?;
+            if p.cols > 0 && p.rows > 0 {
+                let size = PtySize {
+                    cols: p.cols,
+                    rows: p.rows,
+                };
+                remember_size(engine, run, size);
+            }
             ok(&Empty {})
         }
         methods::RUN_STOP => {
@@ -679,7 +896,7 @@ async fn request(
             let writes = StoreWrites(store(engine)?);
             // A paused run continues first, so its graceful stop works (spec 0025).
             let pgid = writes.0.get_run(&run).await.ok().and_then(|r| r.pgid);
-            crate::pause::release(&run, pgid);
+            crate::pause::release(&engine.agents, &run, pgid);
             engine
                 .agents
                 .stop(&writes, &run)
@@ -695,13 +912,40 @@ async fn request(
                 })?;
             ok(&Empty {})
         }
-        methods::RUN_LOG_READ => log_read(engine, params(raw)?).await,
         methods::EVENT_SINCE => event_since(engine, params(raw)?).await,
         methods::AGENT_LIST => {
             let _: Empty = params(raw)?;
             ok(&AgentListResult {
                 agents: engine.detector.list().iter().map(wire::agent).collect(),
             })
+        }
+        methods::APPROVAL_LIST => approval_list(engine, params(raw)?).await,
+        methods::APPROVAL_RESPOND => approval_respond(engine, params(raw)?).await,
+        methods::STORAGE_RECOVER => storage_recover(engine, params(raw)?).await,
+        #[cfg(feature = "devtools")]
+        methods::DEV_AGENT_RUN => {
+            if engine.lifecycle.is_draining() {
+                return Err(RpcError::new(
+                    ErrorCode::EngineDraining,
+                    "the engine is draining and takes no new runs",
+                ));
+            }
+            ok(&crate::dev::agent_run(engine, params(raw)?).await?)
+        }
+        other => answer(engine, other, raw).await,
+    }
+}
+
+/// The methods that need nothing from the connection, so they can be
+/// answered from anywhere.
+async fn answer(engine: &Arc<Engine>, method: &str, raw: Value) -> Result<Value, RpcError> {
+    match method {
+        methods::RUN_SCREEN => run_screen(engine, params(raw)?).await,
+        methods::RUN_LOG_READ => log_read(engine, params(raw)?).await,
+        methods::AGENT_MODELS => ok(&crate::api::agents::models(engine, params(raw)?).await?),
+        methods::DIAGNOSTICS_SNAPSHOT => {
+            let _: Empty = params(raw)?;
+            ok(&diagnostics_snapshot(engine).await)
         }
         methods::AGENT_DETECT => {
             let p: AgentDetectParams = params(raw)?;
@@ -732,19 +976,29 @@ async fn request(
                 login_env: wire::login_env(&captured),
             })
         }
-        methods::APPROVAL_LIST => approval_list(engine, params(raw)?).await,
-        methods::APPROVAL_RESPOND => approval_respond(engine, params(raw)?).await,
-        methods::STORAGE_RECOVER => storage_recover(engine, params(raw)?).await,
-        #[cfg(feature = "devtools")]
-        methods::DEV_AGENT_RUN => {
-            if engine.lifecycle.is_draining() {
-                return Err(RpcError::new(
-                    ErrorCode::EngineDraining,
-                    "the engine is draining and takes no new runs",
-                ));
-            }
-            ok(&crate::dev::agent_run(engine, params(raw)?).await?)
-        }
-        other => crate::api::route(engine, ctx, other, raw).await,
+        other => crate::api::route(engine, other, raw).await,
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_over_the_limit_should_become_an_error_with_the_same_id() {
+        let big = json!("x".repeat(MAX_ENGINE_LINE_BYTES));
+        let line = answer_line(&json!(7), &Ok(big));
+        let msg: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(msg["id"], json!(7));
+        assert_eq!(
+            msg["error"]["code"],
+            json!(ErrorCode::MessageTooLarge.code())
+        );
+    }
+
+    #[test]
+    fn an_answer_within_the_limit_should_go_out_unchanged() {
+        let line = answer_line(&json!(7), &Ok(json!({ "a": 1 })));
+        assert_eq!(line, response_line(&json!(7), &Ok(json!({ "a": 1 }))));
     }
 }

@@ -51,11 +51,23 @@ export function sortedPending(pending: Record<string, Approval>): Approval[] {
   return Object.values(pending).sort((a, b) => a.requested_at - b.requested_at || a.id.localeCompare(b.id));
 }
 
+/** Your answer to a request. */
+export interface Answer {
+  approve: boolean;
+  /** Also allow what the request says "always" covers. */
+  always?: boolean;
+  /** One list per question. */
+  answers?: string[][];
+  message?: string;
+}
+
 /** Answer one approval. */
-export async function respond(id: string, approve: boolean, message?: string): Promise<void> {
+export async function respond(id: string, { approve, always, answers, message }: Answer): Promise<void> {
   await engine.call("approval.respond", {
     approval_id: id,
     decision: approve ? "approve" : "deny",
+    ...(always ? { always } : {}),
+    ...(answers ? { answers } : {}),
     ...(message?.trim() ? { message: message.trim() } : {}),
   });
   useApprovals.setState((s) => ({ pending: without(s.pending, id) }));

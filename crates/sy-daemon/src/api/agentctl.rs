@@ -97,7 +97,7 @@ async fn info(
         .board_row(&ws.id)
         .await
         .map_err(|e| store_error(&e))?;
-    let dto = convert::workspace(&row);
+    let dto = convert::workspace(engine, &row);
     let files_changed = if ws.state == WorkspaceState::Ready {
         engine
             .tasks
@@ -118,6 +118,8 @@ async fn info(
                 task_id: None,
                 workspace_id: Some(ws.id.clone()),
                 run_id: None,
+                // The newest ones: the last message is what matters.
+                before: Some(i64::MAX),
             },
         )
         .await

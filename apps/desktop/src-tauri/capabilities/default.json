@@ -1,11 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window may relay frames to and from the engine, log UI errors, toggle Detailed logging, listen for the host's diagnostics:open event, and get a diagnostics bundle as redacted text pages (saved only where you pick in the native dialog). It may open the native folder picker and get back the path you chose. It never gets file access: no file system, shell, HTTP or process permission, and it never emits events.",
+  "description": "The main window may relay frames to and from the engine, log UI errors, toggle Detailed logging, listen for the host's diagnostics:open event, and get a diagnostics bundle as redacted text pages (saved only where you pick in the native dialog). It may open the native folder picker and get back the path you chose, say which menu bar commands it can run now, and move or zoom its own window by the title bar it draws. It never gets file access: no file system, shell, HTTP or process permission, and it never emits events.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-is-fullscreen",
     "allow-engine-subscribe",
     "allow-engine-send",
     "allow-engine-restart",
@@ -19,6 +22,7 @@
     "allow-diagnostics-discard",
     "allow-pick-folder",
     "allow-focus-workspace",
+    "allow-menu-state",
     "allow-open-external",
     "allow-update-check",
     "allow-update-install",

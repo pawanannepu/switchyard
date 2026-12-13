@@ -1,13 +1,15 @@
 // Usage, cost and time (spec 0023): totals per project, task, agent or
 // workspace. Unknown stays unknown.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { UsageGroupBy, UsageRowInfo } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
 import { formatDuration, formatMoney, formatNumber } from "../../i18n/format.ts";
+import { Toolbar } from "../../shell/Toolbar.tsx";
 import { strings } from "../../strings.ts";
-import { EmptyState, Icon, Select, Spinner, Tabs, toastError } from "../../ui/index.ts";
+import { EmptyState, Icon, Segmented, SelectControl, Spinner, toastError } from "../../ui/index.ts";
 import { agentName, useWorkStore } from "../work/store.ts";
+import { isPartial, total } from "./totals.ts";
 
 const t = strings.work.usage;
 type Range = keyof typeof t.ranges;
@@ -20,8 +22,9 @@ const RANGE_MS: Record<Range, number | null> = {
 
 function cell(value: number | null | undefined, format: (n: number) => string, partly: boolean) {
   if (value === null || value === undefined) return <span className="sy-faint">{t.unknown}</span>;
+  // Some runs didn't report it, so this is the least it can be.
   return (
-    <span title={partly ? undefined : undefined}>
+    <span>
       {partly ? "≥ " : ""}
       {format(value)}
     </span>
@@ -30,7 +33,7 @@ function cell(value: number | null | undefined, format: (n: number) => string, p
 
 export function UsageTable({ rows, group }: { rows: UsageRowInfo[]; group: UsageGroupBy }) {
   const agents = useWorkStore((s) => s.agents);
-  if (rows.length === 0) return <p className="sy-faint">{t.none}</p>;
+  if (rows.length === 0) return <EmptyState icon={<Icon.Chart size={28} />} title={t.none} />;
   return (
     <table className="sy-table">
       <thead>
@@ -55,7 +58,7 @@ export function UsageTable({ rows, group }: { rows: UsageRowInfo[]; group: Usage
       </thead>
       <tbody>
         {rows.map((r) => {
-          const partly = r.reported_runs > 0 && r.reported_runs < r.runs;
+          const partly = isPartial(r);
           return (
             <tr key={r.key}>
               <td>
@@ -71,7 +74,25 @@ export function UsageTable({ rows, group }: { rows: UsageRowInfo[]; group: Usage
           );
         })}
       </tbody>
+      {rows.length > 1 && <Totals rows={rows} />}
     </table>
+  );
+}
+
+function Totals({ rows }: { rows: UsageRowInfo[] }) {
+  const sum = total(rows);
+  const partly = isPartial(sum);
+  return (
+    <tfoot>
+      <tr>
+        <th scope="row">{t.total}</th>
+        <td className="sy-num">{formatNumber(sum.runs)}</td>
+        <td className="sy-num">{formatDuration(sum.duration_ms)}</td>
+        <td className="sy-num">{cell(sum.input_tokens, formatNumber, partly)}</td>
+        <td className="sy-num">{cell(sum.output_tokens, formatNumber, partly)}</td>
+        <td className="sy-num">{cell(sum.cost_micros, (n) => formatMoney(n, sum.currency ?? "USD"), partly)}</td>
+      </tr>
+    </tfoot>
   );
 }
 
@@ -97,43 +118,42 @@ export function UsageScreen() {
       alive = false;
     };
   }, [group, range, query]);
-  const groups = (["project", "task", "agent"] as const).map((g) => ({ id: g, label: t.groups[g] }));
+  const runs = rows?.reduce((n, r) => n + r.runs, 0) ?? 0;
+  const time = rows?.reduce((n, r) => n + r.duration_ms, 0) ?? 0;
   return (
     <div className="sy-screen">
-      <header className="sy-screen-header">
-        <h1>{t.title}</h1>
-        <span className="sy-spacer" />
-        <div style={{ width: 180 }}>
-          <Select
-            label={t.range}
-            hideLabel
-            value={range}
-            options={(Object.keys(t.ranges) as Range[]).map((r) => ({ value: r, label: t.ranges[r] }))}
-            onChange={(e) => {
-              setRange(e.target.value as Range);
-            }}
-          />
-        </div>
-      </header>
-      <Tabs
-        label={t.groupBy}
-        tabs={groups}
-        selected={group}
-        onSelect={(id) => {
-          setGroup(id as UsageGroupBy);
-        }}
-      />
+      <Toolbar title={t.title} detail={runs > 0 ? t.summary(runs, formatDuration(time)) : undefined}>
+        <SelectControl
+          aria-label={t.range}
+          style={{ width: 150 }}
+          value={range}
+          options={(Object.keys(t.ranges) as Range[]).map((r) => ({ value: r, label: t.ranges[r] }))}
+          onChange={(e) => {
+            setRange(e.target.value as Range);
+          }}
+        />
+        <Segmented
+          label={t.groupBy}
+          selected={group}
+          onSelect={setGroup}
+          segments={(["project", "task", "agent"] as const).map((g) => ({ id: g, label: t.groups[g] }))}
+        />
+      </Toolbar>
       <div className="sy-screen-body">
-        <div className="sy-content sy-stack">
-          <p className="sy-muted">{t.intro}</p>
-          {rows === null ? (
-            <Spinner />
-          ) : rows.length === 0 ? (
-            <EmptyState icon={<Icon.History size={28} />} title={t.none} />
-          ) : (
-            <UsageTable rows={rows} group={group} />
-          )}
-        </div>
+        {rows === null ? (
+          <EmptyState icon={<Spinner />} title={strings.ui.common.loading} />
+        ) : rows.length === 0 ? (
+          <EmptyState icon={<Icon.Chart size={28} />} title={t.none} body={t.intro} />
+        ) : (
+          <div className="sy-page">
+            {/* It scrolls sideways in a narrow window, also with the arrow keys. */}
+            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+            <div className="sy-card" role="region" aria-label={t.title} tabIndex={0}>
+              <UsageTable rows={rows} group={group} />
+            </div>
+            <p className="sy-faint sy-small">{t.intro}</p>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -151,9 +171,36 @@ export function WorkspaceUsage({ workspaceId }: { workspaceId: string }) {
       })
       .catch(() => {});
   }, [workspaceId, stamp]);
+  if (rows === null) return <EmptyState icon={<Spinner />} title={strings.ui.common.loading} />;
+  if (rows.length === 0) return <EmptyState icon={<Icon.Chart size={28} />} title={t.noneHere} body={t.intro} />;
+  const sum = total(rows);
+  const partly = isPartial(sum);
+  const figures: [string, ReactNode][] = [
+    [t.time, formatDuration(sum.duration_ms)],
+    [t.runs, formatNumber(sum.runs)],
+    [t.cost, cell(sum.cost_micros, (n) => formatMoney(n, sum.currency ?? "USD"), partly)],
+    [t.input, cell(sum.input_tokens, formatNumber, partly)],
+    [t.output, cell(sum.output_tokens, formatNumber, partly)],
+  ];
+  // Few agents have a cache to speak of.
+  if (sum.cache_read_tokens != null) figures.push([t.cacheRead, cell(sum.cache_read_tokens, formatNumber, partly)]);
+  if (sum.cache_write_tokens != null) figures.push([t.cacheWrite, cell(sum.cache_write_tokens, formatNumber, partly)]);
   return (
-    <div style={{ padding: "var(--sy-space-4)" }}>
-      {rows === null ? <Spinner /> : <UsageTable rows={rows} group="workspace" />}
+    <div className="sy-screen-body">
+      <div className="sy-page">
+        <dl className="sy-card sy-figures">
+          {figures.map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="sy-faint sy-small">
+          {sum.reported_runs < sum.runs && `${t.partly(sum.reported_runs, sum.runs)}. `}
+          {t.intro}
+        </p>
+      </div>
     </div>
   );
 }

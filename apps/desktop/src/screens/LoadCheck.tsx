@@ -1,10 +1,16 @@
+// The load check (spec 0001, AC-11), in devtools builds only: many agents
+// writing at once, and how long a key press takes to show.
+
 import "@xterm/xterm/css/xterm.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RpcError, ErrorCode } from "@switchyard/protocol";
 import { engine } from "../engine/client.ts";
+import { Toolbar } from "../shell/Toolbar.tsx";
 import { RunTerminal, type StreamState } from "../terminal/RunTerminal.ts";
 import { registerTerminal } from "../terminal/registry.ts";
 import { strings } from "../strings.ts";
+import { Banner, Button, StatusBadge } from "../ui/index.ts";
+import "./load.css";
 
 const s = strings.load;
 const RUNS = 12;
@@ -52,14 +58,14 @@ function TerminalCell({
   }, [runId, onTerminal]);
 
   return (
-    <div className="terminal-cell">
-      <div className="terminal-host" ref={host} role="region" aria-label={s.terminal(runId)} />
+    <div className="sy-load-cell">
+      <div className="sy-load-terminal" ref={host} role="region" aria-label={s.terminal(runId)} />
       {state === "paused" && (
-        <div className="terminal-paused" role="alert">
+        <div className="sy-load-paused" role="alert">
           <p>{s.paused}</p>
-          <button type="button" onClick={() => terminalRef.current?.resume()}>
+          <Button size="sm" onClick={() => terminalRef.current?.resume()}>
             {s.resume}
-          </button>
+          </Button>
         </div>
       )}
     </div>
@@ -147,51 +153,57 @@ export function LoadCheck() {
   const ms = (n: number) => `${n.toFixed(1)} ms`;
 
   return (
-    <section className="panel load-check" aria-labelledby="load-heading">
-      <h2 id="load-heading">{s.heading}</h2>
-      <p>{s.intro}</p>
-      <div className="actions">
+    <div className="sy-screen">
+      <Toolbar title={s.heading} detail={runIds.length > 0 ? s.running : undefined}>
         {runIds.length === 0 ? (
-          <button type="button" onClick={() => void start()}>
+          <Button variant="primary" onClick={() => void start()}>
             {s.start}
-          </button>
+          </Button>
         ) : (
-          <button type="button" onClick={() => void stop()}>
-            {s.stop}
-          </button>
+          <Button onClick={() => void stop()}>{s.stop}</Button>
         )}
-      </div>
-      {error && (
-        <p className="message" role="alert">
-          {error}
-        </p>
-      )}
-      {stats && (
-        <div role="status" aria-live="polite">
-          <dl className="facts">
-            <dt>{s.samples}</dt>
-            <dd data-testid="probe-samples">{stats.samples}</dd>
-            <dt>{s.p50}</dt>
-            <dd>{ms(stats.p50)}</dd>
-            <dt>{s.p95}</dt>
-            <dd data-testid="probe-p95">{ms(stats.p95)}</dd>
-            <dt>{s.max}</dt>
-            <dd>{ms(stats.max)}</dd>
-            <dt>{s.throughput}</dt>
-            <dd>{stats.kibPerSec.toFixed(0)} KiB/s</dd>
-          </dl>
-          {stats.samples > 0 && (
-            <p className={stats.p95 < BUDGET_MS ? "verdict pass" : "verdict fail"}>
-              {stats.p95 < BUDGET_MS ? s.pass : s.fail}
-            </p>
-          )}
+      </Toolbar>
+      <div className="sy-load">
+        <p className="sy-muted">{s.intro}</p>
+        {error && <Banner tone="danger">{error}</Banner>}
+        {stats && (
+          <div className="sy-load-stats" role="status" aria-live="polite">
+            <dl>
+              <div>
+                <dt>{s.samples}</dt>
+                <dd data-testid="probe-samples">{stats.samples}</dd>
+              </div>
+              <div>
+                <dt>{s.p50}</dt>
+                <dd>{ms(stats.p50)}</dd>
+              </div>
+              <div>
+                <dt>{s.p95}</dt>
+                <dd data-testid="probe-p95">{ms(stats.p95)}</dd>
+              </div>
+              <div>
+                <dt>{s.max}</dt>
+                <dd>{ms(stats.max)}</dd>
+              </div>
+              <div>
+                <dt>{s.throughput}</dt>
+                <dd>{stats.kibPerSec.toFixed(0)} KiB/s</dd>
+              </div>
+            </dl>
+            {stats.samples > 0 && (
+              <StatusBadge
+                status={stats.p95 < BUDGET_MS ? "finished" : "failed"}
+                label={stats.p95 < BUDGET_MS ? s.pass : s.fail}
+              />
+            )}
+          </div>
+        )}
+        <div className="sy-load-grid">
+          {runIds.map((runId) => (
+            <TerminalCell key={runId} runId={runId} onTerminal={onTerminal} />
+          ))}
         </div>
-      )}
-      <div className="terminal-grid">
-        {runIds.map((runId) => (
-          <TerminalCell key={runId} runId={runId} onTerminal={onTerminal} />
-        ))}
       </div>
-    </section>
+    </div>
   );
 }

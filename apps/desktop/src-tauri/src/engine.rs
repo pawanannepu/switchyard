@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use sy_client::relay::{FrontendSlot, Relay};
+use sy_client::relay::{FrontendSlot, Relay, Tap};
 use sy_client::{CallError, Connection, EnginePaths, HelloError};
 use sy_protocol::{
     ClientKind, EngineInfo, ErrorCode, HostConnection, HostConnectionState, LogSetDetailedResult,
@@ -19,8 +19,13 @@ use crate::{launcher, menu, tray};
 
 /// How long to keep retrying after spawning the engine.
 const START_TIMEOUT: Duration = Duration::from_secs(5);
+/// A connection that drops sooner than this is retried only after
+/// [`RECONNECT_WAIT`], so a fault that repeats can't spin.
+const STEADY_CONNECTION: Duration = Duration::from_secs(10);
+const RECONNECT_WAIT: Duration = Duration::from_secs(2);
 /// How often the menu bar item refreshes its counts.
 const STATUS_POLL: Duration = Duration::from_secs(3);
+const STATUS_SETTLE: Duration = Duration::from_millis(250);
 /// How long `diagnostics.snapshot` gets before the bundle goes without it (AC-12).
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -32,11 +37,14 @@ struct LinkState {
 pub struct EngineLink {
     paths: EnginePaths,
     /// Sees engine notifications as they pass (OS notifications, spec 0009).
-    tap: Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
+    tap: Mutex<Option<Tap>>,
     slot: Arc<FrontendSlot>,
     state: Mutex<LinkState>,
     connecting: AtomicBool,
     running_agents: AtomicU32,
+    needs_you: AtomicU32,
+    /// A workspace changed, so the counts may have.
+    changed: tokio::sync::Notify,
 }
 
 impl EngineLink {
@@ -57,11 +65,13 @@ impl EngineLink {
             }),
             connecting: AtomicBool::new(false),
             running_agents: AtomicU32::new(0),
+            needs_you: AtomicU32::new(0),
+            changed: tokio::sync::Notify::new(),
         }
     }
 
     /// Watch every engine notification the relay forwards.
-    pub fn set_tap(&self, tap: Arc<dyn Fn(&str) + Send + Sync>) {
+    pub fn set_tap(&self, tap: Tap) {
         *self.tap.lock().unwrap_or_else(PoisonError::into_inner) = Some(tap);
     }
 
@@ -141,6 +151,22 @@ impl EngineLink {
             .log_detailed
     }
 
+    /// Look at one engine notification line on its way to the UI: a changed
+    /// workspace refreshes the menu bar's counts.
+    pub fn on_line(&self, line: &str) {
+        if line.contains(methods::WORKSPACE_CHANGED) || line.contains(methods::WORKSPACE_ATTENTION)
+        {
+            self.changed.notify_one();
+        }
+    }
+
+    fn counts(&self) -> tray::Counts {
+        tray::Counts {
+            running: self.running_agents(),
+            needs_you: self.needs_you.load(Ordering::Relaxed),
+        }
+    }
+
     pub fn running_agents(&self) -> u32 {
         self.running_agents.load(Ordering::Relaxed)
     }
@@ -157,6 +183,8 @@ impl EngineLink {
         {
             self.running_agents
                 .store(info.running_agents, Ordering::Relaxed);
+            self.needs_you
+                .store(info.needs_you.unwrap_or(0), Ordering::Relaxed);
             if let Some(on) = info.log_detailed {
                 follow_detailed(app, on);
             }
@@ -185,7 +213,7 @@ impl EngineLink {
         };
         tracing::info!(state = ?status.state, reason = status.message.as_deref(), "engine connection");
         self.slot.send_connection(&status);
-        tray::show_status(app, &status, self.running_agents());
+        tray::show_status(app, &status, self.counts());
     }
 
     /// Connect to the engine, starting it if nothing answers. Ignored while an attempt is running.
@@ -279,20 +307,17 @@ impl EngineLink {
             }
         });
 
-        let (this, app2, conn) = (Arc::clone(self), app.clone(), relay.connection().clone());
+        let conn = relay.connection().clone();
+        let (this, app2, watched) = (Arc::clone(self), app.clone(), conn.clone());
+        let since = Instant::now();
         tauri::async_runtime::spawn(async move {
-            conn.closed().await;
+            watched.closed().await;
             let still_current = this
                 .relay()
                 .is_some_and(|r| r.hello().pid == relay.hello().pid);
             if still_current {
                 this.lock().relay = None;
-                this.running_agents.store(0, Ordering::Relaxed);
-                this.set_status(
-                    &app2,
-                    HostConnectionState::Stopped,
-                    Some("The engine stopped.".into()),
-                );
+                this.reconnect(&app2, since.elapsed()).await;
             }
         });
 
@@ -300,14 +325,46 @@ impl EngineLink {
         tauri::async_runtime::spawn(async move {
             let mut tick = tokio::time::interval(STATUS_POLL);
             loop {
-                tick.tick().await;
-                if this.relay().is_none() {
+                tokio::select! {
+                    _ = tick.tick() => {}
+                    // Changes come in bursts; one look covers them.
+                    () = this.changed.notified() => tokio::time::sleep(STATUS_SETTLE).await,
+                }
+                // This connection's own loop: a reconnect starts its own.
+                if conn.is_closed() {
                     break;
                 }
-                let running = this.refresh_running_agents(&app3).await;
-                tray::show_status(&app3, &this.status(), running);
+                this.refresh_running_agents(&app3).await;
+                tray::show_status(&app3, &this.status(), this.counts());
             }
         });
+    }
+
+    /// The connection dropped after `lasted`. An engine that still answers
+    /// keeps its agents, so connect to it again; only one that doesn't has
+    /// stopped. Never starts an engine: after a crash that's your choice.
+    async fn reconnect(self: &Arc<Self>, app: &AppHandle, lasted: Duration) {
+        if self.connecting.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        tracing::warn!("lost the engine connection");
+        self.set_status(app, HostConnectionState::Connecting, None);
+        if lasted < STEADY_CONNECTION {
+            tokio::time::sleep(RECONNECT_WAIT).await;
+        }
+        let answered = tokio::time::timeout(START_TIMEOUT, self.try_hello()).await;
+        if matches!(answered, Ok(Ok(()))) {
+            self.on_connected(app);
+        } else {
+            self.running_agents.store(0, Ordering::Relaxed);
+            self.needs_you.store(0, Ordering::Relaxed);
+            self.set_status(
+                app,
+                HostConnectionState::Stopped,
+                Some("The engine stopped.".into()),
+            );
+        }
+        self.connecting.store(false, Ordering::Release);
     }
 }
 

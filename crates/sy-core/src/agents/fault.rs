@@ -127,7 +127,7 @@ impl AgentRuns {
                 // (5) The PTY drain and the hub's final flush.
                 wait_flag(&kit.reader_finished, timings.drain).await;
                 kit.cut.store(true, Ordering::SeqCst);
-                let log_bytes = self.remove_from_hub(id).await;
+                let log_bytes = self.remove_from_hub(id).await.log_bytes;
                 // (6) `failed` with `supervisor_error`, from its stored status.
                 let end = RunTransition::end(
                     RunStatus::Failed,
@@ -135,6 +135,7 @@ impl AgentRuns {
                         reason: EndReason::SupervisorError,
                         exit_code: None,
                         log_bytes,
+                        detail: None,
                     },
                 );
                 if let Err(err) = store.transition_run(Actor::Engine, id, end).await {

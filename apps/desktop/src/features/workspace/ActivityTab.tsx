@@ -1,144 +1,172 @@
-// A workspace's journal in order (spec 0025, AC-4): messages, commands,
-// changed files, status changes, approvals. All rendered as text.
+// Everything that happened in a workspace, the newest at the end (spec 0025,
+// AC-4; spec 0033): what you and the agent said, what it ran and changed,
+// what it asked and what you answered.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Event } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
-import { formatTime } from "../../i18n/format.ts";
+import { useEngineStore } from "../../engine/store.ts";
 import { strings } from "../../strings.ts";
-import { Button, EmptyState, Icon, Spinner } from "../../ui/index.ts";
+import { Button, EmptyState, Icon, Segmented, Spinner } from "../../ui/index.ts";
+import { errorText } from "../work/errors.ts";
+import { agentName, useWorkStore } from "../work/store.ts";
+import { Timeline } from "./TimelineList.tsx";
+import { matches, timeline, type TimelineFilter } from "./timeline.ts";
 
 const t = strings.work.activity;
+const PAGE = 300;
+/** News comes in bursts; one look covers them. */
+const SETTLE_MS = 150;
+/** This near its end (px), the list stays at its end. */
+const NEAR = 60;
 
-function payload(e: Event): Record<string, unknown> {
-  const p: unknown = e.payload;
-  return typeof p === "object" && p !== null ? (p as Record<string, unknown>) : {};
-}
-
-function Row({ e }: { e: Event }) {
-  const p = payload(e);
-  const str = (k: string) => (typeof p[k] === "string" ? p[k] : "");
-  let icon = <Icon.Info size={14} />;
-  let body: React.ReactNode = e.kind.replaceAll("_", " ");
-  switch (e.kind) {
-    case "message": {
-      const role = str("role");
-      icon = <Icon.Comment size={14} />;
-      body = (
-        <>
-          <strong>{role === "user" ? t.you : role === "agent" ? t.agent : t.system}</strong>
-          <div style={{ whiteSpace: "pre-wrap" }}>{str("text")}</div>
-        </>
-      );
-      break;
-    }
-    case "command_run": {
-      icon = <Icon.Terminal size={14} />;
-      const argv = Array.isArray(p.argv) ? (p.argv as unknown[]).filter((a): a is string => typeof a === "string") : [];
-      body = (
-        <>
-          {t.ran} <code>{argv.join(" ")}</code>
-        </>
-      );
-      break;
-    }
-    case "file_changed":
-      icon = <Icon.Diff size={14} />;
-      body = (
-        <>
-          {t.changed} <code>{str("path")}</code>
-        </>
-      );
-      break;
-    case "run_status_changed":
-      icon = <Icon.Restart size={14} />;
-      body = t.status(str("from"), str("status"));
-      break;
-    case "approval_requested":
-    case "approval_decided":
-      icon = <Icon.Inbox size={14} />;
-      body = `${t.approval}: ${e.kind === "approval_decided" ? str("status") : str("summary")}`;
-      break;
-    // Shown by name only.
-    case "project_archived":
-    case "project_created":
-    case "project_setting_changed":
-    case "run_created":
-    case "run_limit_exceeded":
-    case "run_log_trimmed":
-    case "setting_changed":
-    case "task_archived":
-    case "task_created":
-    case "workspace_created":
-    case "workspace_outcome_set":
-    case "workspace_state_changed":
-      break;
-  }
-  return (
-    <li
-      className="sy-row"
-      style={{ alignItems: "flex-start", padding: "var(--sy-space-2) 0", borderBottom: "1px solid var(--sy-border)" }}
-    >
-      <span className="sy-faint sy-tabular" style={{ width: 64, flex: "none" }}>
-        {formatTime(e.at)}
-      </span>
-      <span className="sy-faint" style={{ flex: "none", marginTop: 2 }}>
-        {icon}
-      </span>
-      <div style={{ flex: 1, minWidth: 0 }}>{body}</div>
-    </li>
-  );
-}
+const FILTERS: TimelineFilter[] = ["all", "talk", "commands", "files", "requests"];
 
 export function ActivityTab({ workspaceId }: { workspaceId: string }) {
+  const agentId = useWorkStore((s) => s.workspaces[workspaceId]?.agent_id ?? "");
+  const name = useWorkStore((s) => agentName(s.agents, agentId));
+  const connections = useEngineStore((s) => s.connections);
   const [events, setEvents] = useState<Event[] | null>(null);
-  const [cursor, setCursor] = useState(0);
-  const [more, setMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [earlier, setEarlier] = useState(false);
+  const [filter, setFilter] = useState<TimelineFilter>("all");
+  const [atEnd, setAtEnd] = useState(true);
+  const list = useRef<HTMLDivElement>(null);
+  /** The list's height before older items went in above what you read. */
+  const keep = useRef<number | null>(null);
+  const last = events?.at(-1)?.id ?? 0;
 
-  const load = useCallback(
-    (from: number, append: boolean) => {
+  const newest = useCallback(
+    () =>
       engine
-        .call("event.since", { cursor: from, workspace_id: workspaceId, limit: 500 })
-        .then((r) => {
-          setEvents((prev) => (append && prev ? [...prev, ...r.events] : r.events));
-          setCursor(r.next_cursor);
-          setMore(r.has_more);
+        .call("event.since", {
+          cursor: 0,
+          before: Number.MAX_SAFE_INTEGER,
+          workspace_id: workspaceId,
+          limit: PAGE,
         })
-        .catch(() => {
-          setEvents([]);
-        });
-    },
+        .then((r) => {
+          setEvents(r.events);
+          setEarlier(r.has_more);
+          setError(null);
+        }),
     [workspaceId],
   );
   useEffect(() => {
-    load(0, false);
-  }, [load]);
-  useEffect(
-    () =>
-      engine.on("run.status", (s) => {
-        if (s.workspace_id === workspaceId) load(cursor, true);
-      }),
-    [workspaceId, cursor, load],
-  );
+    newest().catch((e: unknown) => {
+      setError(errorText(e));
+    });
+  }, [newest, connections]);
 
-  if (events === null) return <Spinner />;
-  if (events.length === 0) return <EmptyState title={t.empty} />;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        engine
+          .call("event.since", { cursor: last, workspace_id: workspaceId, limit: 500 })
+          .then((r) => {
+            if (r.events.length === 0) return;
+            setEvents((known) => [...(known ?? []).filter((e) => e.id < (r.events[0]?.id ?? 0)), ...r.events]);
+          })
+          .catch(() => {});
+      }, SETTLE_MS);
+    };
+    const offs = [
+      engine.on("workspace.changed", ({ workspace }) => {
+        if (workspace.id === workspaceId) look();
+      }),
+      engine.on("run.status", ({ workspace_id }) => {
+        if (workspace_id === workspaceId) look();
+      }),
+    ];
+    return () => {
+      clearTimeout(timer);
+      for (const off of offs) off();
+    };
+  }, [workspaceId, last]);
+
+  const showEarlier = async () => {
+    const first = events?.[0];
+    if (!first) return;
+    try {
+      const r = await engine.call("event.since", {
+        cursor: 0,
+        before: first.id,
+        workspace_id: workspaceId,
+        limit: PAGE,
+      });
+      keep.current = list.current ? list.current.scrollHeight - list.current.scrollTop : null;
+      setEvents((known) => [...r.events, ...(known ?? [])]);
+      setEarlier(r.has_more);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const items = useMemo(() => timeline(events ?? []).filter((i) => matches(i, filter)), [events, filter]);
+
+  // Stay at the end while you are there; keep your place when older ones arrive.
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    if (keep.current !== null) {
+      el.scrollTop = el.scrollHeight - keep.current;
+      keep.current = null;
+    } else if (atEnd) {
+      el.scrollTop = el.scrollHeight;
+    }
+    // Only when the items change: scrolling is yours.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
+
+  if (events === null) {
+    return error ? (
+      <EmptyState icon={<Icon.Alert size={28} />} title={t.failed} body={error} />
+    ) : (
+      <EmptyState icon={<Spinner />} title={strings.ui.common.loading} />
+    );
+  }
   return (
-    <div className="sy-screen-body">
-      <ul className="sy-content" style={{ listStyle: "none", padding: 0, margin: 0 }}>
-        {events.map((e) => (
-          <Row key={e.id} e={e} />
-        ))}
-      </ul>
-      {more && (
-        <Button
-          onClick={() => {
-            load(cursor, true);
-          }}
-        >
-          {t.loadMore}
-        </Button>
-      )}
+    <div className="sy-activity">
+      <div className="sy-activity-bar">
+        <Segmented
+          label={t.show}
+          selected={filter}
+          onSelect={setFilter}
+          segments={FILTERS.map((id) => ({ id, label: t.kinds[id] }))}
+        />
+      </div>
+      <div
+        ref={list}
+        className="sy-activity-scroll"
+        // Scrolls with the arrow keys, like any page.
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        role="region"
+        aria-label={t.list}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          setAtEnd(el.scrollHeight - el.scrollTop - el.clientHeight < NEAR);
+        }}
+      >
+        {earlier && (
+          <div className="sy-timeline-day">
+            <Button size="sm" onClick={() => void showEarlier()}>
+              {t.earlier}
+            </Button>
+          </div>
+        )}
+        {items.length === 0 ? (
+          <EmptyState
+            icon={<Icon.Clock size={28} />}
+            title={filter === "all" ? t.empty : t.nothingLike}
+            body={filter === "all" ? t.emptyBody : undefined}
+          />
+        ) : (
+          <Timeline items={items} agent={{ id: agentId, name }} />
+        )}
+      </div>
     </div>
   );
 }

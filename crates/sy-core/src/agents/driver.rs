@@ -13,19 +13,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use sy_adapter_api::{
-    AgentEvent, ApprovalRequest, Decision, ExitInfo, ExitOutcome, FileChange as ApiFileChange,
-    HookCall, HookReply, HookResponse, LiveStatus, MessageRole as ApiMessageRole, Report,
-    RunDecoder, SettledOutcome, Verdict,
+    AgentEvent, ApprovalDetail, ApprovalRequest, Decision, ExitInfo, ExitOutcome,
+    FileChange as ApiFileChange, HookCall, HookReply, HookResponse, LiveStatus,
+    MessageRole as ApiMessageRole, Progress, Report, RunDecoder, SettledOutcome, WaitReason,
+    one_line,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior};
 
-use super::approvals::{ApprovalNotice, RespondError, new_approval};
+use super::activity::Phase;
+use super::approvals::{Answer, ApprovalNotice, RespondError, asks_you_to, new_approval};
 use super::fault::RunKit;
 use super::limit::RateLimit;
 use super::ports::{ChildProcess, GroupSignal};
 use super::supervise::{LimitClocks, LimitHit, Limits, OutputMeter};
-use super::{AgentRuns, HookError, MAX_STOP_GRACE, RunWrites};
+use super::{
+    AgentRuns, HookError, KEY_PAUSE, MAX_END_DETAIL, MAX_STOP_GRACE, MessageError, PtyCommand,
+    RunWrites,
+};
 use crate::ids::{ApprovalId, RunId};
 use crate::model::{
     Actor, AdapterEvent, Approval, ApprovalDecision, DECIDED_IN_INBOX, DECIDED_IN_TERMINAL,
@@ -35,6 +40,9 @@ use crate::ports::StoreError;
 
 /// At most one "rate limited" warning per run in this window.
 const LIMIT_WARN_EVERY_MS: i64 = 60_000;
+
+/// A screen still for this long (ms) has nothing new to say until it changes.
+const LOOK_UNTIL_MS: i64 = 60_000;
 
 /// The message a stop answers held hooks with (AC-12).
 pub(super) const STOP_MESSAGE: &str = "run stopped";
@@ -59,9 +67,15 @@ pub(super) enum Control {
     /// `approval.respond`.
     Decide {
         approval: ApprovalId,
-        approve: bool,
-        message: Option<String>,
+        decision: Answer,
         answer: oneshot::Sender<Result<Approval, RespondError>>,
+    },
+    /// Interrupt the agent's turn, leaving it running.
+    Interrupt,
+    /// Send the agent a message.
+    Message {
+        text: String,
+        answer: oneshot::Sender<Result<(), MessageError>>,
     },
     /// `run.stop`, or engine shutdown (whose graceful step is capped).
     Stop {
@@ -94,7 +108,7 @@ impl StopCause {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Phase {
+enum StopPhase {
     /// The stop input was typed; waiting the plan's grace.
     Grace,
     /// SIGHUP was sent; waiting before SIGKILL.
@@ -104,7 +118,7 @@ enum Phase {
 }
 
 struct Stopping {
-    phase: Phase,
+    phase: StopPhase,
     deadline: Instant,
 }
 
@@ -121,6 +135,10 @@ struct Pending {
     key: String,
     /// The waiting hook, for a held one; `None` for one answered by typing.
     held: Option<Held>,
+    /// What it asks you to do, for a card.
+    asks: String,
+    /// It asks a question, not a permission.
+    question: bool,
 }
 
 pub(super) struct Driver {
@@ -136,12 +154,19 @@ pub(super) struct Driver {
     output: mpsc::Receiver<Vec<u8>>,
     reader_done: oneshot::Receiver<()>,
     cut: Arc<AtomicBool>,
-    input: Option<mpsc::UnboundedSender<Vec<u8>>>,
+    input: Option<mpsc::UnboundedSender<PtyCommand>>,
     initial_input: Option<Vec<u8>>,
     /// The status as stored (the last transition that landed).
     status: RunStatus,
     /// The decoder's last status report.
     reported: Option<LiveStatus>,
+    /// The decoder's line about that status.
+    detail: Option<String>,
+    /// How far the agent is through its own task list.
+    progress: Option<Progress>,
+    /// The screen's quiet time at the last look, so a screen that has been
+    /// still for long isn't read again and again.
+    looked: Option<i64>,
     first_output: bool,
     /// A stop seen before the exit, and why: it decides the run's end.
     stop_cause: Option<StopCause>,
@@ -179,7 +204,7 @@ impl Driver {
         output: mpsc::Receiver<Vec<u8>>,
         reader_done: oneshot::Receiver<()>,
         cut: Arc<AtomicBool>,
-        input: mpsc::UnboundedSender<Vec<u8>>,
+        input: mpsc::UnboundedSender<PtyCommand>,
         initial_input: Option<Vec<u8>>,
         limits: Limits,
         meter: Arc<OutputMeter>,
@@ -202,6 +227,9 @@ impl Driver {
             initial_input,
             status: RunStatus::Starting,
             reported: None,
+            detail: None,
+            progress: None,
+            looked: None,
             first_output: false,
             stop_cause: None,
             stopping: None,
@@ -263,9 +291,16 @@ impl Driver {
                         self.on_hook(id, &call, reply).await;
                     }
                     Some(Control::HookClosed { call }) => self.hook_closed(call).await,
-                    Some(Control::Decide { approval, approve, message, answer }) => {
-                        let result = self.respond(&approval, approve, message).await;
+                    Some(Control::Decide { approval, decision, answer }) => {
+                        let result = self.respond(&approval, decision).await;
                         let _ = answer.send(result);
+                    }
+                    Some(Control::Interrupt) => {
+                        let keys = self.decoder.interrupt();
+                        self.press(keys);
+                    }
+                    Some(Control::Message { text, answer }) => {
+                        let _ = answer.send(self.message(&text));
                     }
                     None => break None,
                 },
@@ -281,6 +316,7 @@ impl Driver {
                 _ = tick.tick() => {
                     let reports = self.decoder.on_tick(self.now_ms());
                     self.apply(reports).await;
+                    self.look().await;
                     self.check_limits().await;
                 }
             }
@@ -326,12 +362,44 @@ impl Driver {
         }
     }
 
+    /// Show the decoder what the terminal shows, while that can still mean
+    /// something new.
+    async fn look(&mut self) {
+        let Some(screen) = self.runs.hub.view(&self.run) else {
+            return;
+        };
+        // A program that still starts shows nothing, and that says nothing.
+        if screen.is_blank() {
+            return;
+        }
+        let still = self
+            .looked
+            .is_some_and(|at| at >= LOOK_UNTIL_MS && screen.quiet_ms >= at);
+        self.looked = Some(screen.quiet_ms);
+        if !still {
+            let reports = self.decoder.on_screen(&screen, self.now_ms());
+            self.apply(reports).await;
+        }
+    }
+
     async fn apply(&mut self, reports: Vec<Report>) {
         let mut status_changed = false;
         for report in reports {
             match report {
                 Report::Status(status) => {
+                    if self.reported != Some(status) {
+                        self.detail = None;
+                    }
                     self.reported = Some(status);
+                    status_changed = true;
+                }
+                Report::Detail(text) => {
+                    let text = text.trim();
+                    self.detail = (!text.is_empty()).then(|| text.to_owned());
+                    status_changed = true;
+                }
+                Report::Progress(progress) => {
+                    self.progress = (progress.total > 0).then_some(progress);
                     status_changed = true;
                 }
                 // Journaled as the agent's; never a status change (AC-8).
@@ -356,6 +424,11 @@ impl Driver {
                     }
                 }
                 Report::Usage(usage) => self.runs.report_usage(&self.run, usage),
+                Report::Send(text) => {
+                    if let Err(err) = self.message(&text) {
+                        tracing::warn!(err = %sy_log::chain(&err), "could not type the run's message");
+                    }
+                }
                 Report::ApprovalRequested(request) => self.request(request, None).await,
                 Report::ApprovalSettled { key, outcome } => self.settle(&key, outcome).await,
             }
@@ -387,6 +460,8 @@ impl Driver {
             return;
         }
         let key = request.key.clone();
+        let question = matches!(request.detail, ApprovalDetail::Question { .. });
+        let asks = asks_you_to(&request);
         let new = new_approval(&self.run, request);
         match self
             .store
@@ -399,7 +474,13 @@ impl Driver {
                     event_id: committed.events.first().map(|e| e.id),
                     approval: committed.value,
                 });
-                self.pending.push(Pending { id, key, held });
+                self.pending.push(Pending {
+                    id,
+                    key,
+                    held,
+                    asks,
+                    question,
+                });
                 self.update_status().await;
             }
             Err(err) => {
@@ -448,8 +529,8 @@ impl Driver {
                 let _ = held.reply.send(Err(HookError::Fallback(why.to_owned())));
             }
             (None, Ok(decision)) => {
-                let bytes = self.decoder.input_reply(&entry.key, decision);
-                self.send_input(bytes);
+                let keys = self.decoder.input_reply(&entry.key, decision);
+                self.press(keys);
             }
             (None, Err(_)) => {}
         }
@@ -459,23 +540,27 @@ impl Driver {
     async fn respond(
         &mut self,
         approval: &ApprovalId,
-        approve: bool,
-        message: Option<String>,
+        answer: Answer,
     ) -> Result<Approval, RespondError> {
         let Some(index) = self.pending.iter().position(|p| &p.id == approval) else {
             return Err(RespondError::NotPending);
         };
-        let decision = ApprovalDecision::by_user(approve, DECIDED_IN_INBOX, message.clone());
+        let decision =
+            ApprovalDecision::by_user(answer.approve, DECIDED_IN_INBOX, answer.message.clone())
+                .with_always(answer.always)
+                .with_answers(answer.answers.clone());
         let (entry, result) = self.decide(index, Actor::User, decision).await;
         let answer = match result {
             Ok(approval) => {
-                let decision = Decision {
-                    verdict: if approve {
-                        Verdict::Approve
-                    } else {
-                        Verdict::Deny
-                    },
-                    message,
+                let decision = if answer.approve {
+                    Decision {
+                        always: answer.always,
+                        answers: answer.answers,
+                        message: answer.message,
+                        ..Decision::approve()
+                    }
+                } else {
+                    Decision::deny(answer.message)
                 };
                 self.deliver(entry, Ok(&decision));
                 Ok(approval)
@@ -504,21 +589,15 @@ impl Driver {
         let decision = match outcome {
             SettledOutcome::Approved => ApprovalDecision::by_user(true, DECIDED_IN_TERMINAL, None),
             SettledOutcome::Denied => ApprovalDecision::by_user(false, DECIDED_IN_TERMINAL, None),
-            SettledOutcome::Unknown => ApprovalDecision::cancelled(None),
+            SettledOutcome::Unknown => ApprovalDecision::elsewhere(),
         };
         let (mut entry, _) = self.decide(index, Actor::User, decision).await;
         if let Some(held) = entry.held.take() {
-            let verdict = match outcome {
-                SettledOutcome::Approved => Verdict::Approve,
-                SettledOutcome::Denied | SettledOutcome::Unknown => Verdict::Deny,
+            let decision = match outcome {
+                SettledOutcome::Approved => Decision::approve(),
+                SettledOutcome::Denied | SettledOutcome::Unknown => Decision::deny(None),
             };
-            let reply = self.decoder.hold_reply(
-                &entry.key,
-                &Decision {
-                    verdict,
-                    message: None,
-                },
-            );
+            let reply = self.decoder.hold_reply(&entry.key, &decision);
             let _ = held.reply.send(Ok(reply));
         }
         self.update_status().await;
@@ -546,10 +625,7 @@ impl Driver {
         while let Some(index) = self.pending.iter().position(|p| p.held.is_some()) {
             let decision = ApprovalDecision::cancelled(message.map(str::to_owned));
             let (entry, _) = self.decide(index, actor, decision).await;
-            let deny = Decision {
-                verdict: Verdict::Deny,
-                message: message.map(str::to_owned),
-            };
+            let deny = Decision::deny(message.map(str::to_owned));
             self.deliver(entry, Ok(&deny));
         }
     }
@@ -566,14 +642,65 @@ impl Driver {
         if !self.first_output && self.reported.is_none() && self.status == RunStatus::Starting {
             return None;
         }
-        Some(if self.reported == Some(LiveStatus::WaitingInput) {
-            RunStatus::WaitingInput
-        } else {
-            RunStatus::Running
+        Some(match self.reported {
+            Some(LiveStatus::Waiting(_)) => RunStatus::WaitingInput,
+            Some(LiveStatus::Running) | None => RunStatus::Running,
         })
     }
 
+    /// What the run is doing, for everyone who watches (spec 0032, AC-1). A
+    /// pending request wins over what the agent said last, a permission over
+    /// a question.
+    fn publish(&self) {
+        // Whatever it says while it is being stopped is no news for anyone.
+        if self.stopping.is_some() {
+            let now = self.now_ms();
+            self.runs.set_activity(&self.run, |a| {
+                if a.phase != Phase::Working {
+                    a.since = now;
+                }
+                a.phase = Phase::Working;
+                a.detail = Some("Stopping".to_owned());
+                a.pending = 0;
+            });
+            return;
+        }
+        let asks = self
+            .pending
+            .iter()
+            .find(|p| !p.question)
+            .or(self.pending.first());
+        let phase = match (asks, self.reported) {
+            (Some(p), _) if p.question => Phase::Question,
+            (Some(_), _) => Phase::Approval,
+            (None, Some(status)) => Phase::of(status),
+            (None, None) if self.first_output => Phase::Working,
+            (None, None) => Phase::Starting,
+        };
+        let detail = asks.map(|p| p.asks.clone()).or(self.detail.clone());
+        let pending = u32::try_from(self.pending.len()).unwrap_or(u32::MAX);
+        let now = self.now_ms();
+        self.runs.set_activity(&self.run, |a| {
+            if a.phase != phase {
+                a.since = now;
+            }
+            a.phase = phase;
+            a.detail = detail;
+            a.pending = pending;
+            a.progress.clone_from(&self.progress);
+        });
+    }
+
+    /// Record the status, then tell everyone what the run is doing: in that
+    /// order, so whoever reacts to the news reads the matching row.
     async fn update_status(&mut self) {
+        self.record_status().await;
+        if !self.ending {
+            self.publish();
+        }
+    }
+
+    async fn record_status(&mut self) {
         let Some(want) = self.wanted_status() else {
             return;
         };
@@ -616,8 +743,40 @@ impl Driver {
             return;
         }
         if let Some(input) = &self.input {
-            let _ = input.send(bytes);
+            let _ = input.send(PtyCommand::Write(bytes));
         }
+    }
+
+    /// Press keys one after the other. Pressed at once, a terminal program
+    /// reads some of them as one key, or as part of a paste.
+    fn press(&self, keys: Vec<Vec<u8>>) {
+        for (i, key) in keys.into_iter().enumerate() {
+            if i > 0
+                && let Some(input) = &self.input
+            {
+                let _ = input.send(PtyCommand::Pause(KEY_PAUSE));
+            }
+            self.send_input(key);
+        }
+    }
+
+    /// Type a message for the agent, unless that would answer something it
+    /// asks, or get lost because it still starts.
+    fn message(&mut self, text: &str) -> Result<(), MessageError> {
+        let asks = !self.pending.is_empty()
+            || self.reported == Some(LiveStatus::Waiting(WaitReason::Question));
+        if asks {
+            return Err(MessageError::Asking);
+        }
+        let screen = self
+            .runs
+            .hub
+            .view(&self.run)
+            .filter(|_| (self.first_output || self.reported.is_some()) && !self.ending)
+            .ok_or(MessageError::NotReady)?;
+        let keys = self.decoder.message(text, &screen);
+        self.press(keys);
+        Ok(())
     }
 
     // ---- stop and end ----
@@ -670,7 +829,7 @@ impl Driver {
         let cap = self.runs.timings.shutdown_grace;
         if let Some(stopping) = &mut self.stopping {
             // Already stopping. Shutdown only shortens a long grace.
-            if shutdown && stopping.phase == Phase::Grace {
+            if shutdown && stopping.phase == StopPhase::Grace {
                 stopping.deadline = stopping.deadline.min(Instant::now() + cap);
             }
             return;
@@ -681,7 +840,7 @@ impl Driver {
             StopCause::User | StopCause::Shutdown => STOP_MESSAGE.to_owned(),
         };
         self.deny_held(cause.actor(), Some(&message)).await;
-        self.update_status().await;
+        self.record_status().await;
         let plan = self.decoder.stop();
         let mut grace = std::time::Duration::from_millis(plan.grace_ms.into()).min(MAX_STOP_GRACE);
         if shutdown {
@@ -690,9 +849,10 @@ impl Driver {
         tracing::info!(grace_ms = grace.as_millis(), shutdown, "stopping");
         self.send_input(plan.input);
         self.stopping = Some(Stopping {
-            phase: Phase::Grace,
+            phase: StopPhase::Grace,
             deadline: Instant::now() + grace,
         });
+        self.publish();
     }
 
     /// The stop timer fired. Returns true to give up waiting for the exit.
@@ -702,19 +862,19 @@ impl Driver {
             return false;
         };
         match stopping.phase {
-            Phase::Grace => {
+            StopPhase::Grace => {
                 self.process.signal_group(GroupSignal::Hangup);
-                stopping.phase = Phase::Hangup;
+                stopping.phase = StopPhase::Hangup;
                 stopping.deadline = Instant::now() + timings.hangup_wait;
                 false
             }
-            Phase::Hangup => {
+            StopPhase::Hangup => {
                 self.process.signal_group(GroupSignal::Kill);
-                stopping.phase = Phase::Kill;
+                stopping.phase = StopPhase::Kill;
                 stopping.deadline = Instant::now() + timings.kill_wait;
                 false
             }
-            Phase::Kill => {
+            StopPhase::Kill => {
                 tracing::warn!("the agent did not exit after SIGKILL; ending the run anyway");
                 true
             }
@@ -729,11 +889,7 @@ impl Driver {
         // (3) Every held hook gets a deny.
         for entry in &mut self.pending {
             if let Some(held) = entry.held.take() {
-                let deny = Decision {
-                    verdict: Verdict::Deny,
-                    message: None,
-                };
-                let reply = self.decoder.hold_reply(&entry.key, &deny);
+                let reply = self.decoder.hold_reply(&entry.key, &Decision::deny(None));
                 let _ = held.reply.send(Ok(reply));
             }
         }
@@ -778,7 +934,13 @@ impl Driver {
                 Control::Decide { answer, .. } => {
                     let _ = answer.send(Err(RespondError::NotPending));
                 }
-                Control::HookClosed { .. } | Control::Exit(_) | Control::SupervisorFault => {}
+                Control::Message { answer, .. } => {
+                    let _ = answer.send(Err(MessageError::NotLive));
+                }
+                Control::HookClosed { .. }
+                | Control::Exit(_)
+                | Control::Interrupt
+                | Control::SupervisorFault => {}
             }
         }
         while let Ok(chunk) = self.output.try_recv() {
@@ -793,7 +955,12 @@ impl Driver {
         });
         let outcome = self.decoder.on_exit(&exit);
         self.input = None;
-        let log_bytes = self.runs.remove_from_hub(&self.run).await;
+        let seen = self.runs.remove_from_hub(&self.run).await;
+        if let Some(frame) = seen.frame
+            && let Err(err) = self.store.save_run_frame(&self.run, frame).await
+        {
+            tracing::warn!(err = %sy_log::chain(&err), "could not keep the run's last screen");
+        }
 
         // (6) The terminal transition, whose commit sends `run.status`.
         let (status, reason, actor) = match self.stop_cause {
@@ -817,12 +984,23 @@ impl Driver {
             status = status.as_str(),
             "run ended"
         );
+        // An error it stopped on says more than the last line of its screen.
+        let said = match self.reported {
+            Some(LiveStatus::Waiting(WaitReason::Error)) => self.detail.take(),
+            _ => None,
+        };
+        let detail = match self.stop_cause {
+            Some(StopCause::Limit(hit)) => Some(hit.why()),
+            _ if status == RunStatus::Failed => said.or(seen.last_line),
+            _ => None,
+        };
         let end = RunTransition::end(
             status,
             RunEnd {
                 reason,
                 exit_code: exit.code,
-                log_bytes,
+                log_bytes: seen.log_bytes,
+                detail: detail.map(|d| one_line(&d, MAX_END_DETAIL)),
             },
         );
         if let Err(err) = self.store.transition_run(actor, &self.run, end).await {

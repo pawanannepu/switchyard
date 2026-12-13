@@ -12,6 +12,7 @@ publish.workspace = true
 sy-core.workspace = true
 sy-adapter-api.workspace = true
 async-trait.workspace = true
+avt.workspace = true
 getrandom.workspace = true
 keyring.workspace = true
 uuid.workspace = true

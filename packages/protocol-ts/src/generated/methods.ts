@@ -3,15 +3,15 @@
 import type * as T from "./types.ts";
 
 /** The protocol version this build speaks. Majors must match; minors only add things. */
-export const PROTOCOL = {"major":1,"minor":3} as const;
+export const PROTOCOL = {"major":1,"minor":5} as const;
 
 /** Size limits the engine enforces, in bytes. */
 export const LIMITS = {
   "client_queue_bytes": 8388608,
+  "max_engine_line_bytes": 33554432,
   "max_input_bytes": 65536,
   "max_line_bytes": 1048576,
-  "max_log_read_bytes": 262144,
-  "max_replay_bytes": 2097152
+  "max_log_read_bytes": 262144
 } as const;
 
 /** Every JSON-RPC error code the protocol uses, by name. */
@@ -36,6 +36,7 @@ export const ErrorCode = {
   "InvalidParams": -32602,
   "InvalidRequest": -32600,
   "MergeConflict": -32033,
+  "MessageTooLarge": -32012,
   "MethodNotFound": -32601,
   "NotAGitRepo": -32021,
   "NotAllowedForClient": -32002,
@@ -66,16 +67,20 @@ export interface Requests {
   "engine.drain": { params: T.Empty; result: T.Empty };
   "engine.shutdown": { params: T.Empty; result: T.Empty };
   "run.attach": { params: T.RunAttachParams; result: T.RunAttachResult };
+  "run.detach": { params: T.RunDetachParams; result: T.Empty };
   "run.input": { params: T.RunInputParams; result: T.Empty };
   "run.resize": { params: T.RunResizeParams; result: T.Empty };
+  "run.screen": { params: T.RunScreenParams; result: T.RunScreenResult };
   "run.log_read": { params: T.RunLogReadParams; result: T.RunLogReadResult };
   "run.stop": { params: T.RunStopParams; result: T.Empty };
   "event.since": { params: T.EventSinceParams; result: T.EventSinceResult };
   "storage.recover": { params: T.StorageRecoverParams; result: T.StorageRecoverResult };
   "agent.list": { params: T.Empty; result: T.AgentListResult };
   "agent.detect": { params: T.AgentDetectParams; result: T.AgentListResult };
+  "agent.models": { params: T.AgentModelsParams; result: T.AgentModelsResult };
   "env.refresh": { params: T.Empty; result: T.EnvRefreshResult };
   "approval.list": { params: T.ApprovalListParams; result: T.ApprovalListResult };
+  "approval.history": { params: T.ApprovalHistoryParams; result: T.ApprovalHistoryResult };
   "approval.respond": { params: T.ApprovalRespondParams; result: T.ApprovalRespondResult };
   "signal.hook": { params: T.SignalHookParams; result: T.SignalHookResult };
   "dev.agent_run": { params: T.AgentRunParams; result: T.AgentRunResult };
@@ -96,6 +101,7 @@ export interface Requests {
   "workspace.merge": { params: T.WorkspaceMergeParams; result: T.WorkspaceMergeResult };
   "workspace.discard": { params: T.WorkspaceDiscardParams; result: T.WorkspaceResult };
   "workspace.follow_up": { params: T.WorkspaceFollowUpParams; result: T.WorkspaceFollowUpResult };
+  "workspace.interrupt": { params: T.WorkspaceRef; result: T.WorkspaceResult };
   "workspace.mark_seen": { params: T.WorkspaceRef; result: T.WorkspaceResult };
   "project.settings": { params: T.ProjectRef; result: T.ProjectSettingsResult };
   "project.setting_set": { params: T.ProjectSettingSetParams; result: T.ProjectSettingsResult };
@@ -154,6 +160,7 @@ export interface Requests {
 
 /** Every notification: its params type. */
 export interface Notifications {
+  "run.resized": T.RunResized;
   "run.output": T.RunOutput;
   "run.status": T.RunStatusChanged;
   "storage.status": T.StorageInfo;
@@ -166,6 +173,7 @@ export interface Notifications {
   "workspace.changed": T.WorkspaceResult;
   "workspace.attention": T.WorkspaceAttention;
   "host.navigate": T.HostNavigate;
+  "host.command": T.HostCommand;
   "pr.changed": T.PrChanged;
 }
 

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use sy_adapter_api::PtySize;
 use sy_core::agents::detect::Detector;
 use sy_core::agents::ports::LoginEnv;
 use sy_core::agents::{AgentRuns, ApprovalNotice};
@@ -18,10 +19,12 @@ use sy_core::retention;
 use sy_core::runs::{Delivery, RunHub, RunId, RunSink};
 use sy_core::write_queue::{self, StorageNotice, WriteHealth};
 use sy_protocol::{
-    ApprovalNotification, RunOutput, RunResyncNeeded, RunStatusChanged, methods, notification_line,
+    ApprovalNotification, RunOutput, RunResized, RunResyncNeeded, RunStatusChanged, methods,
+    notification_line,
 };
 use tokio::sync::{Notify, mpsc};
 
+use crate::changes::Changes;
 use crate::lifecycle::Lifecycle;
 use crate::outbox::Outbox;
 use crate::storage::Storage;
@@ -71,6 +74,8 @@ pub struct Engine {
     pub env: Arc<crate::envvars::StoreEnv>,
     /// `gh` and headless agent runs (spec 0024).
     pub forge: Arc<sy_infra::forge::Forge>,
+    /// How much each open workspace changed (spec 0032).
+    pub changes: Arc<Changes>,
     /// Wakes the log cap task (AC-10); permits coalesce, so a burst is one check.
     log_cap: Arc<Notify>,
     connections: Mutex<HashMap<u64, Connection>>,
@@ -121,6 +126,7 @@ impl Engine {
             launch,
             env,
             forge,
+            changes: Arc::new(Changes::default()),
             log_cap: Arc::new(Notify::new()),
             connections: Mutex::new(HashMap::new()),
             next_connection: AtomicU64::new(1),
@@ -200,6 +206,7 @@ pub fn run_status_line(kind: &EventKind, event_id: Option<i64>) -> Option<String
         end_reason,
         exit_code,
         at,
+        ..
     } = kind
     else {
         return None;
@@ -322,7 +329,6 @@ pub fn spawn_broadcaster(
                 Some(notice) = approvals.recv() => {
                     let Some(engine) = engine.upgrade() else { break };
                     engine.broadcast(&approval_line(&notice));
-                    crate::api::attention::observe_approval(&engine, &notice);
                 }
                 else => break,
             }
@@ -505,5 +511,16 @@ impl RunSink for ClientSinkHandle {
             self.0.request_resync(run);
             Delivery::Dropped
         }
+    }
+
+    fn resized(&self, run: &RunId, size: PtySize) {
+        self.0.outbox.push(notification_line(
+            methods::RUN_RESIZED,
+            &RunResized {
+                run_id: wire::run_id(run),
+                cols: size.cols,
+                rows: size.rows,
+            },
+        ));
     }
 }

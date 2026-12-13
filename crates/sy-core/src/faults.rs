@@ -283,6 +283,17 @@ impl Store for FaultyStore {
         self.check()?;
         self.inner.set_run_process(run, process).await
     }
+    async fn save_run_frame(
+        &self,
+        run: &RunId,
+        frame: crate::terminal::Frame,
+    ) -> Result<(), StoreError> {
+        self.check()?;
+        self.inner.save_run_frame(run, frame).await
+    }
+    async fn run_frame(&self, run: &RunId) -> Result<Option<crate::terminal::Frame>, StoreError> {
+        self.inner.run_frame(run).await
+    }
     async fn track_processes(
         &self,
         run: &RunId,

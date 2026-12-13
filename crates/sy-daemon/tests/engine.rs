@@ -49,8 +49,11 @@ fn build_helpers() {
 fn spawn_in(dir: &Path, env: &[(&str, &str)]) -> Child {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_switchyardd"));
     // Devtools engines skip your login shell unless a test says otherwise
-    // (`SWITCHYARD_LOGIN_ENV=shell`); release engines ignore this.
+    // (`SWITCHYARD_LOGIN_ENV=shell`); release engines ignore this. The system
+    // `PATH` alone keeps each engine from asking every agent you installed
+    // for its version, a hundred times at once.
     cmd.env("SWITCHYARD_LOGIN_ENV", "inherit")
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("SWITCHYARD_DATA_DIR", dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -81,11 +84,18 @@ impl Engine {
         engine
     }
 
+    /// Wait until the engine answers. Its socket takes connections a moment
+    /// before that, while it still recovers what the last engine left.
     async fn wait_for_socket(&self) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
-            if UnixStream::connect(&self.paths.socket).await.is_ok() {
-                return;
+            if let Ok(stream) = UnixStream::connect(&self.paths.socket).await {
+                let (read, writer) = stream.into_split();
+                let mut raw = Raw::over(read, writer);
+                raw.send(methods::ENGINE_INFO, json!({})).await;
+                if raw.next().await.is_some() {
+                    return;
+                }
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -140,6 +150,13 @@ struct Raw {
 impl Raw {
     async fn connect(socket: &Path) -> Self {
         let (read, writer) = UnixStream::connect(socket).await.unwrap().into_split();
+        Self::over(read, writer)
+    }
+
+    fn over(
+        read: tokio::net::unix::OwnedReadHalf,
+        writer: tokio::net::unix::OwnedWriteHalf,
+    ) -> Self {
         Self {
             reader: BufReader::new(read),
             writer,
@@ -1012,6 +1029,81 @@ mod devtools {
         }
     }
 
+    /// The app's one connection carries every agent, so an answer far over
+    /// what the engine itself reads in one line must never close it (spec
+    /// 0001, AC-11). A diff is the largest answer there is.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_of_several_mib_should_keep_the_connection() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let id = ended_task(&mut raw, repo.path()).await;
+        let worktree = worktree_of(&mut raw, &id).await;
+        for n in 0..4 {
+            let line = "0123456789abcdef0123456789abcdef\n";
+            std::fs::write(worktree.join(format!("big{n}.txt")), line.repeat(15_000)).unwrap();
+        }
+        let conn = engine.client().await;
+        let diff: Value = conn
+            .call(methods::WORKSPACE_DIFF, &json!({ "workspace_id": id }))
+            .await
+            .expect("diff");
+        assert!(diff.to_string().len() > sy_protocol::MAX_LINE_BYTES);
+        assert!(!conn.is_closed());
+        let info: EngineInfo = conn.call(methods::ENGINE_INFO, &json!({})).await.unwrap();
+        assert_eq!(info.running_agents, 0);
+    }
+
+    /// Opening a terminal costs its screen and scrollback, however much the
+    /// agent printed (spec 0032, AC-8).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn attaching_to_a_run_that_printed_megabytes_should_draw_only_its_terminal() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let run = agent_runs(&mut raw, 1, 4 * 1024 * 1024, false)
+            .await
+            .remove(0);
+        let conn = engine.client().await;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let attach = loop {
+            let attach: RunAttachResult = conn
+                .call(methods::RUN_ATTACH, &json!({ "run_id": run }))
+                .await
+                .expect("attach");
+            if attach.end_offset > 3 * 1024 * 1024 {
+                break attach;
+            }
+            assert!(Instant::now() < deadline, "the run never printed 3 MiB");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        let drawn = unb64(&json!(attach.replay_b64));
+        assert!(
+            drawn.len() > 10_000 && drawn.len() < 1024 * 1024,
+            "{} bytes",
+            drawn.len()
+        );
+        assert_eq!((attach.cols, attach.rows), (Some(120), Some(40)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_request_over_the_line_limit_should_fail_alone() {
+        let engine = Engine::start().await;
+        let conn = engine.client().await;
+        let huge = "x".repeat(sy_protocol::MAX_LINE_BYTES);
+        let err = conn
+            .call::<_, Value>(
+                methods::RUN_INPUT,
+                &json!({ "run_id": "r", "data_b64": huge }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(rpc_code(&err), ErrorCode::MessageTooLarge.code());
+        let info: Result<EngineInfo, _> = conn.call(methods::ENGINE_INFO, &json!({})).await;
+        assert!(info.is_ok(), "the connection should have survived");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn echo_run_should_write_input_back_as_output() {
         let engine = Engine::start().await;
@@ -1131,16 +1223,23 @@ mod devtools {
         );
     }
 
-    /// What one client saw of each run: reassembled bytes from attach replay
-    /// plus live chunks, and the highest `offset + length` it received.
+    /// What one client saw of each run: the live bytes since it attached, and
+    /// the highest `offset + length` it received. What came before `from` is
+    /// in the attach reply as a drawing, not as the bytes themselves.
     #[derive(Default, Debug)]
     struct Seen {
+        from: u64,
         bytes: Vec<u8>,
         cursor: u64,
         highest: u64,
     }
 
     impl Seen {
+        /// `log`'s bytes from where this client started.
+        fn part_of<'a>(&self, log: &'a [u8]) -> &'a [u8] {
+            &log[usize::try_from(self.from).unwrap()..]
+        }
+
         fn take(&mut self, offset: u64, data: &[u8]) {
             assert!(
                 offset <= self.cursor,
@@ -1176,7 +1275,8 @@ mod devtools {
                     let attach: RunAttachResult =
                         serde_json::from_value(msg["result"].clone()).unwrap();
                     let entry = seen.entry(run.clone()).or_default();
-                    entry.bytes = unb64(&json!(attach.replay_b64));
+                    entry.bytes = Vec::new();
+                    entry.from = attach.end_offset;
                     entry.cursor = attach.end_offset;
                     entry.highest = entry.highest.max(attach.end_offset);
                     break;
@@ -1323,12 +1423,16 @@ mod devtools {
             }
         }
 
-        // The watcher: every status, in event_id order, and nothing else.
+        // The watcher: every status, in event_id order, and nothing else
+        // but what the board shows of each workspace.
         let mut statuses = Vec::new();
         while statuses.len() < runs.len() * 3 {
             let Some(msg) = watcher.next().await else {
                 panic!("watcher got too few run.status: {statuses:#?}");
             };
+            if msg["method"] == json!(methods::WORKSPACE_CHANGED) {
+                continue;
+            }
             assert_eq!(
                 msg["method"],
                 json!(methods::RUN_STATUS),
@@ -1348,7 +1452,9 @@ mod devtools {
         while let Ok(Some(msg)) =
             tokio::time::timeout(Duration::from_millis(300), watcher.next()).await
         {
-            statuses.push(msg["params"].clone());
+            if msg["method"] != json!(methods::WORKSPACE_CHANGED) {
+                statuses.push(msg["params"].clone());
+            }
         }
         assert_eq!(statuses.len(), runs.len() * 3, "{statuses:#?}");
 
@@ -1386,7 +1492,7 @@ mod devtools {
                 "{run}"
             );
             assert!(
-                file == saw.bytes,
+                saw.part_of(&file) == saw.bytes,
                 "{run}: the log differs from what the client saw"
             );
         }
@@ -1615,7 +1721,7 @@ mod devtools {
                 saw.highest
             );
             assert!(
-                file.starts_with(&saw.bytes),
+                saw.part_of(&file).starts_with(&saw.bytes),
                 "{run}: the log differs from what the client saw"
             );
             let status: String = db
@@ -1643,7 +1749,7 @@ mod devtools {
             let saw = &seen[run];
             let read = read_all(&mut again, run, 65_536).await;
             assert!(
-                read.len() as u64 >= saw.highest && read.starts_with(&saw.bytes),
+                read.len() as u64 >= saw.highest && saw.part_of(&read).starts_with(&saw.bytes),
                 "{run}: run.log_read differs from what the client saw"
             );
             let (status, end_reason, ended_at, log_bytes): (String, String, i64, i64) = db
@@ -1732,6 +1838,18 @@ mod devtools {
         .unwrap();
     }
 
+    /// A trimmed log's file goes right after its row says so.
+    async fn until_log_gone(engine: &Engine, run: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !log_file(engine, run).is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "{run}: the log was never deleted"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn log_cap_should_trim_archived_logs_when_a_run_ends_and_at_startup() {
         let mut engine = Engine::start().await;
@@ -1755,7 +1873,7 @@ mod devtools {
         let second = agent_runs(&mut raw, 1, 0, false).await.remove(0);
         stop_runs(&mut raw, std::slice::from_ref(&second)).await;
         assert_eq!(wait_log_state(&engine, &first, "trimmed").await, "trimmed");
-        assert!(log_file(&engine, &first).is_empty());
+        until_log_gone(&engine, &first).await;
         assert_eq!(wait_log_state(&engine, &second, "present").await, "present");
         assert!(!log_file(&engine, &second).is_empty());
         let trims = all_events(&mut raw, json!({ "run_id": first })).await;
@@ -1773,7 +1891,7 @@ mod devtools {
         engine.child = spawn_in(&engine.paths.data_dir, &[]);
         engine.wait_for_socket().await;
         assert_eq!(wait_log_state(&engine, &second, "trimmed").await, "trimmed");
-        assert!(log_file(&engine, &second).is_empty());
+        until_log_gone(&engine, &second).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1928,10 +2046,12 @@ mod devtools {
             )
         );
         assert!(
-            !file.is_empty() && file.len() < seen.bytes.len() && seen.bytes.starts_with(&file),
+            !file.is_empty()
+                && (file.len() as u64) < seen.cursor
+                && seen.bytes.starts_with(seen.part_of(&file)),
             "the log should be the good prefix: {} of {} bytes",
             file.len(),
-            seen.bytes.len()
+            seen.cursor
         );
     }
 
@@ -2184,6 +2304,15 @@ mod devtools {
                 "{log:?}"
             );
         }
+        // The card says it too, not only the terminal.
+        let listed = raw.call("workspace.list", json!({})).await;
+        for ws in listed["result"]["workspaces"].as_array().unwrap() {
+            let detail = ws["detail"].as_str().unwrap_or_default();
+            assert!(
+                detail.starts_with("Could not start: invalid agent options"),
+                "{ws}"
+            );
+        }
         assert_eq!(launch_dirs(&engine), 0);
     }
 
@@ -2209,15 +2338,12 @@ mod devtools {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn unknown_or_detection_only_agents_should_be_refused_before_any_row() {
+    async fn an_unknown_agent_or_too_many_runs_should_be_refused_before_any_row() {
         let engine = Engine::start().await;
         let mut raw = engine.raw().await;
         raw.hello(PROTOCOL.major).await;
         let unknown = raw
             .call(methods::DEV_AGENT_RUN, json!({ "agent_id": "nobody" }))
-            .await;
-        let claude = raw
-            .call(methods::DEV_AGENT_RUN, json!({ "agent_id": "claude" }))
             .await;
         let too_many = raw
             .call(
@@ -2233,15 +2359,9 @@ mod devtools {
             )
             .unwrap();
         assert_eq!(
-            (
-                &unknown["error"]["code"],
-                &claude["error"]["code"],
-                &too_many["error"]["code"],
-                rows
-            ),
+            (&unknown["error"]["code"], &too_many["error"]["code"], rows),
             (
                 &json!(ErrorCode::AgentNotFound.code()),
-                &json!(ErrorCode::AgentLaunchUnsupported.code()),
                 &json!(ErrorCode::InvalidParams.code()),
                 (0, 0)
             )
@@ -2415,6 +2535,8 @@ mod devtools {
             1,
             json!([
                 { "print": "hi\r\n" },
+                // Its call can overtake its output, and then it waits before it runs.
+                { "status": "running" },
                 { "status": "waiting_input" },
                 { "session": "s-1" },
                 { "event": { "message": { "role": "agent", "text": "hello" } } },
@@ -2731,7 +2853,8 @@ mod devtools {
         }
     }
 
-    /// Attach and read the run's output until it holds `needle`.
+    /// Attach and read the run's output until it holds `needle`. What came
+    /// before attaching is a drawing, which leaves out blanks at a line's end.
     async fn until_output(raw: &mut Raw, run: &str, needle: &str) {
         let reply = raw
             .call(methods::RUN_ATTACH, json!({ "run_id": run }))
@@ -2889,7 +3012,7 @@ mod devtools {
             .unwrap();
         assert!(killed.success());
         let (expired, _) = until_note(&mut raw, methods::APPROVAL_DECIDED, Some(&run)).await;
-        until_output(&mut raw, &run, "Allow deploy? [y/n] ").await;
+        until_output(&mut raw, &run, "Allow deploy? [y/n]").await;
         let late = respond(&mut raw, &id, "approve", None).await;
         raw.call(
             methods::RUN_INPUT,
@@ -2925,7 +3048,7 @@ mod devtools {
         let run = fake_runs(&mut raw, 1, json!([ask(&huge)])).await.run_ids[0]
             .0
             .clone();
-        until_output(&mut raw, &run, "? [y/n] ").await;
+        until_output(&mut raw, &run, "? [y/n]").await;
         raw.call(
             methods::RUN_INPUT,
             json!({ "run_id": run, "data_b64": b64(b"n\r") }),
@@ -3187,6 +3310,85 @@ mod devtools {
             .unwrap_or_else(|| panic!("no {id} in {agents}"))
     }
 
+    // covers: spec 0014 AC-5 (asked live, with the project's variables; a slow agent holds nothing up)
+    #[tokio::test(flavor = "multi_thread")]
+    async fn models_should_be_asked_of_the_agent_live_without_holding_up_the_connection() {
+        let stubs = tempfile::tempdir().unwrap();
+        // Prints its models only once `go` exists, so the test decides how slow it is.
+        stub(
+            stubs.path(),
+            "opencode",
+            &format!(
+                r#"[ "$1" = models ] || exit 0
+while [ ! -f "{dir}/go" ]; do sleep 0.05; done
+echo opencode/big-pickle
+[ -z "$EXTRA_KEY" ] || echo "extra/$EXTRA_KEY"
+cat "{dir}/more" 2>/dev/null; exit 0"#,
+                dir = stubs.path().display()
+            ),
+        );
+        let engine = engine_with_path(stubs.path()).await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let dir = data_dir();
+        let added = raw
+            .call(
+                methods::PROJECT_ADD,
+                json!({ "path": dir.path(), "init": {} }),
+            )
+            .await;
+        let project = added["result"]["project"]["id"].clone();
+        let set = raw
+            .call(
+                methods::ENV_SET,
+                json!({ "project_id": project, "name": "EXTRA_KEY", "value": "with-key" }),
+            )
+            .await;
+        assert!(set.get("error").is_none(), "{set}");
+
+        let asked = raw
+            .send(
+                methods::AGENT_MODELS,
+                json!({ "agent_id": "opencode", "project_id": project }),
+            )
+            .await;
+        // Answered while the agent still thinks.
+        let info = raw.call(methods::ENGINE_INFO, json!({})).await;
+        assert!(info.get("result").is_some(), "{info}");
+        assert!(raw.pending.iter().all(|m| m["id"] != json!(asked)));
+        std::fs::write(stubs.path().join("go"), "").unwrap();
+        assert_eq!(
+            raw.response(asked).await["result"],
+            json!({
+                "models": [{ "id": "opencode/big-pickle" }, { "id": "extra/with-key" }],
+                "takes_model": true,
+            })
+        );
+
+        // Nothing is remembered: a model the agent gained is there the next time.
+        std::fs::write(stubs.path().join("more"), "new/model\n").unwrap();
+        let again = raw
+            .call(methods::AGENT_MODELS, json!({ "agent_id": "opencode" }))
+            .await;
+        assert_eq!(
+            again["result"]["models"],
+            json!([{ "id": "opencode/big-pickle" }, { "id": "new/model" }])
+        );
+        let missing = raw
+            .call(methods::AGENT_MODELS, json!({ "agent_id": "gemini" }))
+            .await;
+        let unknown = raw
+            .call(methods::AGENT_MODELS, json!({ "agent_id": "nope" }))
+            .await;
+        assert_eq!(
+            (&missing["result"]["problem"], &unknown["error"]["code"]),
+            (
+                &json!("gemini was not found on your PATH"),
+                &json!(ErrorCode::AgentNotFound.code())
+            )
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn detection_should_ask_claude_for_its_version_on_the_login_path() {
         let stubs = tempfile::tempdir().unwrap();
@@ -3222,14 +3424,16 @@ mod devtools {
                 &c["capabilities"]["launch"],
             ),
             (
-                vec![json!("claude"), json!("fake")],
+                ["claude", "codex", "gemini", "opencode", "fake"]
+                    .map(|id| json!(id))
+                    .to_vec(),
                 &json!(true),
                 &json!("2.1.325"),
                 &json!("unknown"),
                 &json!(claude),
                 None,
                 true,
-                &json!(false),
+                &json!(true),
             )
         );
         assert_eq!(
@@ -3578,6 +3782,15 @@ mod devtools {
             .unwrap()
     }
 
+    /// The sweep deletes a run's process rows last, a moment after the run ended.
+    async fn until_rows_gone(engine: &Engine, run: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !process_rows(engine, run).is_empty() {
+            assert!(Instant::now() < deadline, "the process rows stayed");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     /// Is the process (pid, start) still there?
     fn alive(table: &sy_infra::agents::SysProcessTable, (pid, started): (i64, i64)) -> bool {
         table
@@ -3604,8 +3817,7 @@ mod devtools {
             vec![(pid, started, "sy-fake-agent".to_owned())]
         );
         stop_runs(&mut raw, std::slice::from_ref(&run)).await;
-        wait_no_live_runs(&mut raw).await;
-        assert!(process_rows(&engine, &run).is_empty());
+        until_rows_gone(&engine, &run).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -3661,8 +3873,7 @@ mod devtools {
             "{:?}",
             ended.elapsed()
         );
-        wait_no_live_runs(&mut raw).await;
-        assert!(process_rows(&engine, &run).is_empty());
+        until_rows_gone(&engine, &run).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -4159,10 +4370,9 @@ mod devtools {
         String::from_utf8(out.stdout).unwrap()
     }
 
-    /// A project with one task whose run has ended, leaving an uncommitted
-    /// `agent.txt` in its worktree. Returns the workspace id. The file is
-    /// written here, not by the fake: merging only looks at the worktree.
-    async fn ended_task(raw: &mut Raw, repo: &Path) -> String {
+    /// A new project whose repository holds `mine.txt`, and one task running
+    /// the fake agent with `steps`. Returns the workspace id.
+    async fn new_task(raw: &mut Raw, repo: &Path, steps: Value) -> String {
         git_in(repo, &["init", "-q", "-b", "main"]);
         git_in(repo, &["config", "user.name", "Test"]);
         git_in(repo, &["config", "user.email", "test@example.com"]);
@@ -4178,28 +4388,99 @@ mod devtools {
                 json!({
                     "project_id": project["result"]["project"]["id"],
                     "prompt": "write a file",
-                    "agents": [{ "agent_id": "fake", "options": { "script": [{ "exit": 0 }] } }],
+                    "agents": [{ "agent_id": "fake", "options": { "script": steps } }],
                 }),
             )
             .await;
-        let id = task["result"]["workspaces"][0]["id"]
+        task["result"]["workspaces"][0]["id"]
             .as_str()
             .unwrap_or_else(|| panic!("{project} {task}"))
-            .to_owned();
+            .to_owned()
+    }
+
+    /// `workspace.get`'s workspace.
+    async fn workspace(raw: &mut Raw, id: &str) -> Value {
+        let detail = raw
+            .call(methods::WORKSPACE_GET, json!({ "workspace_id": id }))
+            .await;
+        assert!(detail.get("error").is_none(), "{detail}");
+        detail["result"]["workspace"].clone()
+    }
+
+    async fn worktree_of(raw: &mut Raw, id: &str) -> PathBuf {
+        PathBuf::from(workspace(raw, id).await["worktree_path"].as_str().unwrap())
+    }
+
+    /// A project with one task whose run has ended, leaving an uncommitted
+    /// `agent.txt` in its worktree. Returns the workspace id. The file is
+    /// written here, not by the fake: merging only looks at the worktree.
+    async fn ended_task(raw: &mut Raw, repo: &Path) -> String {
+        let id = new_task(raw, repo, json!([{ "exit": 0 }])).await;
         loop {
             let (status, _) = until_note(raw, methods::RUN_STATUS, None).await;
             if ["finished", "failed"].contains(&status["status"].as_str().unwrap_or("")) {
                 break;
             }
         }
-        let detail = raw
-            .call(methods::WORKSPACE_GET, json!({ "workspace_id": id }))
-            .await;
-        let worktree = detail["result"]["workspace"]["worktree_path"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{detail}"));
-        std::fs::write(Path::new(worktree).join("agent.txt"), "agent\n").unwrap();
+        let worktree = worktree_of(raw, &id).await;
+        std::fs::write(worktree.join("agent.txt"), "agent\n").unwrap();
         id
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_request_should_hold_up_only_what_changes_the_same_workspace() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let id = ended_task(&mut raw, repo.path()).await;
+        // A commit hook that waits, as one that runs all the checks does.
+        let (started, go) = (repo.path().join("started"), repo.path().join("go"));
+        let hook = repo.path().join(".git/hooks/pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(
+            &hook,
+            format!(
+                "#!/bin/sh\ntouch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\n",
+                started.display(),
+                go.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let commit = json!({ "workspace_id": id, "message": "Agent work" });
+        let commit = raw.send(methods::WORKSPACE_COMMIT, commit).await;
+        while !started.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let discard = json!({ "workspace_id": id, "delete_branch": true, "confirm": true });
+        let discard = raw.send(methods::WORKSPACE_DISCARD, discard).await;
+        // Quick and slow requests about anything else are answered meanwhile.
+        let info = raw.call(methods::ENGINE_INFO, json!({})).await;
+        assert_eq!(info["result"]["running_agents"], json!(0), "{info}");
+        let checked = raw.call(methods::SYSTEM_CHECK, json!({})).await;
+        assert!(checked["result"]["git"].is_object(), "{checked}");
+        let diff = json!({ "workspace_id": id });
+        let diff = raw.call(methods::WORKSPACE_DIFF, diff).await;
+        assert!(diff["error"].is_null(), "{diff}");
+        assert!(
+            !raw.pending
+                .iter()
+                .any(|m| [json!(commit), json!(discard)].contains(&m["id"])),
+            "both still wait"
+        );
+
+        std::fs::write(&go, "").unwrap();
+        let committed = raw.response(commit).await;
+        assert_eq!(committed["result"]["committed"], json!(true), "{committed}");
+        let discarded = raw.response(discard).await;
+        assert_eq!(
+            discarded["result"]["workspace"]["state"],
+            json!("discarded"),
+            "{discarded}"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -4244,6 +4525,33 @@ mod devtools {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_merge_of_nothing_should_be_refused_and_leave_the_workspace_open() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let id = ended_task(&mut raw, repo.path()).await;
+        std::fs::remove_file(worktree_of(&mut raw, &id).await.join("agent.txt")).unwrap();
+        // The base branch went on meanwhile, which is nothing of this workspace's.
+        std::fs::write(repo.path().join("later.txt"), "later\n").unwrap();
+        git_in(repo.path(), &["add", "later.txt"]);
+        git_in(repo.path(), &["commit", "-qm", "later"]);
+        let before = git_in(repo.path(), &["rev-parse", "main"]);
+
+        for strategy in ["merge", "squash"] {
+            let merge = json!({ "workspace_id": id, "strategy": strategy, "confirm": true });
+            let refused = raw.call(methods::WORKSPACE_MERGE, merge).await;
+            let message = refused["error"]["message"].as_str().unwrap_or_default();
+            assert!(
+                message.starts_with("there is nothing to merge: main"),
+                "{refused}"
+            );
+        }
+        assert_eq!(git_in(repo.path(), &["rev-parse", "main"]), before);
+        assert_eq!(workspace(&mut raw, &id).await["state"], json!("ready"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_clashing_uncommitted_file_should_refuse_the_merge_by_name_and_allow_a_retry() {
         let engine = Engine::start().await;
         let mut raw = engine.raw().await;
@@ -4271,6 +4579,716 @@ mod devtools {
             retried["result"]["workspace"]["state"],
             json!("merged"),
             "{retried}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_merge_that_would_conflict_should_change_nothing_and_leave_the_agent_running() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let steps = json!([{ "status": "turn_done" }, { "expect_input": NEVER }]);
+        let id = new_task(&mut raw, repo.path(), steps).await;
+        until_workspace(&mut raw, &id, "turn_done").await;
+        let worktree = worktree_of(&mut raw, &id).await;
+        std::fs::write(worktree.join("mine.txt"), "agent\n").unwrap();
+        std::fs::write(worktree.join("new.txt"), "new\n").unwrap();
+        std::fs::write(repo.path().join("mine.txt"), "other\n").unwrap();
+        git_in(repo.path(), &["commit", "-qam", "other"]);
+        let state = |dir: &Path| {
+            (
+                git_in(dir, &["rev-parse", "HEAD"]),
+                git_in(dir, &["status", "--porcelain"]),
+            )
+        };
+        let before = (state(repo.path()), state(&worktree));
+        let merge = json!({ "workspace_id": id, "confirm": true });
+
+        let refused = raw.call(methods::WORKSPACE_MERGE, merge.clone()).await;
+
+        assert_eq!(
+            (&refused["error"]["code"], &refused["error"]["data"]),
+            (
+                &json!(ErrorCode::MergeConflict.code()),
+                &json!({ "paths": ["mine.txt"] })
+            ),
+            "{refused}"
+        );
+        assert_eq!((state(repo.path()), state(&worktree)), before);
+        let ws = workspace(&mut raw, &id).await;
+        assert_eq!(
+            (&ws["status"], ws["live_run_id"].is_string()),
+            (&json!("turn_done"), true),
+            "{ws}"
+        );
+
+        // The agent resolves it in its own worktree. Halfway through, the
+        // conflict markers in there must not be merged either.
+        git_in(&worktree, &["commit", "-qam", "agent"]);
+        let merging = Command::new("git")
+            .arg("-C")
+            .arg(&worktree)
+            .args(["merge", "main"])
+            .output()
+            .unwrap();
+        assert!(!merging.status.success());
+        let halfway = raw.call(methods::WORKSPACE_MERGE, merge.clone()).await;
+        assert_eq!(
+            halfway["error"]["data"],
+            json!({ "paths": ["mine.txt"] }),
+            "{halfway}"
+        );
+        std::fs::write(worktree.join("mine.txt"), "both\n").unwrap();
+        git_in(&worktree, &["add", "mine.txt"]);
+        git_in(&worktree, &["commit", "-qm", "resolved"]);
+        let merged = raw.call(methods::WORKSPACE_MERGE, merge).await;
+        assert_eq!(
+            merged["result"]["workspace"]["state"],
+            json!("merged"),
+            "{merged}"
+        );
+        let read = |name: &str| std::fs::read_to_string(repo.path().join(name)).unwrap();
+        assert_eq!(
+            (read("mine.txt"), read("new.txt")),
+            ("both\n".into(), "new\n".into())
+        );
+    }
+
+    // ---- what agents do, and their screens (spec 0032) ----
+
+    /// Read until `id` is sent with this status; returns it.
+    async fn until_workspace(raw: &mut Raw, id: &str, status: &str) -> Value {
+        let mut seen = Vec::new();
+        loop {
+            let msg = raw
+                .next()
+                .await
+                .unwrap_or_else(|| panic!("never {status}; saw {seen:#?}"));
+            let ws = &msg["params"]["workspace"];
+            if msg["method"] == json!(methods::WORKSPACE_CHANGED) && ws["id"] == json!(id) {
+                if ws["status"] == json!(status) {
+                    return ws.clone();
+                }
+                seen.push(json!([ws["status"], ws["detail"], ws["needs_you"]]));
+            }
+        }
+    }
+
+    /// Type a line into a run.
+    async fn type_line(raw: &mut Raw, run: &Value, line: &str) {
+        let data = b64(format!("{line}\r").as_bytes());
+        let reply = raw
+            .call(
+                methods::RUN_INPUT,
+                json!({ "run_id": run, "data_b64": data }),
+            )
+            .await;
+        assert!(reply.get("error").is_none(), "{reply}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_workspace_should_need_you_exactly_while_its_agent_does_and_say_why() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let steps = json!([
+            { "status": "running" },
+            { "approval": {
+                "kind": "command",
+                "summary": "npm install",
+                "reason": "The tests need it",
+                "detail": { "command": "npm install" },
+                "on_approve": [{ "detail": "npm test" }],
+                "on_deny": [{ "exit": 9 }],
+            } },
+            { "expect_input": "one" },
+            { "status": "turn_done" },
+            { "expect_input": "two" },
+            { "status": "error" },
+            { "detail": "This API key has expired" },
+            { "expect_input": "three" },
+            { "status": "running" },
+            { "exit": 0 },
+        ]);
+        let id = new_task(&mut raw, repo.path(), steps).await;
+        // What people see: status, needs you, approvals, the line, and
+        // whether it is new since you looked.
+        let facts = |ws: &Value| {
+            json!([
+                ws["needs_you"],
+                ws["pending_approvals"],
+                ws["detail"],
+                ws["attention_at"].is_i64(),
+            ])
+        };
+
+        let asks = until_workspace(&mut raw, &id, "needs_approval").await;
+        assert_eq!(asks["needs_you"], json!(true), "{asks}");
+        let (news, _) = until_note(&mut raw, methods::WORKSPACE_ATTENTION, None).await;
+        assert_eq!(
+            (&news["reason"], &news["detail"]),
+            (&json!("approval"), &json!("Run npm install"))
+        );
+        let now = workspace(&mut raw, &id).await;
+        assert_eq!(
+            facts(&now),
+            json!([true, 1, "Run npm install", true]),
+            "{now}"
+        );
+        let info = raw.call(methods::ENGINE_INFO, json!({})).await;
+        assert_eq!(info["result"]["needs_you"], json!(1), "the same count");
+        let run = now["live_run_id"].clone();
+        let list = raw.call(methods::APPROVAL_LIST, json!({})).await;
+        let approval = &list["result"]["approvals"][0];
+        assert_eq!(approval["detail"]["reason"], json!("The tests need it"));
+
+        respond(&mut raw, &approval["id"], "approve", None).await;
+        loop {
+            let ws = until_workspace(&mut raw, &id, "running").await;
+            if ws["detail"] == json!("npm test") && ws["attention_at"].is_null() {
+                assert_eq!(facts(&ws), json!([false, 0, "npm test", false]));
+                break;
+            }
+        }
+        type_line(&mut raw, &run, "one").await;
+        let done = until_workspace(&mut raw, &id, "turn_done").await;
+        assert_eq!(done["needs_you"], json!(false), "{done}");
+        let info = raw.call(methods::ENGINE_INFO, json!({})).await;
+        assert_eq!(info["result"]["needs_you"], json!(0));
+        type_line(&mut raw, &run, "two").await;
+        loop {
+            let ws = until_workspace(&mut raw, &id, "agent_error").await;
+            assert_eq!(ws["needs_you"], json!(true), "{ws}");
+            if ws["detail"] == json!("This API key has expired") {
+                break;
+            }
+        }
+        // Looking at it takes the "new" mark off, not the need.
+        let seen = raw
+            .call(methods::WORKSPACE_MARK_SEEN, json!({ "workspace_id": id }))
+            .await;
+        assert_eq!(
+            facts(&seen["result"]["workspace"]),
+            json!([true, 0, "This API key has expired", false])
+        );
+        type_line(&mut raw, &run, "three").await;
+        let ended = until_workspace(&mut raw, &id, "finished").await;
+        assert_eq!(ended["needs_you"], json!(false), "{ended}");
+    }
+
+    /// A turn that ends and goes on by itself is no news.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_status_that_passes_in_an_instant_should_not_ask_for_attention() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let steps = json!([
+            { "status": "running" },
+            { "status": "question" },
+            { "status": "running" },
+            { "expect_input": "go" },
+            { "status": "turn_done" },
+            { "detail": "Really done" },
+            { "expect_input": NEVER },
+        ]);
+        let id = new_task(&mut raw, repo.path(), steps).await;
+        let run = until_workspace(&mut raw, &id, "running").await["live_run_id"].clone();
+        until_workspace(&mut raw, &id, "needs_answer").await;
+        until_workspace(&mut raw, &id, "running").await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        type_line(&mut raw, &run, "go").await;
+        let (news, _) = until_note(&mut raw, methods::WORKSPACE_ATTENTION, None).await;
+        assert_eq!(
+            (&news["reason"], &news["detail"]),
+            (&json!("turn_done"), &json!("Really done"))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_message_should_not_answer_what_the_agent_asks() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let steps = json!([
+            ask("deploy"),
+            { "status": "turn_done" },
+            { "expect_input": "hello" },
+            { "print": "heard you\r\n" },
+            { "expect_input": NEVER },
+        ]);
+        let steps = {
+            let mut steps = steps;
+            steps[0]["approval"]["on_approve"] = json!([]);
+            steps
+        };
+        let id = new_task(&mut raw, repo.path(), steps).await;
+        let asks = until_workspace(&mut raw, &id, "needs_approval").await;
+        let say = |text: &str| json!({ "workspace_id": id, "text": text });
+        let refused = raw.call(methods::WORKSPACE_FOLLOW_UP, say("y")).await;
+        assert_eq!(
+            refused["error"]["code"],
+            json!(ErrorCode::InvalidParams.code()),
+            "{refused}"
+        );
+        let list = raw.call(methods::APPROVAL_LIST, json!({})).await;
+        let approval = list["result"]["approvals"][0]["id"].clone();
+        respond(&mut raw, &approval, "approve", None).await;
+        until_workspace(&mut raw, &id, "turn_done").await;
+        let sent = raw.call(methods::WORKSPACE_FOLLOW_UP, say("hello")).await;
+        assert_eq!(sent["result"]["started"], json!(false), "{sent}");
+        let run = asks["live_run_id"].as_str().unwrap().to_owned();
+        until_output(&mut raw, &run, "heard you").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_agent_should_say_so_stay_alive_and_go_on_where_it_was() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let steps = json!([
+            { "status": "running" },
+            { "detail": "Building" },
+            { "expect_input": "go" },
+            { "print": "went on\r\n" },
+            { "status": "turn_done" },
+            { "expect_input": NEVER },
+        ]);
+        let id = new_task(&mut raw, repo.path(), steps).await;
+        let run = loop {
+            let ws = until_workspace(&mut raw, &id, "running").await;
+            if ws["detail"] == json!("Building") {
+                break ws["live_run_id"].clone();
+            }
+        };
+        let paused = raw
+            .call(methods::WORKSPACE_PAUSE, json!({ "workspace_id": id }))
+            .await;
+        assert_eq!(
+            paused["result"]["workspace"]["status"],
+            json!("paused"),
+            "{paused}"
+        );
+        // Longer than the process watch takes to notice a stopped child.
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        type_line(&mut raw, &run, "go").await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let still = workspace(&mut raw, &id).await;
+        assert_eq!(
+            (&still["status"], &still["live_run_id"]),
+            (&json!("paused"), &run),
+            "{still}"
+        );
+        let going = raw
+            .call(methods::WORKSPACE_UNPAUSE, json!({ "workspace_id": id }))
+            .await;
+        assert_ne!(going["result"]["workspace"]["status"], json!("paused"));
+        until_workspace(&mut raw, &id, "turn_done").await;
+        until_output(&mut raw, run.as_str().unwrap(), "went on").await;
+
+        // Stopping a paused agent works too.
+        raw.call(methods::WORKSPACE_PAUSE, json!({ "workspace_id": id }))
+            .await;
+        let stop = raw.call(methods::RUN_STOP, json!({ "run_id": run })).await;
+        assert!(stop.get("error").is_none(), "{stop}");
+        until_workspace(&mut raw, &id, "stopped").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn interrupting_should_type_the_agents_keys_and_need_a_live_agent() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let steps = json!([{ "status": "running" }, { "expect_input": "\u{1b}" }, { "exit": 0 }]);
+        let id = new_task(&mut raw, repo.path(), steps).await;
+        until_workspace(&mut raw, &id, "running").await;
+        let sent = raw
+            .call(methods::WORKSPACE_INTERRUPT, json!({ "workspace_id": id }))
+            .await;
+        assert!(sent.get("error").is_none(), "{sent}");
+        until_workspace(&mut raw, &id, "finished").await;
+        let late = raw
+            .call(methods::WORKSPACE_INTERRUPT, json!({ "workspace_id": id }))
+            .await;
+        assert_eq!(
+            late["error"]["code"],
+            json!(ErrorCode::InvalidParams.code())
+        );
+    }
+
+    /// `run.screen`, with its bytes as text.
+    async fn screen(raw: &mut Raw, run: &str) -> (Value, String) {
+        let reply = raw
+            .call(methods::RUN_SCREEN, json!({ "run_id": run }))
+            .await;
+        assert!(reply.get("error").is_none(), "{reply}");
+        let text = String::from_utf8_lossy(&unb64(&reply["result"]["data_b64"])).into_owned();
+        (reply["result"].clone(), text)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_run_should_show_its_last_full_screen_frame_after_it_ended() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let steps = json!([
+            { "print": "\u{1b}[?1049h\u{1b}[2J\u{1b}[5;10HAll tests pass" },
+            { "expect_input": "quit" },
+            { "print": "\u{1b}[?1049lbye\r\n" },
+            { "exit": 0 },
+        ]);
+        let run = fake_runs(&mut raw, 1, steps).await.run_ids[0].0.clone();
+        until_output(&mut raw, &run, "All tests pass").await;
+        let (live, drawn) = screen(&mut raw, &run).await;
+        assert!(drawn.contains("All tests pass"), "{drawn:?}");
+        assert_eq!(
+            (&live["cols"], &live["rows"], &live["full_screen"]),
+            (&json!(120), &json!(40), &json!(true))
+        );
+        type_line(&mut raw, &json!(run), "quit").await;
+        until_ended(&mut raw, std::slice::from_ref(&run)).await;
+        let (ended, drawn) = screen(&mut raw, &run).await;
+        assert!(
+            drawn.contains("All tests pass") && ended["full_screen"] == json!(true),
+            "{drawn:?}"
+        );
+        let unknown = raw
+            .call(
+                methods::RUN_SCREEN,
+                json!({ "run_id": "run_0193f0a0b1c27d3e8f9a0b1c2d3e4f50" }),
+            )
+            .await;
+        assert_eq!(
+            unknown["error"]["code"],
+            json!(ErrorCode::RunNotFound.code())
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_run_its_engine_left_behind_should_still_show_its_screen_at_its_size() {
+        let mut engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let steps = json!([
+            { "print": "ready\r\n" },
+            { "expect_input": "draw" },
+            { "print": "\u{1b}[?1049h\u{1b}[2J\u{1b}[3;1HHalf way there" },
+            { "expect_input": NEVER },
+        ]);
+        let run = fake_runs(&mut raw, 1, steps).await.run_ids[0].0.clone();
+        until_output(&mut raw, &run, "ready").await;
+        let resize = json!({ "run_id": run, "cols": 91, "rows": 17 });
+        raw.call(methods::RUN_RESIZE, resize).await;
+        type_line(&mut raw, &json!(run), "draw").await;
+        until_output(&mut raw, &run, "Half way there").await;
+        engine.child.kill().unwrap(); // SIGKILL
+        engine.child.wait().unwrap();
+        engine.child = spawn_in(&engine.paths.data_dir, &[]);
+        engine.wait_for_socket().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        // Drawn again from the log, then kept.
+        for _ in 0..2 {
+            let (shown, drawn) = screen(&mut raw, &run).await;
+            assert!(drawn.contains("Half way there"), "{drawn:?}");
+            assert_eq!((&shown["cols"], &shown["rows"]), (&json!(91), &json!(17)));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_resize_should_reach_whoever_watches_and_whoever_joins() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let mut watcher = engine.raw().await;
+        watcher.hello(PROTOCOL.major).await;
+        let run = agent_runs(&mut raw, 1, 0, false).await.remove(0);
+        let attach = json!({ "run_id": run });
+        watcher.call(methods::RUN_ATTACH, attach.clone()).await;
+        let resize = json!({ "run_id": run, "cols": 91, "rows": 17 });
+        raw.call(methods::RUN_RESIZE, resize.clone()).await;
+        let (told, _) = until_note(&mut watcher, methods::RUN_RESIZED, Some(&run)).await;
+        assert_eq!(told, resize);
+        let joined = raw.call(methods::RUN_ATTACH, attach).await;
+        assert_eq!(
+            (&joined["result"]["cols"], &joined["result"]["rows"]),
+            (&json!(91), &json!(17))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_agent_should_start_in_the_size_you_look_at_terminals_in() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let looked_at = agent_runs(&mut raw, 1, 0, false).await.remove(0);
+        let resize = json!({ "run_id": looked_at, "cols": 143, "rows": 41 });
+        raw.call(methods::RUN_RESIZE, resize).await;
+        let repo = data_dir();
+        let id = new_task(&mut raw, repo.path(), json!([{ "expect_input": NEVER }])).await;
+        let run = loop {
+            let ws = workspace(&mut raw, &id).await;
+            if let Some(run) = ws["live_run_id"].as_str() {
+                break run.to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        };
+        let attach = json!({ "run_id": run });
+        let joined = raw.call(methods::RUN_ATTACH, attach.clone()).await;
+        assert_eq!(
+            (&joined["result"]["cols"], &joined["result"]["rows"]),
+            (&json!(143), &json!(41)),
+            "{joined}"
+        );
+        for _ in 0..2 {
+            let left = raw.call(methods::RUN_DETACH, attach.clone()).await;
+            assert_eq!(left["result"], json!({}), "{left}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_should_fit_the_request_reach_the_agent_and_stay_in_the_history() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let steps = json!([
+            { "approval": {
+                "kind": "command",
+                "summary": "npm test",
+                "detail": { "command": "npm test" },
+                "always": "npm test *",
+            } },
+            { "approval": {
+                "kind": "question",
+                "summary": "Which database?",
+                "detail": { "questions": [{
+                    "question": "Which database?",
+                    "options": [{ "label": "SQLite" }, { "label": "Postgres" }],
+                }] },
+            } },
+            { "expect_input": NEVER },
+        ]);
+        let id = new_task(&mut raw, repo.path(), steps).await;
+        let (first, _) = until_note(&mut raw, methods::APPROVAL_REQUESTED, None).await;
+        let first = first["approval"]["id"].clone();
+        let run = workspace(&mut raw, &id).await["live_run_id"].clone();
+        let answer = raw
+            .call(
+                methods::APPROVAL_RESPOND,
+                json!({ "approval_id": first, "decision": "approve", "always": true }),
+            )
+            .await;
+        assert_eq!(
+            answer["result"]["approval"]["always"],
+            json!(true),
+            "{answer}"
+        );
+        until_output(&mut raw, run.as_str().unwrap(), "allowed from now on").await;
+
+        let second = loop {
+            let list = raw.call(methods::APPROVAL_LIST, json!({})).await;
+            if let Some(asked) = list["result"]["approvals"].get(0) {
+                break asked["id"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let reply = |params: Value| {
+            let mut whole = json!({ "approval_id": second, "decision": "approve" });
+            for (key, value) in params.as_object().unwrap() {
+                whole[key] = value.clone();
+            }
+            whole
+        };
+        for wrong in [
+            json!({}),
+            json!({ "answers": [[]] }),
+            json!({ "answers": [["SQLite"], ["more"]] }),
+            json!({ "answers": [["SQLite"]], "always": true }),
+        ] {
+            let refused = raw
+                .call(methods::APPROVAL_RESPOND, reply(wrong.clone()))
+                .await;
+            assert_eq!(
+                refused["error"]["code"],
+                json!(ErrorCode::InvalidParams.code()),
+                "{wrong} {refused}"
+            );
+        }
+        raw.call(
+            methods::APPROVAL_RESPOND,
+            reply(json!({ "answers": [["SQLite"]] })),
+        )
+        .await;
+        until_output(&mut raw, run.as_str().unwrap(), r#"answers: [["SQLite"]]"#).await;
+
+        let all = raw
+            .call(methods::APPROVAL_HISTORY, json!({ "workspace_id": id }))
+            .await;
+        let rows: Vec<Value> = all["result"]["approvals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                json!([
+                    r["approval"]["id"],
+                    r["approval"]["status"],
+                    r["approval"]["decided_by_ref"],
+                    r["agent_id"],
+                    r["title"],
+                ])
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                json!([second, "approved", "inbox", "fake", "write a file"]),
+                json!([first, "approved", "inbox", "fake", "write a file"]),
+            ],
+            "{all}"
+        );
+        let page = raw
+            .call(methods::APPROVAL_HISTORY, json!({ "limit": 1 }))
+            .await;
+        let older = raw
+            .call(methods::APPROVAL_HISTORY, json!({ "before": second }))
+            .await;
+        assert_eq!(
+            (
+                &page["result"]["has_more"],
+                &older["result"]["has_more"],
+                &older["result"]["approvals"][0]["approval"]["id"],
+            ),
+            (&json!(true), &json!(false), &first)
+        );
+    }
+
+    /// Reading backwards, the newest page first, each in order (spec 0032).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn events_before_a_cursor_should_page_backwards_from_the_newest() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let note =
+            |text: &str| json!({ "event": { "message": { "role": "agent", "text": text } } });
+        let steps = json!([note("one"), note("two"), note("three"), { "exit": 0 }]);
+        let run = fake_runs(&mut raw, 1, steps).await.run_ids[0].0.clone();
+        until_ended(&mut raw, std::slice::from_ref(&run)).await;
+        let all = all_events(&mut raw, json!({ "run_id": run })).await;
+        let ids: Vec<Value> = all.iter().map(|e| e["id"].clone()).collect();
+        let mut got: Vec<Value> = Vec::new();
+        let mut before = i64::MAX;
+        loop {
+            let page = raw
+                .call(
+                    methods::EVENT_SINCE,
+                    json!({ "cursor": 0, "before": before, "limit": 2, "run_id": run }),
+                )
+                .await;
+            let events = page["result"]["events"].as_array().unwrap();
+            got.splice(0..0, events.iter().map(|e| e["id"].clone()));
+            before = got[0].as_i64().unwrap();
+            if page["result"]["has_more"] == json!(false) {
+                break;
+            }
+        }
+        assert_eq!(got, ids);
+    }
+
+    /// What a working agent changed reaches the board without asking.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_board_should_count_what_an_agent_changed() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let steps = json!([
+            { "write_file": { "path": "mine.txt", "contents": "mine\nmore\n" } },
+            { "write_file": { "path": "new.txt", "contents": "a\nb\n" } },
+            { "status": "turn_done" },
+            { "expect_input": NEVER },
+        ]);
+        let id = new_task(&mut raw, repo.path(), steps).await;
+        loop {
+            let ws = until_workspace(&mut raw, &id, "turn_done").await;
+            if ws["changes"]["files"] == json!(2) {
+                assert_eq!(
+                    ws["changes"],
+                    json!({ "files": 2, "additions": 3, "deletions": 0 })
+                );
+                break;
+            }
+        }
+    }
+
+    /// Nobody works in it, so only a look at it shows what you edited there.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_edit_by_hand_should_be_counted_when_the_workspace_is_looked_at() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let id = ended_task(&mut raw, repo.path()).await;
+        let worktree = worktree_of(&mut raw, &id).await;
+        let looks = [methods::WORKSPACE_GET, methods::WORKSPACE_DIFF];
+        for (n, look) in (2..).zip(looks) {
+            std::fs::write(worktree.join(format!("{n}.txt")), "by hand\n").unwrap();
+            raw.call(look, json!({ "workspace_id": id })).await;
+            loop {
+                let (note, _) = until_note(&mut raw, methods::WORKSPACE_CHANGED, None).await;
+                if note["workspace"]["changes"]["files"] == json!(n) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// A script shares the workspace with the agent, and says nothing about it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_script_should_run_under_its_own_name_and_leave_the_agents_status_alone() {
+        let engine = Engine::start().await;
+        let mut raw = engine.raw().await;
+        raw.hello(PROTOCOL.major).await;
+        let repo = data_dir();
+        let steps = json!([{ "status": "turn_done" }, { "expect_input": NEVER }]);
+        let id = new_task(&mut raw, repo.path(), steps).await;
+        let project = until_workspace(&mut raw, &id, "turn_done").await["project_id"].clone();
+        let scripts = json!([{ "name": "test", "command": "echo 'one test failed'; exit 3" }]);
+        let set = json!({ "project_id": project, "key": "scripts.run", "value": scripts });
+        raw.call(methods::PROJECT_SETTING_SET, set).await;
+
+        let started = raw
+            .call(
+                methods::WORKSPACE_RUN_SCRIPT,
+                json!({ "workspace_id": id, "name": "test" }),
+            )
+            .await;
+        let run = started["result"]["run_id"].as_str().unwrap().to_owned();
+        until_ended(&mut raw, std::slice::from_ref(&run)).await;
+
+        let events = all_events(&mut raw, json!({ "run_id": run })).await;
+        let first = &events[0];
+        assert_eq!(
+            (&first["kind"], &first["payload"]),
+            (
+                &json!("run_created"),
+                &json!({ "kind": "run_script", "status": "queued", "script": "test" })
+            )
+        );
+        let last = &events.last().unwrap()["payload"];
+        assert_eq!(
+            (&last["status"], &last["exit_code"], &last["end_detail"]),
+            (&json!("failed"), &json!(3), &json!("one test failed"))
+        );
+        let ws = workspace(&mut raw, &id).await;
+        assert_eq!(
+            (&ws["status"], &ws["needs_you"]),
+            (&json!("turn_done"), &json!(false))
         );
     }
 

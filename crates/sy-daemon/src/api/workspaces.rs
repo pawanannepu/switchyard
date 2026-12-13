@@ -36,6 +36,7 @@ fn task_id(id: &sy_protocol::TaskId) -> Result<TaskId, RpcError> {
 
 /// The board row of a workspace, as a wire workspace.
 pub(crate) async fn workspace_dto(
+    engine: &Engine,
     stores: &sy_core::tasks::Stores,
     id: &WorkspaceId,
 ) -> Result<sy_protocol::Workspace, RpcError> {
@@ -45,7 +46,7 @@ pub(crate) async fn workspace_dto(
         }
         other => store_error(&other),
     })?;
-    Ok(convert::workspace(&row))
+    Ok(convert::workspace(engine, &row))
 }
 
 pub async fn create_task(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError> {
@@ -92,7 +93,7 @@ pub async fn create_task(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcE
     }
     let mut dtos = Vec::with_capacity(workspaces.len());
     for ws in &workspaces {
-        dtos.push(workspace_dto(&stores, &ws.id).await?);
+        dtos.push(workspace_dto(engine, &stores, &ws.id).await?);
     }
     ok(&TaskCreateResult {
         task: convert::task(&task, p.template_id),
@@ -114,8 +115,28 @@ pub async fn list(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError> {
         .await
         .map_err(|e| store_error(&e))?;
     ok(&WorkspaceListResult {
-        workspaces: rows.iter().map(convert::workspace).collect(),
+        workspaces: rows.iter().map(|r| convert::workspace(engine, r)).collect(),
     })
+}
+
+/// How many open workspaces need you; `None` while storage can't say.
+pub async fn needs_you(engine: &Arc<Engine>) -> Option<u32> {
+    let rows = stores(engine)
+        .ok()?
+        .app
+        .board(BoardQuery {
+            project_id: None,
+            task_id: None,
+            include_closed: false,
+            limit: 500,
+        })
+        .await
+        .ok()?;
+    let count = rows
+        .iter()
+        .filter(|r| convert::workspace(engine, r).needs_you)
+        .count();
+    u32::try_from(count).ok()
 }
 
 pub async fn get(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError> {
@@ -143,8 +164,10 @@ pub async fn get(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError> {
         )
         .await
         .map_err(|e| store_error(&e))?;
+    // You may have edited its files yourself since the last count.
+    engine.changes.refresh(&id);
     ok(&WorkspaceDetail {
-        workspace: convert::workspace(&row),
+        workspace: convert::workspace(engine, &row),
         task: convert::task(&task, row.template_id.clone()),
         project: convert::project(&project),
         runs: runs.items.iter().map(convert::run).collect(),
@@ -156,6 +179,7 @@ pub async fn diff(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError> {
     let id = workspace_id(&p.workspace_id)?;
     let stores = stores(engine)?;
     let diff = engine.tasks.diff(&stores, &id).await.map_err(task_error)?;
+    engine.changes.refresh(&id);
     ok(&convert::diff(&diff))
 }
 
@@ -176,7 +200,7 @@ pub async fn merge(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError> 
         .await
         .map_err(task_error)?;
     ok(&WorkspaceMergeResult {
-        workspace: workspace_dto(&stores, &id).await?,
+        workspace: workspace_dto(engine, &stores, &id).await?,
         commit,
     })
 }
@@ -192,7 +216,7 @@ pub async fn discard(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError
         .await
         .map_err(task_error)?;
     ok(&WorkspaceResult {
-        workspace: workspace_dto(&stores, &id).await?,
+        workspace: workspace_dto(engine, &stores, &id).await?,
     })
 }
 
@@ -222,7 +246,26 @@ pub async fn mark_seen(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcErr
         .map_err(|e| store_error(&e))?;
     engine.tasks.notify_workspace(&id);
     ok(&WorkspaceResult {
-        workspace: workspace_dto(&stores, &id).await?,
+        workspace: workspace_dto(engine, &stores, &id).await?,
+    })
+}
+
+/// `workspace.interrupt`: end the agent's turn, not the agent.
+pub async fn interrupt(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcError> {
+    let p: WorkspaceRef = params(raw)?;
+    let id = workspace_id(&p.workspace_id)?;
+    let stores = stores(engine)?;
+    let row = stores
+        .app
+        .board_row(&id)
+        .await
+        .map_err(|e| store_error(&e))?;
+    let live = row.latest_agent_run.filter(|r| r.status.is_live());
+    if !live.is_some_and(|r| engine.agents.interrupt(&r.id)) {
+        return Err(invalid("the agent isn't running"));
+    }
+    ok(&WorkspaceResult {
+        workspace: workspace_dto(engine, &stores, &id).await?,
     })
 }
 
@@ -237,7 +280,7 @@ pub async fn pick_winner(engine: &Arc<Engine>, raw: Value) -> Result<Value, RpcE
         .await
         .map_err(task_error)?;
     ok(&sy_protocol::WorkspacePickWinnerResult {
-        workspace: workspace_dto(&stores, &id).await?,
+        workspace: workspace_dto(engine, &stores, &id).await?,
         commit,
         discarded: u32::try_from(discarded).unwrap_or(u32::MAX),
     })

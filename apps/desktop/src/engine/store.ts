@@ -9,9 +9,14 @@ interface EngineState {
   connection: HostConnection | null;
   /** Latest `engine.info`, while connected. */
   info: EngineInfo | null;
+  /**
+   * How many times the engine has connected. A new connection has none of the
+   * old one's streams, so whatever was open depends on this to load again.
+   */
+  connections: number;
 }
 
-export const useEngineStore = create<EngineState>(() => ({ connection: null, info: null }));
+export const useEngineStore = create<EngineState>(() => ({ connection: null, info: null, connections: 0 }));
 
 let poll: ReturnType<typeof setInterval> | undefined;
 
@@ -25,12 +30,14 @@ async function refreshInfo(): Promise<void> {
 }
 
 engine.on("host.connection", (connection) => {
-  useEngineStore.setState({
+  const connected = connection.state === "connected";
+  useEngineStore.setState((s) => ({
     connection,
-    info: connection.state === "connected" ? useEngineStore.getState().info : null,
-  });
+    info: connected ? s.info : null,
+    connections: connected ? s.connections + 1 : s.connections,
+  }));
   clearInterval(poll);
-  if (connection.state === "connected") {
+  if (connected) {
     void refreshInfo();
     poll = setInterval(() => void refreshInfo(), INFO_POLL_MS);
   }

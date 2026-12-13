@@ -2,15 +2,40 @@
 // archive, restore, delete.
 
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TaskHitInfo } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
-import { formatRelative } from "../../i18n/format.ts";
+import { formatDateTime, formatDay, formatTime } from "../../i18n/format.ts";
+import { Toolbar } from "../../shell/Toolbar.tsx";
 import { strings } from "../../strings.ts";
-import { Button, EmptyState, Icon, Spinner, Switch, TextField, confirm, toast, toastError } from "../../ui/index.ts";
+import {
+  EmptyState,
+  Icon,
+  MenuButton,
+  SelectControl,
+  Spinner,
+  StatusMark,
+  Switch,
+  confirm,
+  contextMenu,
+  toast,
+  toastError,
+  type MenuItem,
+} from "../../ui/index.ts";
 import { loadWorkspaces, useWorkStore } from "../work/store.ts";
+import { Marked } from "./Marked.tsx";
+import { describeOutcomes, outcomes } from "./outcome.ts";
+import "./history.css";
 
 const t = strings.work.history;
+
+/** Titles are searched too, and one found there is above already. */
+function repeatsTitle(snippet: string, title: string): boolean {
+  return snippet
+    .replace(/[[\]…]/g, "")
+    .trim()
+    .startsWith(title.slice(0, 40));
+}
 
 /** A snippet with its `[match]` marks as <mark>, all as text. */
 function Snippet({ text }: { text: string }) {
@@ -25,25 +50,34 @@ function Snippet({ text }: { text: string }) {
     last = m.index + m[0].length;
   }
   parts.push(text.slice(last));
-  return (
-    <p className="sy-muted" style={{ whiteSpace: "pre-wrap" }}>
-      {parts}
-    </p>
-  );
+  return <span className="sy-history-snippet">{parts}</span>;
 }
 
 export function HistoryScreen() {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [archived, setArchived] = useState(false);
+  const [projectId, setProjectId] = useState("");
+  const projects = useWorkStore((s) => s.projects);
+  const projectOrder = useWorkStore((s) => s.projectOrder);
+  const workspaces = useWorkStore((s) => s.workspaces);
   const [hits, setHits] = useState<TaskHitInfo[] | null>(null);
   const [tick, setTick] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    search.current?.focus();
+  }, []);
 
   useEffect(() => {
     let alive = true;
     const timer = setTimeout(() => {
       engine
-        .call("history.search", { ...(query.trim() ? { query } : {}), include_archived: archived, limit: 100 })
+        .call("history.search", {
+          ...(query.trim() ? { query } : {}),
+          ...(projectId ? { project_id: projectId } : {}),
+          include_archived: archived,
+          limit: 100,
+        })
         .then((r) => {
           if (alive) setHits(r.hits);
         })
@@ -55,7 +89,20 @@ export function HistoryScreen() {
       alive = false;
       clearTimeout(timer);
     };
-  }, [query, archived, tick]);
+  }, [query, projectId, archived, tick]);
+
+  // A task merged or discarded meanwhile says so.
+  useEffect(
+    () =>
+      engine.on("workspace.changed", ({ workspace }) => {
+        if (workspace.state === "merged" || workspace.state === "discarded") setTick((n) => n + 1);
+      }),
+    [],
+  );
+  const became = useMemo(() => {
+    const known = Object.values(workspaces);
+    return new Map((hits ?? []).map((h) => [h.task.id, outcomes(h, known)]));
+  }, [hits, workspaces]);
 
   const open = async (hit: TaskHitInfo) => {
     if (hit.workspaces > 1) {
@@ -81,98 +128,126 @@ export function HistoryScreen() {
     }
   };
 
+  const remove = async (hit: TaskHitInfo) => {
+    const ok = await confirm({
+      title: t.deleteTitle(hit.task.title),
+      body: t.deleteBody,
+      confirmLabel: t.delete,
+      danger: true,
+      typeToConfirm: "delete",
+    });
+    if (!ok) return;
+    await act(t.delete, () => engine.call("task.delete", { task_id: hit.task.id, confirm: true }), t.deleted);
+  };
+  const menu = (hit: TaskHitInfo): MenuItem[] => {
+    const params = { task_id: hit.task.id };
+    return [
+      { id: "open", label: t.open, icon: <Icon.ArrowRight />, onSelect: () => void open(hit) },
+      hit.task.archived_at != null
+        ? {
+            id: "restore",
+            label: t.restore,
+            icon: <Icon.Restart />,
+            onSelect: () => void act(t.restore, () => engine.call("task.unarchive", params), t.restored),
+          }
+        : {
+            id: "archive",
+            label: t.archive,
+            icon: <Icon.Inbox />,
+            onSelect: () => void act(t.archive, () => engine.call("task.archive", params), t.archived),
+          },
+      {
+        id: "delete",
+        label: `${t.delete}…`,
+        icon: <Icon.Trash />,
+        danger: true,
+        apart: true,
+        onSelect: () => void remove(hit),
+      },
+    ];
+  };
+
   return (
     <div className="sy-screen">
-      <header className="sy-screen-header">
-        <h1>{t.title}</h1>
-        <span className="sy-spacer" />
-        <Switch label={t.showArchived} checked={archived} onChange={setArchived} />
-      </header>
-      <div className="sy-screen-body">
-        <div className="sy-content sy-stack">
-          <TextField
-            label={t.search}
-            hideLabel
-            type="search"
-            placeholder={t.placeholder}
-            value={query}
-            // eslint-disable-next-line jsx-a11y/no-autofocus
-            autoFocus
+      <Toolbar title={t.title}>
+        {projectOrder.length > 1 && (
+          <SelectControl
+            aria-label={strings.work.board.filterProject}
+            className="sy-history-project"
+            value={projectId}
+            options={[
+              { value: "", label: strings.work.board.allProjects },
+              ...projectOrder.map((id) => ({ value: id, label: projects[id]?.name ?? id })),
+            ]}
             onChange={(e) => {
-              setQuery(e.target.value);
+              setProjectId(e.target.value);
             }}
           />
+        )}
+        <Switch label={t.showArchived} checked={archived} onChange={setArchived} />
+      </Toolbar>
+      <div className="sy-screen-body">
+        <div className="sy-history">
+          <div className="sy-search">
+            <Icon.Search />
+            <input
+              ref={search}
+              type="search"
+              aria-label={t.search}
+              placeholder={t.placeholder}
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+              }}
+            />
+          </div>
           {hits === null ? (
-            <Spinner />
+            <EmptyState icon={<Spinner />} title={strings.ui.common.loading} />
           ) : hits.length === 0 ? (
-            <EmptyState icon={<Icon.History size={28} />} title={t.none} body={t.noneBody} />
+            <EmptyState icon={<Icon.History size={28} />} title={t.none} body={query ? undefined : t.noneBody} />
           ) : (
-            <ul className="sy-stack" style={{ listStyle: "none", padding: 0, margin: 0 }}>
-              {hits.map((h) => (
-                <li
-                  key={h.task.id}
-                  className="sy-card sy-stack"
-                  style={{ padding: "var(--sy-space-3) var(--sy-space-4)", gap: "var(--sy-space-2)" }}
-                >
-                  <div className="sy-row">
-                    <strong style={{ flex: 1 }}>{h.task.title}</strong>
-                    {h.task.archived_at != null && <span className="sy-status">{t.archivedBadge}</span>}
-                    <span className="sy-faint">
-                      {h.project_name} · {formatRelative(h.task.created_at)}
-                    </span>
-                  </div>
-                  {h.snippet && <Snippet text={h.snippet} />}
-                  <div className="sy-row">
-                    <span className="sy-faint sy-spacer">{t.workspaces(h.open_workspaces, h.workspaces)}</span>
-                    <Button size="sm" icon={<Icon.External />} onClick={() => void open(h)}>
-                      {t.open}
-                    </Button>
-                    {h.task.archived_at != null ? (
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          void act(t.restore, () => engine.call("task.unarchive", { task_id: h.task.id }), t.restored)
-                        }
-                      >
-                        {t.restore}
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          void act(t.archive, () => engine.call("task.archive", { task_id: h.task.id }), t.archived)
-                        }
-                      >
-                        {t.archive}
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      icon={<Icon.Trash />}
-                      onClick={() =>
-                        void (async () => {
-                          const ok = await confirm({
-                            title: t.deleteTitle(h.task.title),
-                            body: t.deleteBody,
-                            confirmLabel: t.delete,
-                            danger: true,
-                            typeToConfirm: "delete",
-                          });
-                          if (ok)
-                            await act(
-                              t.delete,
-                              () => engine.call("task.delete", { task_id: h.task.id, confirm: true }),
-                              t.deleted,
-                            );
-                        })()
-                      }
-                    >
-                      {t.delete}
-                    </Button>
-                  </div>
-                </li>
-              ))}
+            <ul>
+              {hits.map((h, i) => {
+                const day = formatDay(h.task.created_at);
+                const before = hits[i - 1];
+                // Found by words, the best match comes first, whatever its day.
+                const opens = !query.trim() && (!before || formatDay(before.task.created_at) !== day);
+                const statuses = became.get(h.task.id) ?? [];
+                return (
+                  // The button in the row has the same menu.
+                  // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+                  <li key={h.task.id} onContextMenu={contextMenu(t.menu(h.task.title), () => menu(h))}>
+                    {opens && <h2 className="sy-section-title">{day}</h2>}
+                    <div className="sy-history-row">
+                      <button type="button" className="sy-history-open" onClick={() => void open(h)}>
+                        <StatusMark status={statuses[0] ?? "idle"} size={16} />
+                        <span className="sy-history-text">
+                          <span className="sy-history-title">
+                            <span className="sy-truncate">
+                              <Marked text={h.task.title} query={query} />
+                            </span>
+                            {h.task.archived_at != null && <span className="sy-badge">{t.archivedBadge}</span>}
+                          </span>
+                          {h.snippet && !repeatsTitle(h.snippet, h.task.title) && <Snippet text={h.snippet} />}
+                          <span className="sy-faint sy-small">
+                            {[
+                              describeOutcomes(statuses),
+                              h.project_name,
+                              // Under its day already, unless it was found by words.
+                              query.trim() ? formatDateTime(h.task.created_at) : formatTime(h.task.created_at),
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        </span>
+                      </button>
+                      <MenuButton size="sm" label={t.menu(h.task.title)} items={menu(h)} />
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

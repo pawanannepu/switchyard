@@ -3,7 +3,9 @@
 // `mod` is Cmd on macOS and Ctrl elsewhere.
 
 import { useEffect } from "react";
+import { strings } from "../strings.ts";
 import { useLatest } from "./hooks.ts";
+import { isDialogOpen } from "./modal.ts";
 
 export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -43,6 +45,28 @@ export function formatShortcut(shortcut: string): string[] {
     .map((k) => LABELS[k] ?? k.charAt(0).toUpperCase() + k.slice(1));
 }
 
+/** The keys of a shortcut as they are said, such as "Command K" or "G then B". */
+export function sayShortcut(shortcut: string): string {
+  const { names, then } = strings.ui.keys;
+  const say = (k: string): string => {
+    if (k === "mod") return IS_MAC ? names.command : names.control;
+    return k in names ? names[k as keyof typeof names] : k.toUpperCase();
+  };
+  return shortcut
+    .split(" ")
+    .map((chord) => chord.split("+").map(say).join(" "))
+    .join(` ${then} `);
+}
+
+/** The same for `aria-keyshortcuts`, such as "Meta+Shift+O". */
+export function ariaShortcut(shortcut: string): string {
+  const name: Record<string, string> = { mod: IS_MAC ? "Meta" : "Control", ctrl: "Control" };
+  return shortcut
+    .split("+")
+    .map((k) => name[k] ?? k.charAt(0).toUpperCase() + k.slice(1))
+    .join("+");
+}
+
 function keyName(event: KeyboardEvent): string {
   const map: Record<string, string> = {
     ArrowUp: "up",
@@ -57,6 +81,16 @@ function keyName(event: KeyboardEvent): string {
   return map[event.key] ?? event.key.toLowerCase();
 }
 
+/** Keys whose character changes with Shift, by where they are on the keyboard. */
+const PLACES: Record<string, string> = { BracketLeft: "[", BracketRight: "]" };
+
+function isKey(key: string, event: KeyboardEvent): boolean {
+  if (keyName(event) === key) return true;
+  if (event.shiftKey && PLACES[event.code] === key) return true;
+  // A layout without Latin letters still has the key where "k" is.
+  return event.key.length === 1 && event.key > "\u007f" && event.code === `Key${key.toUpperCase()}`;
+}
+
 /** Whether one chord (such as "mod+shift+p") matches this key event. */
 export function matchesChord(chord: string, event: KeyboardEvent): boolean {
   const parts = chord.split("+");
@@ -67,7 +101,7 @@ export function matchesChord(chord: string, event: KeyboardEvent): boolean {
   if (want.has("shift") !== event.shiftKey && key !== "?") return false;
   if (want.has("alt") !== event.altKey) return false;
   if (IS_MAC && want.has("ctrl") !== event.ctrlKey) return false;
-  return keyName(event) === key;
+  return isKey(key, event);
 }
 
 /** Focus is in a text entry, where plain keys type rather than act. */
@@ -96,7 +130,7 @@ let pendingPrefix: { key: string; at: number } | null = null;
 const SEQUENCE_MS = 900;
 
 function onKeyDown(event: KeyboardEvent) {
-  if (event.defaultPrevented || event.isComposing) return;
+  if (event.defaultPrevented || event.isComposing || isDialogOpen()) return;
   const typing = isTyping(event.target);
   const now = Date.now();
   const prefix = pendingPrefix && now - pendingPrefix.at < SEQUENCE_MS ? pendingPrefix.key : null;

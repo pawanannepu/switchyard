@@ -4,6 +4,16 @@ Every release's notes. `pnpm release <version>` refuses a version without a sect
 
 ## Unreleased
 
+- A new interface: a board with a column each for what needs you, what is working and what waits for your turn, every open workspace in the sidebar, and a complete menu bar. The window comes back where it was.
+- A status says what an agent really waits for: your approval, your answer, help with an error, or simply your next message. Every count in the app agrees.
+- **Needs you** collects requests, questions, errors and failures from every agent. Each shows the full command or diff, why the agent asks, what led up to it, and what "always allow" would cover. Short requests can be answered on the board.
+- A terminal opens at once and shows exactly what the agent drew, an agent that ended keeps its last screen, and ⌘F searches it.
+- Gemini CLI's trust question, questions and plans are answered in switchyard like any other request, and an interrupted or refused turn no longer looks as if it still runs.
+- A key that is no longer valid shows as an error at the first refusal, not after the last retry.
+- A merge that can't succeed changes nothing and leaves the agent running. Ask the agent to resolve a conflict right there.
+- Pausing an agent no longer ends it, and a message to an agent that ended starts it again in the same session.
+- New task lists the models each agent can use right now.
+
 ## 0.1.0
 
 First release for early users.

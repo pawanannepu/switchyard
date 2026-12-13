@@ -20,7 +20,13 @@
     "protocol:check": "pnpm --filter @switchyard/protocol check",
     "boundaries:check": "node scripts/check-boundaries.mjs",
     "release:check": "node scripts/release-check.mjs",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint --max-warnings 0 .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "pnpm -r test",
+    "test:e2e": "pnpm --filter @switchyard/desktop test:e2e"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",

@@ -4,16 +4,20 @@
 import { useState } from "react";
 import type { AgentInfo } from "@switchyard/protocol";
 import { engine } from "../../engine/client.ts";
+import { Toolbar } from "../../shell/Toolbar.tsx";
 import { strings } from "../../strings.ts";
 import {
+  AgentTile,
   Banner,
   Button,
   Dialog,
   Icon,
-  IconButton,
+  MenuButton,
+  SettingsGroup,
   StatusBadge,
   TextArea,
   confirm,
+  copyText,
   toast,
   toastError,
   useCommands,
@@ -45,82 +49,57 @@ export function DetectionBadge({ agent }: { agent: AgentInfo }) {
   return <StatusBadge status="finished" label={t.unknownSignIn} />;
 }
 
-/** Run detection again and refresh the store. */
+/**
+ * Look for the agents again. Your shell's PATH is read first: what you just
+ * installed may be in a folder that is new to it.
+ */
 export async function detectAgents(): Promise<void> {
+  await engine.call("env.refresh", {});
   await engine.call("agent.detect", {});
   await loadAgents();
 }
 
-export function DetectionTable() {
-  const agents = useWorkStore((s) => s.agents).filter((a) => a.id !== "fake");
+/** Every agent switchyard knows, and whether it can run here. */
+export function DetectionList() {
+  const agents = useWorkStore((s) => s.agents).filter((a) => a.id !== "fake" && a.generic !== true);
   return (
-    <table className="sy-table">
-      <thead>
-        <tr>
-          <th scope="col">{t.name}</th>
-          <th scope="col">{t.state}</th>
-          <th scope="col">{t.version}</th>
-          <th scope="col">{t.path}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {agents.map((a) => (
-          <tr key={a.id}>
-            <td>
-              <strong>{a.display_name}</strong>
-              {a.generic === true && <span className="sy-faint"> · {t.generic}</span>}
-              {a.detection?.hint && <div className="sy-field-hint">{a.detection.hint}</div>}
-            </td>
-            <td>
-              <DetectionBadge agent={a} />
-            </td>
-            <td className="sy-mono sy-tabular">{a.detection?.version ?? ""}</td>
-            <td className="sy-mono sy-faint">{a.detection?.path ?? ""}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="sy-group-rows">
+      {agents.map((a) => (
+        <div key={a.id} className="sy-item">
+          <AgentTile id={a.id} name={a.display_name} />
+          <div className="sy-item-main">
+            <strong>{a.display_name}</strong>{" "}
+            {a.detection?.version && <span className="sy-faint sy-tabular">{a.detection.version}</span>}
+            {a.detection?.path && <div className="sy-faint sy-small sy-wrap sy-selectable">{a.detection.path}</div>}
+            {a.detection?.hint && <div className="sy-muted sy-small sy-selectable">{a.detection.hint}</div>}
+          </div>
+          <DetectionBadge agent={a} />
+        </div>
+      ))}
+    </div>
   );
 }
 
-export function DetectionActions() {
+export function CheckAgain() {
   const [busy, setBusy] = useState(false);
   return (
-    <div className="sy-row">
-      <Button
-        icon={<Icon.Restart />}
-        disabled={busy}
-        onClick={() => {
-          setBusy(true);
-          detectAgents()
-            .catch((e: unknown) => {
-              toastError(t.checkAgain, e);
-            })
-            .finally(() => {
-              setBusy(false);
-            });
-        }}
-      >
-        {busy ? t.checking : t.checkAgain}
-      </Button>
-      <Button
-        variant="ghost"
-        title={t.refreshEnvHint}
-        onClick={() => {
-          engine
-            .call("env.refresh", {})
-            .then(() => {
-              toast(t.envRefreshed);
-              setTimeout(() => void loadAgents(), 3000);
-            })
-            .catch((e: unknown) => {
-              toastError(t.refreshEnv, e);
-            });
-        }}
-      >
-        {t.refreshEnv}
-      </Button>
-    </div>
+    <Button
+      icon={<Icon.Restart />}
+      disabled={busy}
+      title={t.checkAgainHint}
+      onClick={() => {
+        setBusy(true);
+        detectAgents()
+          .catch((e: unknown) => {
+            toastError(t.checkAgain, e);
+          })
+          .finally(() => {
+            setBusy(false);
+          });
+      }}
+    >
+      {busy ? t.checking : t.checkAgain}
+    </Button>
   );
 }
 
@@ -198,7 +177,7 @@ function GenericAgents() {
   const copy = async (a: AgentInfo) => {
     try {
       const r = await engine.call("agent.config", { agent_id: a.id });
-      await navigator.clipboard.writeText(JSON.stringify(r.config, null, 2));
+      await copyText(JSON.stringify(r.config, null, 2));
       toast(g.copied);
     } catch (e) {
       toastError(g.copy(a.display_name), e);
@@ -222,32 +201,38 @@ function GenericAgents() {
   };
 
   return (
-    <section className="sy-stack" aria-labelledby="agents-generic">
-      <h2 id="agents-generic">{g.title}</h2>
-      <p className="sy-muted">{g.intro}</p>
-      {agents.length === 0 ? (
-        <p className="sy-faint">{g.none}</p>
-      ) : (
-        <ul className="sy-listbox" style={{ padding: 0 }}>
-          {agents.map((a) => (
-            <li
-              key={a.id}
-              className="sy-row sy-card"
-              style={{ padding: "var(--sy-space-2) var(--sy-space-3)", marginBottom: "var(--sy-space-2)" }}
-            >
-              <strong>{a.display_name}</strong>
-              <DetectionBadge agent={a} />
-              <span className="sy-spacer" />
-              <IconButton label={g.copy(a.display_name)} icon={<Icon.External />} onClick={() => void copy(a)} />
-              <IconButton label={g.edit(a.display_name)} icon={<Icon.Editor />} onClick={() => void open(a.id)} />
-              <IconButton label={g.remove(a.display_name)} icon={<Icon.Trash />} onClick={() => void remove(a)} />
-            </li>
-          ))}
-        </ul>
-      )}
+    <SettingsGroup id="agents-generic" title={g.title} intro={g.intro}>
+      {agents.length === 0 && <p className="sy-faint">{g.none}</p>}
+      {agents.map((a) => (
+        <div key={a.id} className="sy-item">
+          <AgentTile id={a.id} name={a.display_name} />
+          <div className="sy-item-main">
+            <strong>{a.display_name}</strong>
+            {a.detection?.hint && <div className="sy-muted sy-small sy-selectable">{a.detection.hint}</div>}
+          </div>
+          <DetectionBadge agent={a} />
+          <MenuButton
+            size="sm"
+            label={g.menu(a.display_name)}
+            items={[
+              { id: "edit", label: g.editConfig, icon: <Icon.Editor />, onSelect: () => void open(a.id) },
+              { id: "copy", label: g.copyConfig, icon: <Icon.Copy />, onSelect: () => void copy(a) },
+              {
+                id: "remove",
+                label: `${strings.ui.common.remove}…`,
+                icon: <Icon.Trash />,
+                danger: true,
+                apart: true,
+                onSelect: () => void remove(a),
+              },
+            ]}
+          />
+        </div>
+      ))}
       <div>
         <Button
-          icon={<Icon.Plus />}
+          size="sm"
+          icon={<Icon.Plus size={14} />}
           onClick={() => {
             setEditing({ id: null, text: TEMPLATE });
           }}
@@ -264,7 +249,7 @@ function GenericAgents() {
           }}
         />
       )}
-    </section>
+    </SettingsGroup>
   );
 }
 
@@ -272,16 +257,14 @@ export function AgentsScreen() {
   useCommands([{ id: "agents.detect", title: t.checkAgain, group: "view", run: () => void detectAgents() }]);
   return (
     <div className="sy-screen">
-      <header className="sy-screen-header">
-        <h1>{t.title}</h1>
-        <span className="sy-spacer" />
-        <DetectionActions />
-      </header>
+      <Toolbar title={t.title}>
+        <CheckAgain />
+      </Toolbar>
       <div className="sy-screen-body">
-        <div className="sy-content sy-stack" style={{ gap: "var(--sy-space-7)" }}>
-          <section className="sy-stack">
+        <div className="sy-page">
+          <section className="sy-group" aria-label={t.title}>
             <p className="sy-muted">{t.intro}</p>
-            <DetectionTable />
+            <DetectionList />
           </section>
           <GenericAgents />
         </div>

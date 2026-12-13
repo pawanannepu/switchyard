@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { strings } from "../strings.ts";
 import { Button, TextField } from "./controls.tsx";
 import { useLatest } from "./hooks.ts";
+import { dialogOpened } from "./modal.ts";
 
 export interface DialogProps {
   title: ReactNode;
@@ -18,7 +19,15 @@ export interface DialogProps {
   description?: ReactNode;
   /** Where focus starts; the first focusable element otherwise. */
   initialFocus?: React.RefObject<HTMLElement | null>;
+  /**
+   * Where focus goes after it closes; where it was before otherwise. WebKit
+   * doesn't focus a button you click, so a dialog that must lead back to its
+   * button names it.
+   */
+  returnFocus?: HTMLElement | null;
   className?: string;
+  /** Shown above the title. */
+  top?: ReactNode;
   /** Hide the visible title (it still names the dialog). */
   hideTitle?: boolean;
 }
@@ -31,18 +40,22 @@ export function Dialog({
   size = "md",
   description,
   initialFocus,
+  returnFocus,
   className,
+  top,
   hideTitle = false,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descId = useId();
   const closeRef = useLatest(onClose);
+  const returnRef = useLatest(returnFocus);
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const closed = dialogOpened();
     if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
     if (initialFocus?.current) initialFocus.current.focus();
     const onCancel = (event: Event) => {
@@ -50,12 +63,18 @@ export function Dialog({
       closeRef.current();
     };
     dialog.addEventListener("cancel", onCancel);
+    const focusBack = () => {
+      const back = returnRef.current ?? opener;
+      if (back?.isConnected) back.focus();
+    };
     return () => {
       dialog.removeEventListener("cancel", onCancel);
+      closed();
+      // The page behind can't take the focus before this.
       if (dialog.open) dialog.close();
-      if (opener?.isConnected) opener.focus();
+      focusBack();
     };
-  }, [initialFocus, closeRef]);
+  }, [initialFocus, closeRef, returnRef]);
 
   return (
     <dialog
@@ -66,6 +85,7 @@ export function Dialog({
       {...(description ? { "aria-describedby": descId } : {})}
     >
       <div className="sy-dialog-inner">
+        {top}
         <header className="sy-dialog-header">
           <h2 id={titleId} className={hideTitle ? "sy-visually-hidden" : undefined}>
             {title}
@@ -129,6 +149,7 @@ export function ConfirmHost() {
 function ConfirmDialog({ request }: { request: PendingConfirm }) {
   const c = strings.ui.common;
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
   const [typed, setTyped] = useState("");
   const [chosen, setChosen] = useState<Record<string, boolean>>(() =>
     Object.fromEntries((request.options ?? []).map((o) => [o.id, o.initial])),
@@ -145,7 +166,8 @@ function ConfirmDialog({ request }: { request: PendingConfirm }) {
       onClose={() => {
         finish(null);
       }}
-      initialFocus={cancelRef}
+      // Return does the thing you asked for, unless it can't be undone.
+      initialFocus={request.danger ? cancelRef : confirmRef}
       footer={
         <>
           <Button
@@ -157,6 +179,7 @@ function ConfirmDialog({ request }: { request: PendingConfirm }) {
             {c.cancel}
           </Button>
           <Button
+            ref={confirmRef}
             variant={request.danger ? "danger" : "primary"}
             disabled={blocked}
             onClick={() => {
@@ -184,7 +207,7 @@ function ConfirmDialog({ request }: { request: PendingConfirm }) {
         ))}
         {request.typeToConfirm !== undefined && (
           <TextField
-            label={`Type ${request.typeToConfirm} to confirm`}
+            label={c.typeToConfirm(request.typeToConfirm)}
             value={typed}
             autoComplete="off"
             spellCheck={false}

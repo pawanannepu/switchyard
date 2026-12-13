@@ -358,6 +358,86 @@
       ],
       "type": "object"
     },
+    "AgentModel": {
+      "description": "A model an agent says it can use.",
+      "properties": {
+        "description": {
+          "description": "One line about it, when the agent gave one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "What the agent's `model` option takes.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name for people, when the agent gave one other than the id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "AgentModelsParams": {
+      "additionalProperties": false,
+      "description": "`agent.models` params.",
+      "properties": {
+        "agent_id": {
+          "description": "The agent to ask.",
+          "type": "string"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ask with this project's variables set, as its agent runs have them\n(an API key there can decide which models the agent has)."
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "type": "object"
+    },
+    "AgentModelsResult": {
+      "description": "`agent.models` result: the agent's own answer at this moment, never a\nlist switchyard ships.",
+      "properties": {
+        "models": {
+          "description": "The models it can use now, in the agent's order.",
+          "items": {
+            "$ref": "#/$defs/AgentModel"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "description": "Why there is no list, in one line for people. Absent when there is one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "takes_model": {
+          "description": "Whether the agent's command passes a chosen model on. False for a\ngeneric agent whose config has no `{model}`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "models",
+        "takes_model"
+      ],
+      "type": "object"
+    },
     "AgentRef": {
       "description": "Params naming one agent.",
       "properties": {
@@ -516,6 +596,20 @@
     "Approval": {
       "description": "A permission request from a run.",
       "properties": {
+        "always": {
+          "description": "Allowed from now on, not just this once.",
+          "type": "boolean"
+        },
+        "answers": {
+          "description": "What was answered, for a question: one list per question.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
         "decided_at": {
           "description": "When it left `pending`.",
           "format": "int64",
@@ -543,7 +637,7 @@
           ]
         },
         "detail": {
-          "description": "The kind's fields (`command` and `cwd`, `path` and `diff`, `url`,\n`server`, `tool` and `input`), plus the agent's `raw` payload and\n`raw_truncated: true` when it was cut to fit 64 KiB. May hold secrets\nthe agent was about to use; mask it on display."
+          "description": "The kind's fields (`command` and `cwd`, `path` and `diff`, `url`,\n`server`, `tool` and `input`, `questions`, `plan`), why the agent asks\n(`reason`) and what \"always allow\" would cover (`always`) when it said,\nplus its `raw` payload and `raw_truncated: true` when that was cut to\nfit 64 KiB. May hold secrets the agent was about to use."
         },
         "id": {
           "$ref": "#/$defs/ApprovalId",
@@ -614,6 +708,65 @@
       ],
       "type": "object"
     },
+    "ApprovalHistoryParams": {
+      "additionalProperties": false,
+      "description": "`approval.history` params.",
+      "properties": {
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only approvals decided before this one (a page's last approval)."
+        },
+        "limit": {
+          "description": "Page size: absent or 0 means 100, capped at 500.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "workspace_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkspaceId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only this workspace's approvals."
+        }
+      },
+      "type": "object"
+    },
+    "ApprovalHistoryResult": {
+      "description": "`approval.history` result, newest decision first.",
+      "properties": {
+        "approvals": {
+          "description": "The page.",
+          "items": {
+            "$ref": "#/$defs/ApprovalRecord"
+          },
+          "type": "array"
+        },
+        "has_more": {
+          "description": "True when older ones match after this page.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "approvals",
+        "has_more"
+      ],
+      "type": "object"
+    },
     "ApprovalId": {
       "description": "Identifies an approval (`apr_` plus 32 hex digits).",
       "type": "string"
@@ -639,6 +792,26 @@
         {
           "const": "mcp_tool",
           "description": "Call an MCP tool.",
+          "type": "string"
+        },
+        {
+          "const": "question",
+          "description": "Answer questions.",
+          "type": "string"
+        },
+        {
+          "const": "plan",
+          "description": "Go ahead with a plan.",
+          "type": "string"
+        },
+        {
+          "const": "folder",
+          "description": "Use a folder outside the workspace.",
+          "type": "string"
+        },
+        {
+          "const": "trust",
+          "description": "Trust the folder it starts in.",
           "type": "string"
         },
         {
@@ -750,10 +923,57 @@
       ],
       "type": "object"
     },
+    "ApprovalRecord": {
+      "description": "A decided approval with where it came from.",
+      "properties": {
+        "agent_id": {
+          "description": "The agent that asked.",
+          "type": "string"
+        },
+        "approval": {
+          "$ref": "#/$defs/Approval",
+          "description": "The approval."
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "Its project."
+        },
+        "project_name": {
+          "description": "The project's name.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Its task's title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval",
+        "agent_id",
+        "title",
+        "project_id",
+        "project_name"
+      ],
+      "type": "object"
+    },
     "ApprovalRespondParams": {
       "additionalProperties": false,
       "description": "`approval.respond` params.",
       "properties": {
+        "always": {
+          "description": "Also allow what the approval's `detail.always` names, from now on.\nOnly valid when it has one.",
+          "type": "boolean"
+        },
+        "answers": {
+          "description": "The answers to a question: one list per question, none empty.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
         "approval_id": {
           "$ref": "#/$defs/ApprovalId",
           "description": "The approval to answer (it must be `pending`)."
@@ -848,6 +1068,21 @@
           "type": "string"
         },
         {
+          "const": "question",
+          "description": "The agent asked a question.",
+          "type": "string"
+        },
+        {
+          "const": "turn_done",
+          "description": "The agent finished its turn.",
+          "type": "string"
+        },
+        {
+          "const": "agent_error",
+          "description": "The agent's turn ended on an error.",
+          "type": "string"
+        },
+        {
           "const": "finished",
           "description": "The agent finished.",
           "type": "string"
@@ -858,6 +1093,35 @@
           "type": "string"
         }
       ]
+    },
+    "ChangeStats": {
+      "description": "How much a worktree changed against its base commit.",
+      "properties": {
+        "additions": {
+          "description": "Lines added.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deletions": {
+          "description": "Lines removed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "Files changed, added or removed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files",
+        "additions",
+        "deletions"
+      ],
+      "type": "object"
     },
     "CiCheck": {
       "description": "One CI check.",
@@ -1412,13 +1676,33 @@
           "type": "string"
         },
         {
+          "const": "needs_approval",
+          "description": "The agent waits for your permission.",
+          "type": "string"
+        },
+        {
+          "const": "needs_answer",
+          "description": "The agent asked something only you can answer.",
+          "type": "string"
+        },
+        {
+          "const": "agent_error",
+          "description": "The agent's last turn ended on an error, such as an expired key.",
+          "type": "string"
+        },
+        {
           "const": "waiting_input",
-          "description": "The agent needs you.",
+          "description": "The agent waits for you, and nothing says why.",
+          "type": "string"
+        },
+        {
+          "const": "turn_done",
+          "description": "The agent finished its turn and is ready for your reply or review.",
           "type": "string"
         },
         {
           "const": "finished",
-          "description": "The agent finished.",
+          "description": "The agent finished and ended.",
           "type": "string"
         },
         {
@@ -1487,6 +1771,15 @@
             }
           ],
           "description": "How the login environment (what agents run with) was found. Absent\nuntil the first capture finishes. Optional, like `storage`."
+        },
+        "needs_you": {
+          "description": "Workspaces that need you, counted like everywhere else (spec 0032,\nAC-3). Optional, like `storage`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "pid": {
           "description": "The engine's process id.",
@@ -1984,6 +2277,13 @@
                   ],
                   "description": "The run it resumes."
                 },
+                "script": {
+                  "description": "The script's name, unless an agent runs.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "$ref": "#/$defs/RunStatus",
                   "description": "Always `queued`."
@@ -2015,6 +2315,13 @@
                   "description": "When it changed, Unix ms UTC.",
                   "format": "int64",
                   "type": "integer"
+                },
+                "end_detail": {
+                  "description": "More about why it ended, in a line, when more is known: what kept\nit from starting, or the last thing a failed one said.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "end_reason": {
                   "description": "Why it ended, on a terminal status (`exited`, `user_stop`, `engine_restart`, `spawn_failed`, `limit_exceeded`, `supervisor_error`, ...).",
@@ -2715,6 +3022,13 @@
                   ],
                   "description": "The run it resumes."
                 },
+                "script": {
+                  "description": "The script's name, unless an agent runs.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "$ref": "#/$defs/RunStatus",
                   "description": "Always `queued`."
@@ -2746,6 +3060,13 @@
                   "description": "When it changed, Unix ms UTC.",
                   "format": "int64",
                   "type": "integer"
+                },
+                "end_detail": {
+                  "description": "More about why it ended, in a line, when more is known: what kept\nit from starting, or the last thing a failed one said.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "end_reason": {
                   "description": "Why it ended, on a terminal status (`exited`, `user_stop`, `engine_restart`, `spawn_failed`, `limit_exceeded`, `supervisor_error`, ...).",
@@ -3071,6 +3392,14 @@
     "EventSinceParams": {
       "description": "`event.since` params: journal events after a cursor. Set filters combine with AND.",
       "properties": {
+        "before": {
+          "description": "Read backwards instead: the newest matching events with an `id` below\nthis (and above `cursor`). `has_more` then means older ones match too;\npass the first event's id to get them.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "cursor": {
           "description": "Return events with `id` above this; 0 for the start. Negative is invalid.",
           "format": "int64",
@@ -3496,6 +3825,154 @@
         "hits"
       ],
       "type": "object"
+    },
+    "HostCommand": {
+      "description": "`host.command` notification: a command was chosen in the menu bar.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/HostCommandId",
+          "description": "Which one."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "HostCommandId": {
+      "description": "A command the app's menu bar offers. Its wire name is the id the UI\nregistered the command under.",
+      "oneOf": [
+        {
+          "const": "task.new",
+          "description": "Start a task.",
+          "type": "string"
+        },
+        {
+          "const": "project.add",
+          "description": "Add a project.",
+          "type": "string"
+        },
+        {
+          "const": "nav.settings",
+          "description": "Open the settings.",
+          "type": "string"
+        },
+        {
+          "const": "terminal.find",
+          "description": "Find text in the terminal on screen.",
+          "type": "string"
+        },
+        {
+          "const": "palette.open",
+          "description": "Open the command palette.",
+          "type": "string"
+        },
+        {
+          "const": "help.shortcuts",
+          "description": "List the keyboard shortcuts.",
+          "type": "string"
+        },
+        {
+          "const": "view.sidebar",
+          "description": "Show or hide the sidebar.",
+          "type": "string"
+        },
+        {
+          "const": "board.view-terminals",
+          "description": "Show the board as cards or as terminals.",
+          "type": "string"
+        },
+        {
+          "const": "nav.home",
+          "description": "Go to the board.",
+          "type": "string"
+        },
+        {
+          "const": "nav.inbox",
+          "description": "Go to what needs you.",
+          "type": "string"
+        },
+        {
+          "const": "nav.history",
+          "description": "Go to the history.",
+          "type": "string"
+        },
+        {
+          "const": "nav.usage",
+          "description": "Go to the usage.",
+          "type": "string"
+        },
+        {
+          "const": "nav.agents",
+          "description": "Go to the agents.",
+          "type": "string"
+        },
+        {
+          "const": "ws.next",
+          "description": "Go to the next open workspace.",
+          "type": "string"
+        },
+        {
+          "const": "ws.previous",
+          "description": "Go to the previous open workspace.",
+          "type": "string"
+        },
+        {
+          "const": "ws.focus-message",
+          "description": "Go to the message box.",
+          "type": "string"
+        },
+        {
+          "const": "ws.focus-terminal",
+          "description": "Go to the terminal.",
+          "type": "string"
+        },
+        {
+          "const": "ws.interrupt",
+          "description": "Interrupt the agent's turn.",
+          "type": "string"
+        },
+        {
+          "const": "ws.pause",
+          "description": "Pause the agent, or let it go on.",
+          "type": "string"
+        },
+        {
+          "const": "ws.stop",
+          "description": "Stop the agent.",
+          "type": "string"
+        },
+        {
+          "const": "ws.resume",
+          "description": "Resume the agent's conversation.",
+          "type": "string"
+        },
+        {
+          "const": "ws.restart",
+          "description": "Start the agent again.",
+          "type": "string"
+        },
+        {
+          "const": "ws.open-editor",
+          "description": "Open the worktree in the editor.",
+          "type": "string"
+        },
+        {
+          "const": "ws.open-terminal",
+          "description": "Open the worktree in the terminal app.",
+          "type": "string"
+        },
+        {
+          "const": "ws.merge",
+          "description": "Merge the workspace.",
+          "type": "string"
+        },
+        {
+          "const": "ws.discard",
+          "description": "Discard the workspace.",
+          "type": "string"
+        }
+      ]
     },
     "HostConnection": {
       "description": "`host.connection` notification, sent by the app host (or dev bridge) to the UI\nwhenever the engine connection changes, and once on subscribe.",
@@ -4647,8 +5124,18 @@
       "type": "object"
     },
     "RunAttachResult": {
-      "description": "`run.attach` result: the replay of the run's ring buffer.",
+      "description": "`run.attach` result: the run's terminal as it is now.",
       "properties": {
+        "cols": {
+          "description": "The terminal's width, in character cells.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "end_offset": {
           "description": "Total bytes the run has produced at the end of the replay. Drop any live byte below this.",
           "format": "uint64",
@@ -4656,13 +5143,37 @@
           "type": "integer"
         },
         "replay_b64": {
-          "description": "The latest output, up to 2 MiB, base64.",
+          "description": "Bytes that draw it, scrollback included, on an empty terminal of\n`cols` by `rows`, base64. Output that follows continues it.",
           "type": "string"
+        },
+        "rows": {
+          "description": "The terminal's height, in character cells.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
         "replay_b64",
         "end_offset"
+      ],
+      "type": "object"
+    },
+    "RunDetachParams": {
+      "additionalProperties": false,
+      "description": "`run.detach` params. Returns `{}`, also when you weren't attached.",
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run to stop watching."
+        }
+      },
+      "required": [
+        "run_id"
       ],
       "type": "object"
     },
@@ -4843,6 +5354,35 @@
       ],
       "type": "object"
     },
+    "RunResized": {
+      "description": "`run.resized` notification, to the clients attached to the run.",
+      "properties": {
+        "cols": {
+          "description": "The new width, in character cells.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "description": "The new height, in character cells.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "run_id": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "run_id",
+        "cols",
+        "rows"
+      ],
+      "type": "object"
+    },
     "RunResyncNeeded": {
       "description": "`run.resync_needed` notification: this client fell behind; attach again.",
       "properties": {
@@ -4853,6 +5393,54 @@
       },
       "required": [
         "run_id"
+      ],
+      "type": "object"
+    },
+    "RunScreenParams": {
+      "additionalProperties": false,
+      "description": "`run.screen` params.",
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run, live or ended."
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "type": "object"
+    },
+    "RunScreenResult": {
+      "description": "`run.screen` result: what the run's terminal showed last.",
+      "properties": {
+        "cols": {
+          "description": "The terminal's width, in character cells.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data_b64": {
+          "description": "Bytes that draw it on an empty terminal of that size, base64.",
+          "type": "string"
+        },
+        "full_screen": {
+          "description": "A full screen program drew it, so this is its last frame. Otherwise\nthe scrollback is included.",
+          "type": "boolean"
+        },
+        "rows": {
+          "description": "The terminal's height, in character cells.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cols",
+        "rows",
+        "full_screen",
+        "data_b64"
       ],
       "type": "object"
     },
@@ -5621,6 +6209,12 @@
     "TaskHitInfo": {
       "description": "One task found.",
       "properties": {
+        "merged_workspaces": {
+          "description": "Those that were merged. The others were discarded.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "open_workspaces": {
           "description": "Those still open.",
           "format": "uint32",
@@ -5653,13 +6247,43 @@
         "task",
         "project_name",
         "workspaces",
-        "open_workspaces"
+        "open_workspaces",
+        "merged_workspaces"
       ],
       "type": "object"
     },
     "TaskId": {
       "description": "Identifies a task (the intent: a prompt worked on in one or more workspaces).",
       "type": "string"
+    },
+    "TaskProgress": {
+      "description": "An agent's own task list, counted.",
+      "properties": {
+        "current": {
+          "description": "The task it works on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "done": {
+          "description": "Tasks done.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "description": "Tasks in all.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "done",
+        "total"
+      ],
+      "type": "object"
     },
     "TaskRef": {
       "description": "Params naming one task.",
@@ -5960,6 +6584,17 @@
           "description": "The git branch.",
           "type": "string"
         },
+        "changes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangeStats"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What changed in the worktree so far, when known."
+        },
         "ci": {
           "description": "Its open pull request's CI: `pass`, `fail` or `pending` (spec 0024).",
           "type": [
@@ -5990,6 +6625,13 @@
             }
           ],
           "description": "The workspace whose agent created it, when an agent did (spec 0028)."
+        },
+        "detail": {
+          "description": "One line about the status: what the agent runs, asks, is stuck on, or\nsaid last.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "error": {
           "description": "Why preparation failed, when it did.",
@@ -6031,6 +6673,11 @@
             "null"
           ]
         },
+        "needs_you": {
+          "default": false,
+          "description": "It can't go on without you. Everything that counts workspaces that\nneed you counts exactly these.",
+          "type": "boolean"
+        },
         "outcome": {
           "anyOf": [
             {
@@ -6041,6 +6688,24 @@
             }
           ],
           "description": "Comparison result."
+        },
+        "pending_approvals": {
+          "default": 0,
+          "description": "Approvals and questions that wait for you.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskProgress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How far the agent is through its own task list."
         },
         "project_id": {
           "$ref": "#/$defs/ProjectId",
@@ -6059,6 +6724,14 @@
         "status": {
           "$ref": "#/$defs/DisplayStatus",
           "description": "The derived status."
+        },
+        "status_since": {
+          "description": "When the status began, Unix ms, while an agent is live.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "task_id": {
           "$ref": "#/$defs/TaskId",
@@ -6724,6 +7397,7 @@
     "InvalidParams": -32602,
     "InvalidRequest": -32600,
     "MergeConflict": -32033,
+    "MessageTooLarge": -32012,
     "MethodNotFound": -32601,
     "NotAGitRepo": -32021,
     "NotAllowedForClient": -32002,
@@ -6746,10 +7420,10 @@
   },
   "x-limits": {
     "client_queue_bytes": 8388608,
+    "max_engine_line_bytes": 33554432,
     "max_input_bytes": 65536,
     "max_line_bytes": 1048576,
-    "max_log_read_bytes": 262144,
-    "max_replay_bytes": 2097152
+    "max_log_read_bytes": 262144
   },
   "x-methods": [
     {
@@ -6801,6 +7475,15 @@
       "dev_only": false,
       "direction": "client_to_engine",
       "kind": "request",
+      "name": "run.detach",
+      "params": "RunDetachParams",
+      "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
       "name": "run.input",
       "params": "RunInputParams",
       "result": "Empty",
@@ -6813,6 +7496,24 @@
       "name": "run.resize",
       "params": "RunResizeParams",
       "result": "Empty",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "run.screen",
+      "params": "RunScreenParams",
+      "result": "RunScreenResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "engine_to_client",
+      "kind": "notification",
+      "name": "run.resized",
+      "params": "RunResized",
+      "result": null,
       "stable": false
     },
     {
@@ -6909,6 +7610,15 @@
       "dev_only": false,
       "direction": "client_to_engine",
       "kind": "request",
+      "name": "agent.models",
+      "params": "AgentModelsParams",
+      "result": "AgentModelsResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
       "name": "env.refresh",
       "params": "Empty",
       "result": "EnvRefreshResult",
@@ -6921,6 +7631,15 @@
       "name": "approval.list",
       "params": "ApprovalListParams",
       "result": "ApprovalListResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "approval.history",
+      "params": "ApprovalHistoryParams",
+      "result": "ApprovalHistoryResult",
       "stable": false
     },
     {
@@ -7150,6 +7869,15 @@
     },
     {
       "dev_only": false,
+      "direction": "client_to_engine",
+      "kind": "request",
+      "name": "workspace.interrupt",
+      "params": "WorkspaceRef",
+      "result": "WorkspaceResult",
+      "stable": false
+    },
+    {
+      "dev_only": false,
       "direction": "engine_to_client",
       "kind": "notification",
       "name": "workspace.changed",
@@ -7199,6 +7927,15 @@
       "kind": "notification",
       "name": "host.navigate",
       "params": "HostNavigate",
+      "result": null,
+      "stable": false
+    },
+    {
+      "dev_only": false,
+      "direction": "host_to_client",
+      "kind": "notification",
+      "name": "host.command",
+      "params": "HostCommand",
       "result": null,
       "stable": false
     },
@@ -7673,6 +8410,6 @@
   ],
   "x-protocol": {
     "major": 1,
-    "minor": 3
+    "minor": 5
   }
 }

@@ -1,109 +1,290 @@
-/* The workspace screen: header, tabs, terminal, changes (spec 0007). */
+/* The workspace screen: terminal, changes, activity and the dock (specs 0007,
+   0017, 0032, 0033). */
 
-.sy-ws-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sy-space-1);
-  padding: var(--sy-space-3) var(--sy-space-4) 0;
-  background: var(--sy-surface);
+.sy-ws-bar {
+  container-type: inline-size;
+  flex: none;
 }
 
-.sy-ws-head-row {
+.sy-ws-bar > div {
   display: flex;
   align-items: center;
-  gap: var(--sy-space-2);
+  gap: var(--sy-space-5);
   min-width: 0;
+  height: 40px;
+  padding: 0 var(--sy-space-3) 0 10px;
 }
 
-.sy-ws-head h1 {
-  font-size: var(--sy-text-lg);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.sy-ws-bar .sy-tablist {
+  flex: none;
 }
 
 .sy-ws-meta {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1;
   align-items: center;
-  gap: var(--sy-space-1) var(--sy-space-4);
+  justify-content: flex-end;
+  gap: 14px;
+  min-width: 0;
   color: var(--sy-text-muted);
   font-size: var(--sy-text-sm);
 }
 
-.sy-ws-meta span {
+.sy-ws-meta > span,
+.sy-ws-meta > button {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 5px;
 }
 
-.sy-ws-panel {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+/* The longest of them, and the one that gives way. */
+.sy-ws-meta > .sy-ws-branch {
+  flex: 0 1 auto;
+  min-width: 60px;
 }
 
-.sy-tabpanel {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+.sy-ws-meta > button {
+  height: 22px;
+  padding: 0 6px;
+  margin: 0 -6px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  cursor: default;
 }
 
-.sy-term-wrap {
+.sy-ws-meta > button:hover {
+  background: var(--sy-surface-hover);
+  color: var(--sy-text);
+}
+
+.sy-ws-meta svg {
+  flex: none;
+}
+
+.sy-ws-meta .sy-field {
+  flex: none;
+}
+
+/* The tabs come first. The facts are in the toolbar's menu and on the board,
+   too, so they make room in a narrow window. */
+@container (max-width: 960px) {
+  .sy-ws-meta > span {
+    display: none;
+  }
+}
+
+@container (max-width: 700px) {
+  .sy-ws-meta > .sy-ws-branch {
+    display: none;
+  }
+}
+
+.sy-ws-notice {
+  padding: 0 var(--sy-space-3) var(--sy-space-2);
+}
+
+/* ---- Terminal: a screen of its own ---- */
+.sy-term {
   position: relative;
-  flex: 1;
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-height: 0;
+  margin: 0 10px;
+  padding: 10px 4px 8px 12px;
+  border-radius: var(--sy-radius-lg);
   background: var(--sy-terminal-bg);
+  box-shadow: 0 0 0 var(--sy-hairline) var(--sy-border);
+  color: var(--sy-terminal-text);
+  overflow: hidden;
+}
+
+.sy-term:focus-within {
+  box-shadow:
+    0 0 0 1px var(--sy-focus),
+    0 0 0 4px var(--sy-focus-halo);
 }
 
 .sy-term-host {
   flex: 1;
   min-height: 0;
-  padding: var(--sy-space-2) 0 0 var(--sy-space-2);
+  min-width: 0;
+  overflow: hidden;
 }
 
-.sy-followup {
+.sy-find {
+  position: absolute;
+  top: 8px;
+  right: 18px;
+  z-index: 5;
   display: flex;
-  gap: var(--sy-space-2);
-  align-items: flex-end;
-  padding: var(--sy-space-2) var(--sy-space-3);
-  border-top: 1px solid var(--sy-border);
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--sy-radius-lg);
+  background: var(--sy-surface-raised);
+  box-shadow: var(--sy-shadow-raised);
+  color: var(--sy-text);
+}
+
+.sy-find input {
+  width: 190px;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  background: none;
+  outline: none;
+}
+
+.sy-find input::placeholder {
+  color: var(--sy-text-faint);
+  opacity: 1;
+}
+
+.sy-find-count {
+  min-width: 62px;
+  padding-right: 4px;
+  color: var(--sy-text-faint);
+  font-size: var(--sy-text-sm);
+  text-align: right;
+}
+
+.sy-term-link {
+  position: absolute;
+  bottom: 8px;
+  left: 10px;
+  z-index: 4;
+  display: flex;
+  gap: 8px;
+  max-width: 70%;
+  padding: 3px 9px;
+  border-radius: var(--sy-radius-md);
+  background: var(--sy-terminal-raised);
+  box-shadow: 0 0 0 1px var(--sy-terminal-border);
+  font-size: var(--sy-text-sm);
+  pointer-events: none;
+}
+
+.sy-term-link-hint {
+  flex: none;
+  color: var(--sy-terminal-text-faint);
+}
+
+.sy-button.sy-term-latest {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  z-index: 4;
+  translate: -50% 0;
+  border-radius: var(--sy-radius-pill);
+  background: var(--sy-terminal-raised);
+  box-shadow: var(--sy-terminal-shadow);
+  color: var(--sy-terminal-text);
+}
+
+.sy-button.sy-term-latest:hover:not(:disabled) {
+  background: var(--sy-terminal-hover);
+}
+
+.sy-term-paused {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sy-space-3);
+  background: var(--sy-terminal-veil);
+  text-align: center;
+}
+
+/* ---- Dock: the agent's request, or a message for it ---- */
+.sy-dock {
+  flex: none;
+  padding: 10px;
+}
+
+.sy-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 8px 8px 12px;
+  border-radius: var(--sy-radius-lg);
   background: var(--sy-surface);
+  box-shadow: var(--sy-shadow-card);
 }
 
-.sy-followup .sy-field {
-  flex: 1;
+.sy-composer:focus-within {
+  box-shadow:
+    0 0 0 1px var(--sy-focus),
+    0 0 0 4px var(--sy-focus-halo);
 }
 
-.sy-followup textarea {
-  min-height: 34px;
-  max-height: 160px;
+.sy-composer textarea {
+  width: 100%;
+  min-height: 20px;
+  padding: 0;
+  border: none;
+  background: none;
+  line-height: 1.5;
+  outline: none;
+  resize: none;
 }
 
-.sy-ws-closed {
-  padding: var(--sy-space-4);
+.sy-composer textarea::placeholder {
+  color: var(--sy-text-faint);
+  opacity: 1;
 }
 
-/* ---- diff ---- */
+.sy-composer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sy-composer-hint {
+  color: var(--sy-text-faint);
+  font-size: var(--sy-text-sm);
+}
+
+.sy-composer-hint[data-blocked="true"] {
+  color: var(--sy-status-waiting);
+}
+
+.sy-button.sy-composer-send {
+  border-radius: 50%;
+}
+
+/* ---- Files named in a dialog ---- */
+.sy-paths {
+  margin: var(--sy-space-3) 0 0;
+  padding-left: 11px;
+  max-height: 200px;
+  list-style: none;
+}
+
+/* ---- Diff ---- */
 .sy-diff {
+  container: diff / inline-size;
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  border-top: 1px solid var(--sy-border-soft);
 }
 
 .sy-diff-bar {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--sy-space-3);
-  padding: var(--sy-space-2) var(--sy-space-3);
-  border-bottom: 1px solid var(--sy-border);
-  background: var(--sy-surface);
+  min-height: 38px;
+  padding: 0 10px 0 var(--sy-space-4);
+  border-bottom: 1px solid var(--sy-border-soft);
   font-size: var(--sy-text-sm);
 }
 
@@ -115,33 +296,70 @@
 
 .sy-diff-files {
   flex: none;
-  width: 280px;
+  width: 272px;
   overflow: auto;
-  border-right: 1px solid var(--sy-border);
-  background: var(--sy-surface);
+  border-right: 1px solid var(--sy-border-soft);
 }
 
 .sy-diff-files .sy-option {
-  font-size: var(--sy-text-sm);
+  min-height: 28px;
+  gap: 7px;
+}
+
+/* Code needs the width, so in a narrow window the files go above it. */
+@container diff (max-width: 760px) {
+  .sy-diff-body {
+    flex-direction: column;
+  }
+
+  .sy-diff-files {
+    width: auto;
+    max-height: 34%;
+    border-right: 0;
+    border-bottom: 1px solid var(--sy-border-soft);
+  }
+}
+
+.sy-diff-kind {
+  flex: none;
+  width: 14px;
+  font-family: var(--sy-font-mono);
+  font-size: var(--sy-text-xs);
+  font-weight: var(--sy-weight-bold);
+  text-align: center;
+  color: var(--sy-status-waiting);
+}
+
+.sy-diff-kind[data-kind="added"] {
+  color: var(--sy-status-finished);
+}
+
+.sy-diff-kind[data-kind="deleted"] {
+  color: var(--sy-status-failed);
+}
+
+.sy-diff-kind[data-kind="renamed"] {
+  color: var(--sy-status-running);
 }
 
 .sy-diff-main {
   flex: 1;
   min-width: 0;
   overflow: auto;
+  background: var(--sy-surface);
 }
 
 .sy-diff-stat {
+  flex: none;
   font-size: var(--sy-text-sm);
-  white-space: nowrap;
 }
 
 .sy-add {
-  color: var(--sy-diff-add-text);
+  color: var(--sy-status-finished);
 }
 
 .sy-del {
-  color: var(--sy-diff-del-text);
+  color: var(--sy-status-failed);
 }
 
 .sy-file-diff-head {
@@ -150,54 +368,47 @@
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: var(--sy-space-3);
+  gap: var(--sy-space-2);
   padding: var(--sy-space-2) var(--sy-space-3);
-  border-bottom: 1px solid var(--sy-border);
-  background: var(--sy-surface-raised);
-  font-size: var(--sy-text-sm);
+  border-bottom: 1px solid var(--sy-border-soft);
+  background: var(--sy-surface);
 }
 
 .sy-diff-table {
   width: 100%;
   border-collapse: collapse;
   font-family: var(--sy-font-mono);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: var(--sy-text-sm);
+  line-height: 1.55;
 }
 
 .sy-hunk-head td {
-  padding: var(--sy-space-1) var(--sy-space-3);
+  /* As wide as the code, however long the header is. */
+  max-width: 0;
+  padding: 2px var(--sy-space-3);
   background: var(--sy-surface-sunken);
-  border-top: 1px solid var(--sy-border);
-  border-bottom: 1px solid var(--sy-border);
-  font-family: var(--sy-font);
+}
+
+.sy-hunk-head:focus-visible {
+  outline-offset: -2px;
 }
 
 .sy-line-no {
   width: 1%;
-  min-width: 44px;
-  padding: 0 var(--sy-space-2);
-  text-align: right;
+  min-width: 38px;
+  padding: 0 8px;
   color: var(--sy-text-faint);
-  user-select: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
   -webkit-user-select: none;
-  vertical-align: top;
-  white-space: nowrap;
+  user-select: none;
 }
 
 .sy-line-text {
   position: relative;
-  padding: 0 var(--sy-space-3) 0 var(--sy-space-1);
+  padding: 0 var(--sy-space-3) 0 4px;
   white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.sy-line-marker {
-  display: inline-block;
-  width: 1.2em;
-  color: var(--sy-text-faint);
-  user-select: none;
-  -webkit-user-select: none;
+  overflow-wrap: anywhere;
 }
 
 .sy-line[data-kind="add"] {
@@ -216,23 +427,213 @@
   color: var(--sy-diff-del-text);
 }
 
+.sy-line-marker {
+  display: inline-block;
+  width: 14px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.sy-line-no,
+.sy-line-text {
+  vertical-align: top;
+}
+
 .sy-line-gutter {
   position: absolute;
-  left: -22px;
-  top: 0;
+  top: 1px;
+  left: -20px;
   opacity: 0;
 }
 
 .sy-line:hover .sy-line-gutter,
-.sy-line-gutter:focus-within {
+.sy-line-gutter:focus-within,
+.sy-line-gutter:has(:checked) {
   opacity: 1;
 }
 
+.sy-line-gutter input {
+  width: 13px;
+  height: 13px;
+  margin: 2px 0 0;
+  accent-color: var(--sy-accent);
+}
+
 .sy-line-after td {
-  padding: var(--sy-space-2) var(--sy-space-3) var(--sy-space-2) 100px;
+  padding: 10px var(--sy-space-4) 10px 92px;
   background: var(--sy-surface);
-  border-top: 1px solid var(--sy-border);
-  border-bottom: 1px solid var(--sy-border);
+  box-shadow:
+    inset 0 1px 0 var(--sy-border-soft),
+    inset 0 -1px 0 var(--sy-border-soft);
   font-family: var(--sy-font);
   font-size: var(--sy-text-md);
+}
+
+/* What you can do with a change shows when you are at it. */
+.sy-hunk-head .sy-button[data-variant="ghost"] {
+  opacity: 0;
+}
+
+.sy-hunk:hover .sy-hunk-head .sy-button,
+.sy-hunk:focus-within .sy-hunk-head .sy-button {
+  opacity: 1;
+}
+
+/* ---- Activity: what happened, in order ---- */
+.sy-activity {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--sy-border-soft);
+}
+
+.sy-activity-bar {
+  flex: none;
+  padding: 10px var(--sy-space-5) 8px;
+}
+
+.sy-activity-bar > .sy-segmented {
+  display: flex;
+  width: fit-content;
+  margin: 0 auto;
+}
+
+.sy-activity-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px var(--sy-space-5) var(--sy-space-5);
+}
+
+.sy-timeline {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+
+.sy-timeline-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 0 11px;
+  padding: 0 0 14px;
+}
+
+/* A thin track from one stop to the next. */
+.sy-timeline-item:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 22px;
+  bottom: -1px;
+  left: 8.5px;
+  width: 1px;
+  background: var(--sy-border);
+}
+
+.sy-timeline-sign {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 20px;
+  color: var(--sy-text-faint);
+}
+
+.sy-timeline-body {
+  min-width: 0;
+  line-height: 20px;
+}
+
+.sy-timeline-body > :not(.sy-visually-hidden) + * {
+  margin-top: 5px;
+}
+
+.sy-timeline-time {
+  color: var(--sy-text-faint);
+  font-size: var(--sy-text-xs);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sy-timeline-said {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.sy-timeline-said[data-folded="true"] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 12;
+}
+
+.sy-timeline-item[data-kind="you"] .sy-timeline-said {
+  width: fit-content;
+  margin-top: -7px;
+  padding: 7px 11px;
+  border-radius: var(--sy-radius-lg);
+  background: var(--sy-accent-bg);
+}
+
+.sy-timeline-item[data-kind="command"] code,
+.sy-timeline-files code {
+  overflow-wrap: anywhere;
+}
+
+.sy-timeline-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sy-timeline-day {
+  padding: 6px 0 14px;
+  color: var(--sy-text-faint);
+  font-size: var(--sy-text-sm);
+  text-align: center;
+}
+
+.sy-link-button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--sy-accent-text);
+  font-size: var(--sy-text-sm);
+  cursor: pointer;
+}
+
+/* ---- Scripts ---- */
+.sy-scripts {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--sy-border-soft);
+}
+
+.sy-scripts .sy-term {
+  margin-top: 10px;
+}
+
+.sy-script {
+  gap: 2px;
+  padding: 2px 4px 2px 0;
+}
+
+.sy-script-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border: none;
+  border-radius: var(--sy-radius-md);
+  background: none;
+  text-align: left;
+  cursor: default;
 }

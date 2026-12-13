@@ -10,6 +10,8 @@ const decimal = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 });
 const relative = new Intl.RelativeTimeFormat(LOCALE, { numeric: "auto" });
 const dateTime = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium", timeStyle: "short" });
 const time = new Intl.DateTimeFormat(LOCALE, { timeStyle: "short" });
+const day = new Intl.DateTimeFormat(LOCALE, { weekday: "long", month: "long", day: "numeric" });
+const dayAndYear = new Intl.DateTimeFormat(LOCALE, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
 /** The plural forms a message needs; `other` is always required. */
 export interface PluralForms {
@@ -56,6 +58,16 @@ export function formatDuration(ms: number): string {
   return `${String(s)}s`;
 }
 
+/** How long ago or how long for, in as little room as possible: now, 40s, 12m, 3h, 2d. */
+export function formatAge(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 5) return "now";
+  if (s < 60) return `${String(s)}s`;
+  if (s < 3600) return `${String(Math.floor(s / 60))}m`;
+  if (s < 86_400) return `${String(Math.floor(s / 3600))}h`;
+  return `${String(Math.floor(s / 86_400))}d`;
+}
+
 /** Money in micro units of `currency`, such as $0.42. */
 export function formatMoney(micros: number, currency: string): string {
   return new Intl.NumberFormat(LOCALE, { style: "currency", currency, maximumFractionDigits: 4 }).format(
@@ -71,6 +83,18 @@ export function formatDateTime(ms: number): string {
 /** A time of day, such as 3:04 PM. */
 export function formatTime(ms: number): string {
   return time.format(ms);
+}
+
+/** A day, such as Today, Yesterday or Saturday, December 12. */
+export function formatDay(ms: number, now: number = Date.now()): string {
+  const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+  // A day is 23 or 25 hours long when the clocks change.
+  const ago = Math.round((midnight(now) - midnight(ms)) / 86_400_000);
+  if (ago === 0 || ago === 1) {
+    const name = relative.format(-ago, "day");
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }
+  return new Date(ms).getFullYear() === new Date(now).getFullYear() ? day.format(ms) : dayAndYear.format(ms);
 }
 
 /** How long ago, such as "5 minutes ago" or "yesterday". */

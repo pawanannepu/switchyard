@@ -1,14 +1,15 @@
-//! The generic CLI adapter (spec 0015): any command line agent described by
-//! a small JSON config. Status comes from its output (text patterns and a
-//! quiet timer); permission prompts are answered by typing.
+//! The generic CLI adapter (spec 0015, spec 0032): any command line agent
+//! described by a small JSON config. Status comes from its screen (text
+//! patterns and a quiet timer); permission prompts are answered by typing.
 
 use serde::{Deserialize, Serialize};
 use sy_adapter_api::serde_json::{Value, json};
 use sy_adapter_api::{
-    AdapterError, AgentAdapter, ApprovalDetail, ApprovalRequest, Capabilities, Decision, Detection,
-    ExitInfo, ExitOutcome, HookCall, HookOutcome, HookReply, HookResponse, Launch, LaunchPlan,
-    LaunchRequest, LiveStatus, OutputScanner, Probe, ProbeOutcome, ProbeResult, Report, RunDecoder,
-    SignedIn, StatusSource, StopPlan, Verdict,
+    AdapterError, AgentAdapter, AgentModel, ApprovalDetail, ApprovalRequest, Capabilities,
+    Decision, Detection, ExitInfo, ExitOutcome, HookCall, HookOutcome, HookReply, HookResponse,
+    Launch, LaunchPlan, LaunchRequest, LiveStatus, ModelQuery, OutputScanner, Probe, ProbeOutcome,
+    ProbeResult, Report, RunDecoder, ScreenView, SettledOutcome, SignedIn, StatusSource, StopPlan,
+    Verdict, WaitReason, model_answer, one_line, unique_models,
 };
 
 /// How the prompt reaches the agent.
@@ -28,16 +29,16 @@ pub enum PromptMode {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StatusRules {
-    /// Output containing any of these means it is working.
+    /// Any of these on its screen means it is working.
     #[serde(default)]
     pub running: Vec<String>,
-    /// Output containing any of these means it waits for you.
+    /// Any of these on its screen means it waits for you.
     #[serde(default)]
     pub waiting: Vec<String>,
-    /// Output containing any of these is a permission prompt.
+    /// Any of these on its screen is a permission prompt.
     #[serde(default)]
     pub approval: Vec<String>,
-    /// Quiet this long (ms) after output means it waits for you; 0 is off.
+    /// A screen unchanged this long (ms) means it waits for you; 0 is off.
     #[serde(default)]
     pub quiet_ms: Option<u32>,
     /// Keys typed to approve (default `y` then Enter).
@@ -71,6 +72,10 @@ pub struct GenericConfig {
     /// Detection's arguments (default `--version`).
     #[serde(default)]
     pub version_args: Option<Vec<String>>,
+    /// Arguments that make it print its models, one per line: the id, then
+    /// optionally a tab and a name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models_args: Option<Vec<String>>,
     /// Extra environment variables.
     #[serde(default)]
     pub env: std::collections::BTreeMap<String, String>,
@@ -135,6 +140,14 @@ impl GenericConfig {
                 } else {
                     break;
                 }
+            }
+        }
+        if let Some(args) = &self.models_args {
+            if args.is_empty() || args.len() > 64 {
+                return Err("models_args must have 1 to 64 arguments".into());
+            }
+            if args.iter().any(|a| a.len() > 4096 || a.contains('\0')) {
+                return Err("an argument is too long or holds a NUL".into());
             }
         }
         for key in self.env.keys() {
@@ -254,6 +267,39 @@ impl AgentAdapter for GenericAdapter {
         }
     }
 
+    fn model_query(&self, _cwd: &str) -> Option<ModelQuery> {
+        Some(ModelQuery {
+            probe: Probe {
+                program: self.config.program.trim().to_owned(),
+                args: self.config.models_args.clone()?,
+                timeout_ms: 30_000,
+            },
+            stdin: Vec::new(),
+        })
+    }
+
+    fn interpret_models(&self, result: &ProbeResult) -> Result<Vec<AgentModel>, String> {
+        let text = String::from_utf8_lossy(model_answer(result)?);
+        Ok(unique_models(text.lines().filter_map(|line| {
+            let (id, name) = line.split_once('\t').unwrap_or((line, ""));
+            let (id, name) = (id.trim(), name.trim());
+            // A line of prose is a notice, not a model.
+            let is_id = !id.is_empty()
+                && id.len() <= 200
+                && !id.starts_with('-')
+                && !id.chars().any(|c| c.is_whitespace() || c.is_control());
+            is_id.then(|| AgentModel {
+                id: id.to_owned(),
+                name: (!name.is_empty() && name != id).then(|| name.to_owned()),
+                description: None,
+            })
+        })))
+    }
+
+    fn takes_model(&self) -> bool {
+        self.config.args.iter().any(|a| a.contains("{model}"))
+    }
+
     fn launch(&self, req: &LaunchRequest) -> Result<Launch, AdapterError> {
         let model = req
             .options
@@ -306,9 +352,11 @@ impl AgentAdapter for GenericAdapter {
                 rules: self.config.status.clone(),
                 stop_keys: self.config.stop_keys.clone(),
                 success: self.config.success_codes.clone().unwrap_or_else(|| vec![0]),
+                name: self.config.name.clone(),
                 scanner: OutputScanner::new(),
                 status: None,
                 asking: None,
+                seen: Vec::new(),
                 next_key: 1,
                 session_sent: false,
             }),
@@ -320,12 +368,22 @@ struct GenericDecoder {
     rules: StatusRules,
     stop_keys: Option<String>,
     success: Vec<i32>,
+    name: String,
     scanner: OutputScanner,
     status: Option<LiveStatus>,
+    /// The open permission prompt's key.
     asking: Option<String>,
+    /// Prompts on the screen that were asked about already, so one that
+    /// stays visible after its answer isn't asked again.
+    seen: Vec<String>,
     next_key: u64,
     session_sent: bool,
 }
+
+/// A prompt must stand still this long (ms) before it counts.
+const PROMPT_MS: i64 = 300;
+/// Rows of the screen shown with a permission prompt.
+const PROMPT_ROWS: usize = 24;
 
 impl GenericDecoder {
     fn set(&mut self, status: LiveStatus, out: &mut Vec<Report>) {
@@ -338,57 +396,112 @@ impl GenericDecoder {
     fn quiet_ms(&self) -> i64 {
         i64::from(self.rules.quiet_ms.unwrap_or(3000))
     }
+
+    /// Every permission prompt on the screen: its row up to the pattern's
+    /// end, so what you type after it changes nothing.
+    fn prompts(&self, screen: &ScreenView) -> Vec<String> {
+        let prompt = |row: &String| {
+            let end = self
+                .rules
+                .approval
+                .iter()
+                .find_map(|p| row.find(p.as_str()).map(|at| at + p.len()))?;
+            Some(row[..end].trim().to_owned())
+        };
+        screen.rows.iter().filter_map(prompt).collect()
+    }
+
+    /// A prompt that isn't one already asked about.
+    fn new_prompt(&self, prompts: &[String]) -> Option<String> {
+        let mut old = self.seen.clone();
+        prompts
+            .iter()
+            .find(|p| match old.iter().position(|o| o == *p) {
+                Some(i) => {
+                    old.remove(i);
+                    false
+                }
+                None => true,
+            })
+            .cloned()
+    }
 }
 
 impl RunDecoder for GenericDecoder {
+    /// Only the session id is read from the output itself.
     fn on_output(&mut self, chunk: &[u8], now_ms: i64) -> Vec<Report> {
-        let lines = self.scanner.feed(chunk, now_ms);
-        let partial = self.scanner.partial().to_owned();
-        let all: Vec<&str> = lines
-            .iter()
-            .map(String::as_str)
-            .chain(std::iter::once(partial.as_str()))
-            .collect();
-        let mut out = Vec::new();
-        if !self.session_sent
-            && let Some(prefix) = self.rules.session_prefix.clone()
-            && let Some(id) = all
-                .iter()
-                .find_map(|l| l.trim_start().strip_prefix(prefix.as_str()))
-                .and_then(|rest| rest.split_whitespace().next())
-                .filter(|w| w.len() <= 120 && !w.starts_with('-'))
-        {
-            self.session_sent = true;
-            out.push(Report::SessionRef(id.to_owned()));
-        }
-        let has = |patterns: &[String]| {
-            all.iter()
-                .any(|l| patterns.iter().any(|p| l.contains(p.as_str())))
+        let Some(prefix) = self
+            .rules
+            .session_prefix
+            .as_deref()
+            .filter(|_| !self.session_sent)
+        else {
+            return Vec::new();
         };
-        if self.asking.is_none() && has(&self.rules.approval) {
-            let text = all
-                .iter()
-                .find(|l| self.rules.approval.iter().any(|p| l.contains(p.as_str())))
-                .map(|l| l.trim().chars().take(200).collect::<String>())
-                .unwrap_or_default();
-            let key = format!("perm-{}", self.next_key);
-            self.next_key += 1;
-            self.asking = Some(key.clone());
-            self.set(LiveStatus::WaitingInput, &mut out);
-            out.push(Report::ApprovalRequested(ApprovalRequest {
-                key,
-                summary: text.clone(),
-                detail: ApprovalDetail::Other {
-                    tool: "prompt".to_owned(),
-                    input: json!({ "text": text }),
-                },
-                raw: json!({ "text": text }),
-            }));
-        } else if self.asking.is_none() && has(&self.rules.waiting) {
-            self.set(LiveStatus::WaitingInput, &mut out);
-        } else if self.asking.is_none() && (has(&self.rules.running) || !chunk.is_empty()) {
-            self.set(LiveStatus::Running, &mut out);
+        let lines = self.scanner.feed(chunk, now_ms);
+        let id = lines
+            .iter()
+            .find_map(|l| l.trim_start().strip_prefix(prefix))
+            .and_then(|rest| rest.split_whitespace().next())
+            .filter(|w| w.len() <= 120 && !w.starts_with('-'));
+        match id {
+            Some(id) => {
+                self.session_sent = true;
+                vec![Report::SessionRef(id.to_owned())]
+            }
+            None => Vec::new(),
         }
+    }
+
+    fn on_screen(&mut self, screen: &ScreenView, _now_ms: i64) -> Vec<Report> {
+        let mut out = Vec::new();
+        let prompts = self.prompts(screen);
+        if let Some(key) = &self.asking {
+            if prompts.is_empty() && screen.quiet_ms >= PROMPT_MS {
+                // Answered in its terminal.
+                out.push(Report::ApprovalSettled {
+                    key: key.clone(),
+                    outcome: SettledOutcome::Unknown,
+                });
+                self.asking = None;
+            } else {
+                return out;
+            }
+        }
+        if screen.quiet_ms >= PROMPT_MS {
+            if let Some(prompt) = self.new_prompt(&prompts) {
+                let key = format!("perm-{}", self.next_key);
+                self.next_key += 1;
+                self.asking = Some(key.clone());
+                self.seen = prompts;
+                let text = screen.tail(PROMPT_ROWS);
+                out.push(Report::ApprovalRequested(ApprovalRequest {
+                    key,
+                    summary: one_line(&prompt, 200),
+                    reason: None,
+                    detail: ApprovalDetail::Other {
+                        tool: self.name.clone(),
+                        input: json!({ "screen": text }),
+                    },
+                    always: None,
+                    raw: Value::Null,
+                }));
+                return out;
+            }
+            self.seen = prompts;
+        }
+        let shows = |patterns: &[String]| patterns.iter().any(|p| screen.shows(p));
+        let quiet = self.quiet_ms();
+        let status = if shows(&self.rules.running) {
+            LiveStatus::Running
+        } else if shows(&self.rules.waiting) || (quiet > 0 && screen.quiet_ms >= quiet) {
+            LiveStatus::Waiting(WaitReason::TurnDone)
+        } else if screen.quiet_ms < quiet.max(1) {
+            LiveStatus::Running
+        } else {
+            return out;
+        };
+        self.set(status, &mut out);
         out
     }
 
@@ -399,20 +512,15 @@ impl RunDecoder for GenericDecoder {
         }
     }
 
-    fn on_tick(&mut self, now_ms: i64) -> Vec<Report> {
-        let mut out = Vec::new();
-        let quiet = self.quiet_ms();
-        if quiet > 0 && self.asking.is_none() && self.scanner.quiet_since(now_ms, quiet) {
-            self.set(LiveStatus::WaitingInput, &mut out);
-        }
-        out
+    fn on_tick(&mut self, _now_ms: i64) -> Vec<Report> {
+        Vec::new()
     }
 
     fn hold_reply(&mut self, _key: &str, _decision: &Decision) -> HookReply {
         HookReply::default()
     }
 
-    fn input_reply(&mut self, key: &str, decision: &Decision) -> Vec<u8> {
+    fn input_reply(&mut self, key: &str, decision: &Decision) -> Vec<Vec<u8>> {
         if self.asking.as_deref() == Some(key) {
             self.asking = None;
         }
@@ -428,7 +536,7 @@ impl RunDecoder for GenericDecoder {
                 .clone()
                 .unwrap_or_else(|| "n\r".to_owned()),
         };
-        keys.into_bytes()
+        vec![keys.into_bytes()]
     }
 
     fn stop(&mut self) -> StopPlan {
@@ -489,10 +597,54 @@ mod tests {
     }
 
     #[test]
+    fn models_should_be_one_id_per_line_with_an_optional_name() {
+        let a = GenericAdapter::new(
+            "gen_1".into(),
+            config(r#"{"name":"pk","program":"pk","args":["{model}"],"models_args":["models"]}"#),
+        );
+        let query = a.model_query("/d").unwrap();
+        assert_eq!(query.probe.args, ["models"]);
+        let listed = a.interpret_models(&ProbeResult {
+            probe: query.probe,
+            outcome: ProbeOutcome::Exited(ExitInfo {
+                code: Some(0),
+                signal: None,
+            }),
+            stdout: b"Available models:\nfast-1\tFast One\nvendor/big\n--flag\n\n".to_vec(),
+            stderr: Vec::new(),
+        });
+        assert_eq!(
+            listed.unwrap(),
+            [
+                AgentModel {
+                    id: "fast-1".into(),
+                    name: Some("Fast One".into()),
+                    description: None,
+                },
+                AgentModel {
+                    id: "vendor/big".into(),
+                    name: None,
+                    description: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_config_without_the_model_placeholder_should_not_take_a_model() {
+        let a = GenericAdapter::new(
+            "gen_1".into(),
+            config(r#"{"name":"pk","program":"pk","args":["{prompt}"]}"#),
+        );
+        assert_eq!((a.takes_model(), a.model_query("/d")), (false, None));
+    }
+
+    #[test]
     fn unknown_placeholders_and_relative_programs_should_be_refused() {
         let bad = [
             r#"{"name":"x","program":"bin/x"}"#,
             r#"{"name":"x","program":"x","args":["{secret}"]}"#,
+            r#"{"name":"x","program":"x","models_args":[]}"#,
         ];
         assert!(bad.iter().all(|b| {
             GenericConfig::parse(&sy_adapter_api::serde_json::from_str(b).unwrap()).is_err()
@@ -509,5 +661,67 @@ mod tests {
             a.launch(&request()).unwrap().plan.initial_input,
             Some(b"fix it\r".to_vec())
         );
+    }
+
+    fn decoder(status: &str) -> Box<dyn RunDecoder> {
+        let text = format!(r#"{{"name":"Pk","program":"pk","status":{status}}}"#);
+        GenericAdapter::new("gen_1".into(), config(&text))
+            .launch(&request())
+            .unwrap()
+            .decoder
+    }
+
+    fn screen(rows: &[&str], quiet_ms: i64) -> ScreenView {
+        ScreenView {
+            rows: rows.iter().map(|r| (*r).to_owned()).collect(),
+            quiet_ms,
+            ..ScreenView::default()
+        }
+    }
+
+    #[test]
+    fn a_prompt_that_stays_on_the_screen_should_be_asked_once() {
+        let mut d = decoder(r#"{"approval":["[y/n]"],"quiet_ms":2000}"#);
+        let asked = |reports: &[Report]| match reports {
+            [Report::ApprovalRequested(r)] => Some(r.summary.clone()),
+            _ => None,
+        };
+        let first = screen(&["$ rm out", "Allow rm out? [y/n]"], 400);
+        assert_eq!(
+            asked(&d.on_screen(&first, 0)).as_deref(),
+            Some("Allow rm out? [y/n]")
+        );
+        assert_eq!(d.on_screen(&first, 0), []);
+        assert_eq!(d.input_reply("perm-1", &Decision::approve()), [b"y\r"]);
+        // The answered prompt is still there, with your answer behind it.
+        assert_eq!(
+            d.on_screen(&screen(&["Allow rm out? [y/n] y", "removed"], 400), 0),
+            [Report::Status(LiveStatus::Running)]
+        );
+        // The same question asked again is a new one.
+        let again = screen(&["Allow rm out? [y/n] y", "Allow rm out? [y/n]"], 400);
+        assert!(asked(&d.on_screen(&again, 0)).is_some());
+    }
+
+    #[test]
+    fn a_prompt_answered_in_the_terminal_should_be_settled() {
+        let mut d = decoder(r#"{"approval":["Allow?"]}"#);
+        d.on_screen(&screen(&["Allow?"], 400), 0);
+        assert_eq!(
+            d.on_screen(&screen(&["working"], 400), 0)[0],
+            Report::ApprovalSettled {
+                key: "perm-1".into(),
+                outcome: SettledOutcome::Unknown
+            }
+        );
+    }
+
+    #[test]
+    fn a_still_screen_should_read_as_done_and_a_moving_one_as_working() {
+        let mut d = decoder(r#"{"quiet_ms":2000}"#);
+        let out = [0, 1000, 2000, 2250, 0].map(|quiet| d.on_screen(&screen(&["text"], quiet), 0));
+        let running = vec![Report::Status(LiveStatus::Running)];
+        let done = vec![Report::Status(LiveStatus::Waiting(WaitReason::TurnDone))];
+        assert_eq!(out, [running.clone(), vec![], done, vec![], running]);
     }
 }

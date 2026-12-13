@@ -4,7 +4,7 @@ import { useEngineStore } from "../engine/store.ts";
 import { diagnosticsHost } from "../features/diagnostics/host.ts";
 import { openExport } from "../features/diagnostics/store.ts";
 import { strings } from "../strings.ts";
-import { Button } from "../ui/index.ts";
+import { Button, SettingsGroup } from "../ui/index.ts";
 
 const s = strings.connection;
 
@@ -32,18 +32,36 @@ export function Home() {
   const canExport = canAct && diagnosticsHost() !== null;
 
   return (
-    <section
-      className="sy-card sy-stack"
-      style={{ padding: "var(--sy-space-4) var(--sy-space-5)" }}
-      aria-labelledby="engine-heading"
-    >
-      <h2 id="engine-heading">{s.heading}</h2>
-      <p className="sy-conn" data-state={connection?.state ?? "connecting"} role="status" aria-live="polite">
-        <span className="sy-conn-dot" aria-hidden="true" />
-        {stateLabel(connection)}
-      </p>
-      {connection?.message && <p className="sy-muted">{connection.message}</p>}
-
+    <SettingsGroup id="engine-heading" title={s.heading}>
+      <div className="sy-setting">
+        <div className="sy-setting-text">
+          <p
+            className="sy-engine-state"
+            data-state={connection?.state ?? "connecting"}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="sy-engine-dot" aria-hidden="true" />
+            {stateLabel(connection)}
+          </p>
+          {connection?.message && <p className="sy-field-hint">{connection.message}</p>}
+          {canAct && !canRestartEngine && <p className="sy-field-hint">{s.restartUnavailable}</p>}
+        </div>
+        {canExport && (
+          <Button
+            onClick={(event) => {
+              openExport(event.currentTarget);
+            }}
+          >
+            {s.exportDiagnostics}
+          </Button>
+        )}
+        {canAct && canRestartEngine && (
+          <Button variant="primary" onClick={() => void restartEngine()}>
+            {connection.state === "failed" ? s.retry : s.restart}
+          </Button>
+        )}
+      </div>
       {hello && (
         <dl className="sy-facts">
           <dt>{s.version}</dt>
@@ -62,31 +80,11 @@ export function Home() {
           )}
         </dl>
       )}
-
-      {canAct &&
-        (canRestartEngine ? (
-          <Button variant="primary" onClick={() => void restartEngine()}>
-            {connection.state === "failed" ? s.retry : s.restart}
-          </Button>
-        ) : (
-          <p className="sy-muted">{s.restartUnavailable}</p>
-        ))}
-
-      {canExport && (
-        <Button
-          onClick={(event) => {
-            openExport(event.currentTarget);
-          }}
-        >
-          {s.exportDiagnostics}
-        </Button>
-      )}
-
       {canAct && connection.logs_dir && (
         <p className="sy-muted">
           {s.logs}: <code>{connection.logs_dir}</code> (<code>engine.log</code>, <code>engine.stderr.log</code>)
         </p>
       )}
-    </section>
+    </SettingsGroup>
   );
 }

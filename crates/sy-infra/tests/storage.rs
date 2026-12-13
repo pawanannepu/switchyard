@@ -590,6 +590,7 @@ const STOPPED: RunTransition = RunTransition::end(
         reason: EndReason::UserStop,
         exit_code: None,
         log_bytes: 7,
+        detail: None,
     },
 );
 
@@ -1091,6 +1092,7 @@ async fn a_replayed_change_the_store_now_refuses_should_be_dropped_and_the_rest_
                     reason: EndReason::Exited,
                     exit_code: Some(1),
                     log_bytes: 3,
+                    detail: None,
                 },
             ),
         )

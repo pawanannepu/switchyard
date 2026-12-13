@@ -1,16 +1,24 @@
-//! The OpenAI Codex CLI adapter (spec 0014).
+//! The OpenAI Codex CLI adapter (spec 0014, spec 0032).
 //!
 //! Codex runs interactive in the run's terminal through its own CLI. Its
 //! Claude compatible hooks are added for this run only with a `-c hooks=…`
 //! config override, so the engine learns its status, session and permission
 //! requests without touching your `~/.codex` files or tokens.
+//!
+//! Codex runs a hook only once it is trusted, and otherwise stops to ask at
+//! its start. The override therefore also carries the trust record Codex
+//! itself would save for exactly these hooks ([`trust_record`]). Hooks in your
+//! repositories stay under Codex's own review.
 
+use sha2::{Digest, Sha256};
 use sy_adapter_api::serde_json::{self, Value, json};
 use sy_adapter_api::{
-    AdapterError, AgentAdapter, AgentEvent, ApprovalDetail, ApprovalRequest, Capabilities,
-    Decision, Detection, ExitInfo, ExitOutcome, FileChange, HookCall, HookOutcome, HookReply,
-    HookResponse, Launch, LaunchPlan, LaunchRequest, LiveStatus, MessageRole, Probe, ProbeOutcome,
-    ProbeResult, Report, RunDecoder, SignedIn, StatusSource, StopPlan, Verdict, hook_command,
+    AdapterError, AgentAdapter, AgentEvent, AgentModel, ApprovalDetail, ApprovalRequest, Attempt,
+    Capabilities, Decision, Detection, ExitInfo, ExitOutcome, FileChange, HookCall, HookOutcome,
+    HookReply, HookResponse, Launch, LaunchPlan, LaunchRequest, LiveStatus, MessageRole,
+    ModelQuery, Probe, ProbeOutcome, ProbeResult, Progress, Report, Retries, RunDecoder,
+    ScreenView, SettledOutcome, SignedIn, StatusSource, StopPlan, Verdict, WaitReason, cut_text,
+    hook_command, model_answer, one_line, relative_to, str_at, unique_models,
 };
 
 const PROGRAM: &str = "codex";
@@ -105,33 +113,64 @@ fn mcp_overrides(options: &Value) -> Vec<String> {
     out
 }
 
+/// The hooks a run gets: Codex's event name, its name in trust records, our
+/// hook name, and how long Codex waits for it, in seconds. `Interrupt` allows
+/// no more than one.
+const HOOKS: &[(&str, &str, &str, u64)] = &[
+    ("SessionStart", "session_start", "session_start", 30),
+    ("UserPromptSubmit", "user_prompt_submit", "prompt", 30),
+    ("PreToolUse", "pre_tool_use", "pre_tool", 30),
+    ("PostToolUse", "post_tool_use", "post_tool", 30),
+    ("Stop", "stop", "stop", 30),
+    ("Interrupt", "interrupt", "interrupt", 1),
+];
+/// The one that waits for you, when approvals go to the inbox.
+const PERMISSION: (&str, &str, &str, u64) = (
+    "PermissionRequest",
+    "permission_request",
+    "permission",
+    3600,
+);
+
+/// How Codex names and fingerprints a hook it trusts: the key says where the
+/// hook is configured (this run's command line), the hash covers the whole
+/// hook, so a changed command is a new one to review.
+fn trust_record(event: &str, command: &str, timeout: u64) -> (String, String) {
+    // Codex hashes the hook as JSON with sorted keys and every default filled in.
+    let hook = json!({
+        "event_name": event,
+        "hooks": [{ "async": false, "command": command, "timeout": timeout, "type": "command" }],
+    });
+    let digest = Sha256::digest(hook.to_string().as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    (
+        format!("/<session-flags>/config.toml:{event}:0:0"),
+        format!("sha256:{hex}"),
+    )
+}
+
 /// The inline TOML `hooks` table for this run.
 fn hooks_override(req: &LaunchRequest, inbox: bool) -> String {
     let quiet = HookReply::default();
-    let group = |hook: &str, matcher: Option<&str>, timeout: Option<u64>| {
-        let cmd = hook_command(&req.signal, hook, &quiet).shell;
-        let mut handler = format!("type=\"command\",command={}", toml_string(&cmd));
-        if let Some(t) = timeout {
-            handler.push_str(&format!(",timeout={t}"));
-        }
-        match matcher {
-            Some(m) => format!("[{{matcher={},hooks=[{{{handler}}}]}}]", toml_string(m)),
-            None => format!("[{{hooks=[{{{handler}}}]}}]"),
-        }
-    };
-    let mut tables = vec![
-        format!("SessionStart={}", group("session_start", None, None)),
-        format!("UserPromptSubmit={}", group("prompt", None, None)),
-        format!("Stop={}", group("stop", None, None)),
-        format!("PostToolUse={}", group("post_tool", None, None)),
-    ];
-    if inbox {
+    let (mut tables, mut trusted) = (Vec::new(), Vec::new());
+    for (event, label, hook, timeout) in HOOKS.iter().chain(inbox.then_some(&PERMISSION)) {
+        let command = hook_command(&req.signal, hook, &quiet).shell;
         tables.push(format!(
-            "PermissionRequest={}",
-            group("permission", None, Some(3600))
+            "{event}=[{{hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}]",
+            toml_string(&command)
+        ));
+        let (key, hash) = trust_record(label, &command, *timeout);
+        trusted.push(format!(
+            "{}={{trusted_hash={}}}",
+            toml_string(&key),
+            toml_string(&hash)
         ));
     }
-    format!("hooks={{{}}}", tables.join(","))
+    format!(
+        "hooks={{{},state={{{}}}}}",
+        tables.join(","),
+        trusted.join(",")
+    )
 }
 
 impl AgentAdapter for CodexAdapter {
@@ -204,6 +243,42 @@ impl AgentAdapter for CodexAdapter {
         }
     }
 
+    /// `codex debug models` prints the catalog Codex refreshes from its
+    /// server, as JSON. Its own picker hides every entry not marked `list`.
+    fn model_query(&self, _cwd: &str) -> Option<ModelQuery> {
+        Some(ModelQuery {
+            probe: Probe {
+                program: PROGRAM.to_owned(),
+                args: vec!["debug".to_owned(), "models".to_owned()],
+                timeout_ms: 30_000,
+            },
+            stdin: Vec::new(),
+        })
+    }
+
+    fn interpret_models(&self, result: &ProbeResult) -> Result<Vec<AgentModel>, String> {
+        let catalog: Value = serde_json::from_slice(model_answer(result)?)
+            .map_err(|_| "codex debug models did not print its catalog".to_owned())?;
+        let models = catalog
+            .get("models")
+            .and_then(Value::as_array)
+            .ok_or("codex debug models did not print its catalog")?;
+        let text = |m: &Value, key: &str| m.get(key).and_then(Value::as_str).map(str::to_owned);
+        Ok(unique_models(
+            models
+                .iter()
+                .filter(|m| m.get("visibility").and_then(Value::as_str) == Some("list"))
+                .filter_map(|m| {
+                    let id = text(m, "slug").filter(|id| safe_word(id))?;
+                    Some(AgentModel {
+                        name: text(m, "display_name").filter(|n| *n != id),
+                        description: text(m, "description").filter(|d| !d.is_empty()),
+                        id,
+                    })
+                }),
+        ))
+    }
+
     fn launch(&self, req: &LaunchRequest) -> Result<Launch, AdapterError> {
         let model = text_option(&req.options, "model")?;
         if model.as_deref().is_some_and(|m| !safe_word(m)) {
@@ -234,7 +309,11 @@ impl AgentAdapter for CodexAdapter {
             "--sandbox".to_owned(),
             sandbox.to_owned(),
             "-c".to_owned(),
-            format!("projects.{}.trust_level=\"trusted\"", toml_string(&req.cwd)),
+            // Not `projects."<path>".trust_level`: Codex splits that at every dot.
+            format!(
+                "projects={{{}={{trust_level=\"trusted\"}}}}",
+                toml_string(&req.cwd)
+            ),
             "-c".to_owned(),
             hooks_override(req, inbox),
         ]);
@@ -262,10 +341,7 @@ impl AgentAdapter for CodexAdapter {
                 files: Vec::new(),
                 initial_input: None,
             },
-            decoder: Box::new(CodexDecoder {
-                cwd: req.cwd.clone(),
-                next_key: 1,
-            }),
+            decoder: Box::new(CodexDecoder::new(req.cwd.clone())),
         })
     }
 }
@@ -279,10 +355,31 @@ fn missing() -> Detection {
     }
 }
 
+/// A permission request whose hook the engine holds.
+struct Asked {
+    key: String,
+    command: Option<String>,
+}
+
 struct CodexDecoder {
     cwd: String,
+    /// A hook has reported, so the screen only fills gaps.
+    reporting: bool,
+    /// A turn is under way.
+    turn: bool,
+    asked: Vec<Asked>,
+    /// The start question on the screen became an approval.
+    trust_asked: bool,
+    retries: Retries,
+    from_screen: Option<LiveStatus>,
     next_key: u64,
 }
+
+/// A working Codex counts seconds on the screen, so one that holds still this
+/// long (ms) isn't working.
+const QUIET_MS: i64 = 2500;
+/// The key of the trust question's approval.
+const TRUST_KEY: &str = "trust";
 
 fn reply(reports: Vec<Report>) -> HookOutcome {
     HookOutcome {
@@ -291,23 +388,8 @@ fn reply(reports: Vec<Report>) -> HookOutcome {
     }
 }
 
-fn cut(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_owned();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &text[..end])
-}
-
-fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key).and_then(Value::as_str)
-}
-
 fn command_of(input: &Value) -> Option<String> {
-    match input.get("command") {
+    match input.get("command").or_else(|| input.get("cmd")) {
         Some(Value::String(s)) => Some(s.clone()),
         Some(Value::Array(parts)) => Some(
             parts
@@ -320,10 +402,251 @@ fn command_of(input: &Value) -> Option<String> {
     }
 }
 
+/// The files a Codex patch (`*** Update File: …`) touches.
+fn patched_files(patch: &str) -> Vec<(String, FileChange)> {
+    patch
+        .lines()
+        .filter_map(|l| {
+            let rest = l.strip_prefix("*** ")?;
+            [
+                ("Add File: ", FileChange::Added),
+                ("Update File: ", FileChange::Modified),
+                ("Delete File: ", FileChange::Deleted),
+            ]
+            .iter()
+            .find_map(|(verb, change)| Some((rest.strip_prefix(verb)?.trim().to_owned(), *change)))
+        })
+        .collect()
+}
+
+/// A patch without its envelope, so it reads as a diff.
+fn patch_diff(patch: &str) -> String {
+    patch
+        .lines()
+        .filter(|l| !matches!(*l, "*** Begin Patch" | "*** End Patch"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn is_shell(tool: &str) -> bool {
+    matches!(
+        tool,
+        "Bash" | "shell" | "shell_command" | "exec_command" | "local_shell"
+    )
+}
+
+/// The selected row of a Codex menu (`› 1. Yes`) is on the screen.
+fn asking(screen: &ScreenView) -> bool {
+    screen.rows.iter().any(|r| {
+        r.trim_start()
+            .strip_prefix('›')
+            .is_some_and(|rest| rest.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
+/// Codex's prompt box is on the screen.
+fn at_prompt(screen: &ScreenView) -> bool {
+    screen.rows.iter().any(|r| r.trim_start().starts_with('›')) && !asking(screen)
+}
+
+/// `• Reconnecting... 2/5 (6s • esc to interrupt)`, with the reason below it.
+fn retry_line(screen: &ScreenView) -> Option<Attempt> {
+    let at = screen
+        .rows
+        .iter()
+        .rposition(|r| r.contains("Reconnecting...") && r.contains("esc to interrupt"))?;
+    let (_, count) = screen.rows[at].split_once("Reconnecting...")?;
+    let (nth, of) = count.split_whitespace().next()?.split_once('/')?;
+    let why = screen
+        .rows
+        .get(at + 1)
+        .and_then(|r| r.trim_start().strip_prefix('└'))
+        .map_or_else(|| "Connection lost".to_owned(), failure);
+    Some(Attempt::new(&why, nth.parse().ok()?, of.parse().ok()?))
+}
+
+/// What ended the last turn: the `■` row below its prompt. Codex says this
+/// about errors and about an interrupt, and no hook does for an error.
+fn ended_by(screen: &ScreenView) -> Option<String> {
+    let at = screen.rows.iter().rposition(|r| r.starts_with('■'))?;
+    let later = &screen.rows[at + 1..];
+    // Two: a later prompt and the box. Then it ended an older turn.
+    if later.iter().filter(|r| r.starts_with('›')).count() > 1 {
+        return None;
+    }
+    let mut text = screen.rows[at].trim_start_matches('■').trim().to_owned();
+    for row in later.iter().take_while(|r| !r.trim().is_empty()) {
+        text.push(' ');
+        text.push_str(row.trim());
+    }
+    Some(text)
+}
+
+/// Codex's error text without the parts that only help its developers.
+fn failure(text: &str) -> String {
+    let text = text.split(", url: ").next().unwrap_or(text).trim();
+    let text = text
+        .strip_prefix("unexpected status ")
+        .or_else(|| text.strip_prefix("Unexpected status "))
+        .unwrap_or(text);
+    one_line(text, 200)
+}
+
 impl CodexDecoder {
-    fn relative(&self, path: &str) -> String {
-        let base = format!("{}/", self.cwd.trim_end_matches('/'));
-        path.strip_prefix(&base).unwrap_or(path).to_owned()
+    const fn new(cwd: String) -> Self {
+        Self {
+            cwd,
+            reporting: false,
+            turn: false,
+            asked: Vec::new(),
+            trust_asked: false,
+            retries: Retries::new(),
+            from_screen: None,
+            next_key: 1,
+        }
+    }
+
+    fn settle_all(&mut self, outcome: SettledOutcome) -> Vec<Report> {
+        self.asked
+            .drain(..)
+            .map(|a| Report::ApprovalSettled {
+                key: a.key,
+                outcome,
+            })
+            .collect()
+    }
+
+    /// What a tool call means, for a card.
+    fn doing(&self, tool: &str, input: &Value) -> String {
+        let command = command_of(input);
+        if is_shell(tool) {
+            return match command {
+                Some(command) => format!("Running {}", one_line(&command, 160)),
+                None => "Running a command".to_owned(),
+            };
+        }
+        if tool == "apply_patch" {
+            let files = command.as_deref().map(patched_files).unwrap_or_default();
+            return match files.as_slice() {
+                [] => "Editing files".to_owned(),
+                [(path, _)] => format!("Editing {}", relative_to(&self.cwd, path)),
+                many => format!("Editing {} files", many.len()),
+            };
+        }
+        if tool == "update_plan" {
+            return "Planning".to_owned();
+        }
+        match tool.strip_prefix("mcp__").and_then(|t| t.split_once("__")) {
+            Some((server, tool)) => format!("Using {tool} from {server}"),
+            None => format!("Using {tool}"),
+        }
+    }
+
+    /// What a finished tool call leaves in the journal.
+    fn finished(&self, tool: &str, input: &Value) -> Vec<Report> {
+        let command = command_of(input);
+        if is_shell(tool) {
+            return command
+                .map(|c| {
+                    Report::Event(AgentEvent::CommandRun {
+                        argv: vec![cut_text(&c, 4096)],
+                        exit_code: None,
+                    })
+                })
+                .into_iter()
+                .collect();
+        }
+        if tool == "update_plan" {
+            let steps = input.get("plan").and_then(Value::as_array);
+            return vec![Report::Progress(Progress::count(
+                steps.into_iter().flatten().map(|s| {
+                    (
+                        str_at(s, "step").unwrap_or_default(),
+                        str_at(s, "status").unwrap_or_default(),
+                    )
+                }),
+            ))];
+        }
+        let files = match command {
+            Some(patch) if tool == "apply_patch" => patched_files(&patch),
+            _ => str_at(input, "file_path")
+                .or_else(|| str_at(input, "path"))
+                .map(|p| vec![(p.to_owned(), FileChange::Modified)])
+                .unwrap_or_default(),
+        };
+        files
+            .into_iter()
+            .map(|(path, change)| {
+                Report::Event(AgentEvent::FileChanged {
+                    path: relative_to(&self.cwd, &path),
+                    change,
+                    from_path: None,
+                })
+            })
+            .collect()
+    }
+
+    fn permission(&mut self, input: Value) -> HookOutcome {
+        let tool = str_at(&input, "tool_name").unwrap_or("tool").to_owned();
+        let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
+        let command = command_of(&tool_input);
+        let (summary, detail) = match (&command, tool.as_str()) {
+            (Some(patch), "apply_patch") => {
+                let files = patched_files(patch);
+                let path = match files.as_slice() {
+                    [(path, _)] => relative_to(&self.cwd, path),
+                    many => format!("{} files", many.len()),
+                };
+                (
+                    path.clone(),
+                    ApprovalDetail::FileEdit {
+                        path,
+                        diff: Some(patch_diff(patch)),
+                    },
+                )
+            }
+            (Some(command), _) => (
+                one_line(command, 200),
+                ApprovalDetail::Command {
+                    command: command.clone(),
+                    cwd: Some(self.cwd.clone()),
+                },
+            ),
+            (None, _) => match tool.strip_prefix("mcp__").and_then(|t| t.split_once("__")) {
+                Some((server, name)) => (
+                    format!("{name} from {server}"),
+                    ApprovalDetail::McpTool {
+                        server: server.to_owned(),
+                        tool: name.to_owned(),
+                        input: tool_input.clone(),
+                    },
+                ),
+                None => (
+                    format!("Use {tool}"),
+                    ApprovalDetail::Other {
+                        tool: tool.clone(),
+                        input: tool_input.clone(),
+                    },
+                ),
+            },
+        };
+        let key = format!("perm-{}", self.next_key);
+        self.next_key += 1;
+        self.asked.push(Asked {
+            key: key.clone(),
+            command,
+        });
+        HookOutcome {
+            reports: Vec::new(),
+            response: HookResponse::Hold(ApprovalRequest {
+                key,
+                summary,
+                reason: str_at(&tool_input, "description").map(|d| cut_text(d, 1000)),
+                detail,
+                always: None,
+                raw: input,
+            }),
+        }
     }
 }
 
@@ -336,6 +659,12 @@ impl RunDecoder for CodexDecoder {
         let Ok(input) = serde_json::from_slice::<Value>(&call.stdin) else {
             return reply(Vec::new());
         };
+        self.reporting = true;
+        // The hook says something newer than the screen did.
+        self.retries.over();
+        self.from_screen = None;
+        let tool = str_at(&input, "tool_name").unwrap_or_default().to_owned();
+        let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
         match call.hook.as_str() {
             "session_start" => reply(
                 str_at(&input, "session_id")
@@ -344,91 +673,71 @@ impl RunDecoder for CodexDecoder {
                     .unwrap_or_default(),
             ),
             "prompt" => {
-                let mut r = vec![Report::Status(LiveStatus::Running)];
+                self.turn = true;
+                let mut r = self.settle_all(SettledOutcome::Unknown);
+                r.push(Report::Status(LiveStatus::Running));
                 if let Some(p) = str_at(&input, "prompt") {
                     r.push(Report::Event(AgentEvent::Message {
                         role: MessageRole::User,
-                        text: cut(p, MESSAGE_BYTES),
+                        text: cut_text(p, MESSAGE_BYTES),
                     }));
                 }
                 reply(r)
             }
             "stop" => {
-                let mut r = vec![Report::Status(LiveStatus::WaitingInput)];
-                if let Some(t) = str_at(&input, "last_assistant_message").filter(|t| !t.is_empty())
-                {
+                self.turn = false;
+                let text = str_at(&input, "last_assistant_message").unwrap_or_default();
+                let mut r = self.settle_all(SettledOutcome::Unknown);
+                if !text.is_empty() {
                     r.push(Report::Event(AgentEvent::Message {
                         role: MessageRole::Agent,
-                        text: cut(t, MESSAGE_BYTES),
+                        text: cut_text(text, MESSAGE_BYTES),
                     }));
                 }
+                r.push(Report::Status(LiveStatus::Waiting(WaitReason::TurnDone)));
+                r.push(Report::Detail(one_line(text, 200)));
                 reply(r)
+            }
+            "interrupt" => {
+                self.turn = false;
+                let mut r = self.settle_all(SettledOutcome::Unknown);
+                r.push(Report::Status(LiveStatus::Waiting(WaitReason::TurnDone)));
+                r.push(Report::Detail("Interrupted".to_owned()));
+                reply(r)
+            }
+            "pre_tool" => {
+                self.turn = true;
+                if tool == "request_user_input" {
+                    let question = tool_input
+                        .pointer("/questions/0/question")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Codex has a question");
+                    return reply(vec![
+                        Report::Status(LiveStatus::Waiting(WaitReason::Question)),
+                        Report::Detail(one_line(question, 200)),
+                    ]);
+                }
+                reply(vec![
+                    Report::Status(LiveStatus::Running),
+                    Report::Detail(self.doing(&tool, &tool_input)),
+                ])
             }
             "post_tool" => {
-                let mut r = vec![Report::Status(LiveStatus::Running)];
-                let tool = str_at(&input, "tool_name").unwrap_or_default();
-                let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
-                if let Some(cmd) = command_of(&tool_input)
-                    .filter(|_| matches!(tool, "Bash" | "shell" | "exec_command" | "local_shell"))
-                {
-                    r.push(Report::Event(AgentEvent::CommandRun {
-                        argv: vec![cut(&cmd, 4096)],
-                        exit_code: None,
-                    }));
+                let command = command_of(&tool_input);
+                let mut r = Vec::new();
+                // It ran, so it was allowed, wherever that happened.
+                if let Some(i) = self.asked.iter().position(|a| a.command == command) {
+                    r.push(Report::ApprovalSettled {
+                        key: self.asked.remove(i).key,
+                        outcome: SettledOutcome::Approved,
+                    });
                 }
-                if let Some(path) =
-                    str_at(&tool_input, "file_path").or_else(|| str_at(&tool_input, "path"))
-                {
-                    r.push(Report::Event(AgentEvent::FileChanged {
-                        path: self.relative(path),
-                        change: FileChange::Modified,
-                        from_path: None,
-                    }));
-                }
+                r.push(Report::Status(LiveStatus::Running));
+                r.push(Report::Detail(String::new()));
+                r.extend(self.finished(&tool, &tool_input));
                 reply(r)
             }
-            "permission" => {
-                let tool = str_at(&input, "tool_name").unwrap_or("tool").to_owned();
-                let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
-                let (summary, detail) = match command_of(&tool_input) {
-                    Some(command) => (
-                        format!("Run {}", command.lines().next().unwrap_or_default()),
-                        ApprovalDetail::Command {
-                            command,
-                            cwd: Some(self.cwd.clone()),
-                        },
-                    ),
-                    None => match str_at(&tool_input, "file_path")
-                        .or_else(|| str_at(&tool_input, "path"))
-                    {
-                        Some(path) => (
-                            format!("Edit {}", self.relative(path)),
-                            ApprovalDetail::FileEdit {
-                                path: path.to_owned(),
-                                diff: str_at(&tool_input, "patch").map(str::to_owned),
-                            },
-                        ),
-                        None => (
-                            format!("Use {tool}"),
-                            ApprovalDetail::Other {
-                                tool,
-                                input: tool_input,
-                            },
-                        ),
-                    },
-                };
-                let key = format!("perm-{}", self.next_key);
-                self.next_key += 1;
-                HookOutcome {
-                    reports: vec![Report::Status(LiveStatus::WaitingInput)],
-                    response: HookResponse::Hold(ApprovalRequest {
-                        key,
-                        summary,
-                        detail,
-                        raw: input,
-                    }),
-                }
-            }
+            "permission" => self.permission(input),
             _ => reply(Vec::new()),
         }
     }
@@ -437,7 +746,99 @@ impl RunDecoder for CodexDecoder {
         Vec::new()
     }
 
-    fn hold_reply(&mut self, _key: &str, decision: &Decision) -> HookReply {
+    /// Start questions, prompts in Codex's own terminal, and everything when
+    /// its hooks don't run.
+    fn on_screen(&mut self, screen: &ScreenView, now_ms: i64) -> Vec<Report> {
+        let trust = screen.shows("Trust this folder?");
+        if !trust && self.trust_asked {
+            self.trust_asked = false;
+            return vec![Report::ApprovalSettled {
+                key: TRUST_KEY.to_owned(),
+                outcome: SettledOutcome::Unknown,
+            }];
+        }
+        if trust {
+            if self.trust_asked || screen.quiet_ms < 500 {
+                return Vec::new();
+            }
+            self.trust_asked = true;
+            return vec![Report::ApprovalRequested(ApprovalRequest {
+                key: TRUST_KEY.to_owned(),
+                summary: "Trust the files in this folder".to_owned(),
+                reason: Some(
+                    "Codex asks this once for a folder it hasn't worked in. Without a yes it exits."
+                        .to_owned(),
+                ),
+                detail: ApprovalDetail::Trust {
+                    path: self.cwd.clone(),
+                },
+                always: None,
+                raw: Value::Null,
+            })];
+        }
+        // A held request shows nothing in Codex's terminal.
+        if !self.asked.is_empty() {
+            return Vec::new();
+        }
+        if self.turn {
+            let news = self.retries.see(retry_line(screen), now_ms);
+            if !news.is_empty() {
+                return news;
+            }
+        }
+        let (status, detail) = if screen.shows("esc to interrupt") {
+            (LiveStatus::Running, None)
+        } else if asking(screen) && screen.quiet_ms >= 500 {
+            let title = screen
+                .rows
+                .iter()
+                .map(|r| r.trim())
+                .rfind(|r| r.ends_with('?') || r.contains("need review"));
+            (
+                LiveStatus::Waiting(WaitReason::Question),
+                Some(title.map_or_else(|| "Asks in its terminal".to_owned(), |t| one_line(t, 200))),
+            )
+        } else if screen.quiet_ms >= QUIET_MS && at_prompt(screen) {
+            match ended_by(screen).filter(|t| !t.starts_with("Conversation interrupted")) {
+                Some(error) if self.turn || !self.reporting => (
+                    LiveStatus::Waiting(WaitReason::Error),
+                    Some(failure(&error)),
+                ),
+                _ => (
+                    LiveStatus::Waiting(WaitReason::TurnDone),
+                    self.turn.then(|| "Interrupted".to_owned()),
+                ),
+            }
+        } else {
+            return Vec::new();
+        };
+        // Hooks say when a turn starts and ends; the screen only adds a
+        // prompt they don't report, or a turn that ended without a word.
+        let gap = match status {
+            LiveStatus::Running => !self.reporting,
+            LiveStatus::Waiting(WaitReason::Question) => true,
+            LiveStatus::Waiting(_) => self.turn || !self.reporting,
+        };
+        if !gap || self.from_screen == Some(status) {
+            if status == LiveStatus::Running {
+                self.from_screen = None;
+            }
+            return Vec::new();
+        }
+        self.from_screen = Some(status);
+        if matches!(
+            status,
+            LiveStatus::Waiting(WaitReason::TurnDone | WaitReason::Error)
+        ) {
+            self.turn = false;
+        }
+        let mut out = vec![Report::Status(status)];
+        out.extend(detail.map(Report::Detail));
+        out
+    }
+
+    fn hold_reply(&mut self, key: &str, decision: &Decision) -> HookReply {
+        self.asked.retain(|a| a.key != key);
         let decision = match decision.verdict {
             Verdict::Approve => json!({ "behavior": "allow" }),
             Verdict::Deny => json!({
@@ -454,8 +855,17 @@ impl RunDecoder for CodexDecoder {
         }
     }
 
-    fn input_reply(&mut self, _key: &str, _decision: &Decision) -> Vec<u8> {
-        Vec::new()
+    /// Only the trust question is answered by typing: Enter takes the
+    /// selected "Trust and continue", Esc quits.
+    fn input_reply(&mut self, key: &str, decision: &Decision) -> Vec<Vec<u8>> {
+        if key != TRUST_KEY {
+            return Vec::new();
+        }
+        self.trust_asked = false;
+        match decision.verdict {
+            Verdict::Approve => vec![b"\r".to_vec()],
+            Verdict::Deny => vec![b"\x1b".to_vec()],
+        }
     }
 
     fn stop(&mut self) -> StopPlan {
@@ -498,6 +908,40 @@ mod tests {
     }
 
     #[test]
+    fn models_should_be_the_ones_codex_shows_in_its_picker() {
+        let answered = |stdout: &str| {
+            CodexAdapter.interpret_models(&ProbeResult {
+                probe: CodexAdapter.model_query("/d").unwrap().probe,
+                outcome: ProbeOutcome::Exited(ExitInfo {
+                    code: Some(0),
+                    signal: None,
+                }),
+                stdout: stdout.into(),
+                stderr: Vec::new(),
+            })
+        };
+        assert_eq!(
+            [
+                answered(
+                    r#"{"models":[
+                        {"slug":"hidden","display_name":"Hidden","visibility":"hide"},
+                        {"slug":"gpt-6-luna","display_name":"GPT-6-Luna","description":"Fast.","visibility":"list"}
+                    ]}"#
+                ),
+                answered("not json"),
+            ],
+            [
+                Ok(vec![AgentModel {
+                    id: "gpt-6-luna".into(),
+                    name: Some("GPT-6-Luna".into()),
+                    description: Some("Fast.".into()),
+                }]),
+                Err("codex debug models did not print its catalog".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
     fn launch_should_map_the_mode_and_end_with_the_prompt() {
         let l = CodexAdapter
             .launch(&request(json!({ "permission_mode": "plan" })))
@@ -514,6 +958,216 @@ mod tests {
                 .args
                 .iter()
                 .any(|a| a.starts_with("hooks={SessionStart="))
+        );
+        // A worktree path has dots, so it must never be part of a dotted key.
+        assert!(
+            l.plan
+                .args
+                .contains(&r#"projects={"/w/t"={trust_level="trusted"}}"#.to_owned())
+        );
+    }
+
+    /// The hash Codex 0.162.1 itself saved for this hook.
+    #[test]
+    fn a_trust_record_should_be_the_one_codex_would_save() {
+        let command = "/usr/bin/true";
+        assert_eq!(
+            [
+                trust_record("stop", command, 30),
+                trust_record("permission_request", command, 3600)
+            ],
+            [
+                (
+                    "/<session-flags>/config.toml:stop:0:0".to_owned(),
+                    "sha256:277db6aed273bedb309cc8407dab63b6f419a7e39c7f7cc673eec413cf659c81"
+                        .to_owned()
+                ),
+                (
+                    "/<session-flags>/config.toml:permission_request:0:0".to_owned(),
+                    "sha256:ba0c9557a7b3fa75c0a8b54f95b09fcdd82b79bbb29f78d9d30209b59dffdf36"
+                        .to_owned()
+                ),
+            ]
+        );
+    }
+
+    fn hook(d: &mut CodexDecoder, name: &str, payload: Value) -> HookOutcome {
+        d.on_hook(
+            &HookCall {
+                hook: name.into(),
+                args: vec![],
+                stdin: payload.to_string().into_bytes(),
+            },
+            0,
+        )
+    }
+
+    fn decoder() -> CodexDecoder {
+        CodexDecoder::new("/w/t".into())
+    }
+
+    fn screen(rows: &[&str], quiet_ms: i64) -> ScreenView {
+        ScreenView {
+            rows: rows.iter().map(|r| (*r).to_owned()).collect(),
+            quiet_ms,
+            ..ScreenView::default()
+        }
+    }
+
+    #[test]
+    fn a_permission_should_carry_the_command_and_codexs_reason() {
+        let mut d = decoder();
+        let out = hook(
+            &mut d,
+            "permission",
+            json!({ "tool_name": "Bash", "tool_input": { "command": "npm test", "description": "Run outside the sandbox?" } }),
+        );
+        let HookResponse::Hold(request) = out.response else {
+            panic!("not held");
+        };
+        assert_eq!(
+            (request.summary.as_str(), request.reason.as_deref()),
+            ("npm test", Some("Run outside the sandbox?"))
+        );
+        let ran = hook(
+            &mut d,
+            "post_tool",
+            json!({ "tool_name": "Bash", "tool_input": { "command": "npm test" } }),
+        );
+        assert!(matches!(
+            &ran.reports[0],
+            Report::ApprovalSettled {
+                outcome: SettledOutcome::Approved,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_patch_should_name_its_files() {
+        let mut d = decoder();
+        let patch =
+            "*** Begin Patch\n*** Add File: /w/t/a.js\n+x\n*** Delete File: b.js\n*** End Patch";
+        let call = json!({ "tool_name": "apply_patch", "tool_input": { "command": patch } });
+        assert_eq!(
+            hook(&mut d, "pre_tool", call.clone()).reports[1],
+            Report::Detail("Editing 2 files".into())
+        );
+        let changed = |path: &str, change| {
+            Report::Event(AgentEvent::FileChanged {
+                path: path.into(),
+                change,
+                from_path: None,
+            })
+        };
+        assert_eq!(
+            hook(&mut d, "post_tool", call).reports[2..],
+            [
+                changed("a.js", FileChange::Added),
+                changed("b.js", FileChange::Deleted)
+            ]
+        );
+    }
+
+    #[test]
+    fn an_interrupted_turn_should_not_read_as_working() {
+        let mut d = decoder();
+        let done = [
+            Report::Status(LiveStatus::Waiting(WaitReason::TurnDone)),
+            Report::Detail("Interrupted".into()),
+        ];
+        hook(&mut d, "prompt", json!({ "prompt": "go" }));
+        assert_eq!(hook(&mut d, "interrupt", json!({})).reports, done);
+        // A Codex without that hook: its clock stops on the screen.
+        hook(&mut d, "prompt", json!({ "prompt": "go" }));
+        assert_eq!(
+            d.on_screen(&screen(&["Working (6s • esc to interrupt)"], QUIET_MS), 0),
+            []
+        );
+        assert_eq!(d.on_screen(&screen(&["› Ask Codex"], QUIET_MS), 0), done);
+        assert_eq!(d.on_screen(&screen(&["› Ask Codex"], QUIET_MS), 0), []);
+    }
+
+    #[test]
+    fn a_failing_request_should_say_why_while_it_retries_and_when_it_gives_up() {
+        const BOX: &str = "› Ask Codex to do anything";
+        let mut d = decoder();
+        let retry = |n: u32| {
+            let row = format!("• Reconnecting... {n}/5 (6s • esc to interrupt)");
+            let why = "  └ Unexpected status 401 Unauthorized: Key expired., url: http://x/v1";
+            screen(&["› Say hi", "", &row, why, "", BOX], 0)
+        };
+        let told = |text: &str| Report::Detail(text.into());
+        hook(&mut d, "prompt", json!({ "prompt": "Say hi" }));
+        assert_eq!(
+            d.on_screen(&retry(4), 0),
+            [
+                Report::Status(LiveStatus::Waiting(WaitReason::Error)),
+                told("401 Unauthorized: Key expired. · trying again (4 of 5)"),
+            ]
+        );
+        assert_eq!(d.on_screen(&retry(4), 1_000), []);
+        assert_eq!(
+            d.on_screen(&retry(5), 2_000),
+            [told(
+                "401 Unauthorized: Key expired. · trying again (5 of 5)"
+            )]
+        );
+        let over = screen(
+            &[
+                "› Say hi",
+                "",
+                "■ unexpected status 401 Unauthorized: Key",
+                "expired., url: http://x/v1",
+                "",
+                BOX,
+            ],
+            QUIET_MS,
+        );
+        assert_eq!(
+            d.on_screen(&over, 3_000),
+            [
+                Report::Status(LiveStatus::Waiting(WaitReason::Error)),
+                told("401 Unauthorized: Key expired."),
+            ]
+        );
+        assert_eq!(d.on_screen(&over, 9_000), []);
+
+        // The next turn is interrupted: the old error isn't what ended it.
+        hook(&mut d, "prompt", json!({ "prompt": "Again" }));
+        let later = screen(
+            &["■ unexpected status 401", "", "› Again", "", BOX],
+            QUIET_MS,
+        );
+        assert_eq!(
+            d.on_screen(&later, 20_000),
+            [
+                Report::Status(LiveStatus::Waiting(WaitReason::TurnDone)),
+                told("Interrupted"),
+            ]
+        );
+    }
+
+    #[test]
+    fn start_questions_should_reach_you() {
+        let mut d = decoder();
+        let trust = screen(
+            &["Trust this folder? Codex can", "› 1. Trust and continue"],
+            600,
+        );
+        assert!(matches!(
+            &d.on_screen(&trust, 0)[..],
+            [Report::ApprovalRequested(_)]
+        ));
+        assert_eq!(d.on_screen(&trust, 0), []);
+        assert_eq!(d.input_reply(TRUST_KEY, &Decision::approve()), [b"\r"]);
+        let review = screen(&["Hooks need review", "› 1. Review hooks"], 600);
+        assert_eq!(
+            d.on_screen(&review, 0),
+            [
+                Report::Status(LiveStatus::Waiting(WaitReason::Question)),
+                Report::Detail("Hooks need review".into())
+            ]
         );
     }
 

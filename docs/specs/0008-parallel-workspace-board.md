@@ -7,6 +7,8 @@
 
 The board shows every open workspace at once, grouped by what it needs from you (needs you, working, ready to review, closed), each with its live status. A second view puts the live terminals of up to 12 running agents side by side. You move between workspaces entirely by keyboard. Decided in one pass; choices marked **Assumed** are the recommended option.
 
+**Changed by specs 0032 and 0033**: the groups are Needs you (the engine's `needs_you`, spec 0032, AC-3), Working, Your turn and Closed, and they are columns (spec 0033, AC-12). Unseen attention no longer moves a card. The project filter is the project's own board, opened from the sidebar.
+
 ## Requirements
 
 - **AC-1**: Several tasks run at once, one workspace each; the board lists every open workspace (and, when asked, merged and discarded ones) with its status badge, title, branch, agent and project.
@@ -29,4 +31,4 @@ Board state lives in the work store (spec 0007), keyed by workspace id. The term
 ## Consequences
 
 **Positive**: everything running is visible in one place and reachable without a mouse.
-**Negative**: a detached terminal replays up to 2 MiB when it scrolls back into view.
+**Negative**: a detached terminal is drawn again when it scrolls back into view (kilobytes since spec 0032).

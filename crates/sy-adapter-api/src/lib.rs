@@ -16,19 +16,27 @@
 mod b64;
 mod contract;
 mod hook;
+mod models;
+mod retry;
 mod scanner;
+mod text;
 
 pub use contract::*;
 pub use hook::{HookCommand, hook_command, shell_quote};
+pub use models::{model_answer, unique_models};
+pub use retry::{Attempt, Retries};
 pub use scanner::OutputScanner;
 /// The JSON library the contract's types use (`LaunchRequest::options`,
 /// `ApprovalRequest::raw`), re-exported so callers build those values with
 /// the same version.
 pub use serde_json;
+pub use text::{
+    clean_diff, cut_text, one_line, relative_to, replacement_diff, str_at, type_message,
+};
 
 /// The contract version this crate defines. Bumped on any breaking change to
 /// the traits or types below.
-pub const CONTRACT_VERSION: u32 = 2;
+pub const CONTRACT_VERSION: u32 = 3;
 
 /// Placeholder for the engine socket in agent options (spec 0028).
 pub const SIGNAL_SOCKET_PLACEHOLDER: &str = "{{switchyard.signal_socket}}";

@@ -30,6 +30,9 @@ pub fn generate() -> Value {
     add::<RunStatusChanged>(&mut generator);
     add::<RunAttachParams>(&mut generator);
     add::<RunAttachResult>(&mut generator);
+    add::<RunResized>(&mut generator);
+    add::<RunScreenParams>(&mut generator);
+    add::<RunScreenResult>(&mut generator);
     add::<RunOutput>(&mut generator);
     add::<RunInputParams>(&mut generator);
     add::<RunResizeParams>(&mut generator);
@@ -52,6 +55,7 @@ pub fn generate() -> Value {
     add::<EventSinceParams>(&mut generator);
     add::<EventSinceResult>(&mut generator);
     add::<RunResyncNeeded>(&mut generator);
+    add::<RunDetachParams>(&mut generator);
     add::<RunStopParams>(&mut generator);
     add::<LoginEnvStatus>(&mut generator);
     add::<LoginEnvInfo>(&mut generator);
@@ -71,6 +75,9 @@ pub fn generate() -> Value {
     add::<ApprovalCursor>(&mut generator);
     add::<ApprovalListParams>(&mut generator);
     add::<ApprovalListResult>(&mut generator);
+    add::<ApprovalRecord>(&mut generator);
+    add::<ApprovalHistoryParams>(&mut generator);
+    add::<ApprovalHistoryResult>(&mut generator);
     add::<ApprovalVerdict>(&mut generator);
     add::<ApprovalRespondParams>(&mut generator);
     add::<ApprovalRespondResult>(&mut generator);
@@ -125,8 +132,8 @@ pub fn generate() -> Value {
         "x-protocol": { "major": PROTOCOL.major, "minor": PROTOCOL.minor },
         "x-limits": {
             "max_line_bytes": crate::MAX_LINE_BYTES,
+            "max_engine_line_bytes": crate::MAX_ENGINE_LINE_BYTES,
             "max_input_bytes": crate::MAX_INPUT_BYTES,
-            "max_replay_bytes": crate::MAX_REPLAY_BYTES,
             "max_log_read_bytes": crate::MAX_LOG_READ_BYTES,
             "client_queue_bytes": crate::CLIENT_QUEUE_BYTES,
         },

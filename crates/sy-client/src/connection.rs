@@ -11,8 +11,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sy_protocol::{
-    ClientKind, HelloParams, HelloResult, Message, PROTOCOL, RpcError, methods, notification_line,
-    request_line,
+    ClientKind, ErrorCode, HelloParams, HelloResult, MAX_LINE_BYTES, Message, PROTOCOL, RpcError,
+    methods, notification_line, request_line,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -96,8 +96,16 @@ impl Connection {
 
         let reader_inner = Arc::clone(&inner);
         tokio::spawn(async move {
-            let mut lines = transport::line_reader(read);
-            while let Some(Ok(line)) = lines.next().await {
+            let mut lines = transport::engine_line_reader(read);
+            while let Some(next) = lines.next().await {
+                let line = match next {
+                    Ok(line) => line,
+                    Err(err) => {
+                        // Say why: to the user this looks like the engine stopping.
+                        tracing::error!(err = %sy_log::chain(&err), "reading from the engine failed, closing the connection");
+                        break;
+                    }
+                };
                 match Message::parse(&line) {
                     Ok(Message::Response { id, outcome }) => {
                         let waiter = id
@@ -164,14 +172,14 @@ impl Connection {
             return Err(CallError::Closed);
         }
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let line = request_line(&Value::from(id), method, &params);
+        // The engine would close the connection, and with it every other call.
+        if line.len() > MAX_LINE_BYTES {
+            return Err(CallError::Rpc(too_large(method, line.len())));
+        }
         let (tx, rx) = oneshot::channel();
         self.inner.pending_lock().insert(id, tx);
-        if self
-            .inner
-            .out
-            .send(request_line(&Value::from(id), method, &params))
-            .is_err()
-        {
+        if self.inner.out.send(line).is_err() {
             self.inner.pending_lock().remove(&id);
             return Err(CallError::Closed);
         }
@@ -184,10 +192,11 @@ impl Connection {
 
     /// Send a notification (no response expected).
     pub fn notify(&self, method: &str, params: &Value) -> Result<(), CallError> {
-        self.inner
-            .out
-            .send(notification_line(method, params))
-            .map_err(|_| CallError::Closed)
+        let line = notification_line(method, params);
+        if line.len() > MAX_LINE_BYTES {
+            return Err(CallError::Rpc(too_large(method, line.len())));
+        }
+        self.inner.out.send(line).map_err(|_| CallError::Closed)
     }
 
     /// True once the engine side of the connection is gone.
@@ -200,6 +209,13 @@ impl Connection {
         let mut closed = self.inner.closed.clone();
         let _ = closed.wait_for(|c| *c).await;
     }
+}
+
+fn too_large(method: &str, bytes: usize) -> RpcError {
+    RpcError::new(
+        ErrorCode::MessageTooLarge,
+        format!("{method} is {bytes} bytes, over the {MAX_LINE_BYTES} byte limit"),
+    )
 }
 
 impl Inner {

@@ -5,6 +5,10 @@
   width: min(620px, calc(100vw - 48px));
 }
 
+.sy-welcome-logo {
+  padding: var(--sy-space-5) var(--sy-space-5) var(--sy-space-1);
+}
+
 .sy-welcome .sy-dialog-header {
   padding-top: var(--sy-space-5);
 }
@@ -15,7 +19,7 @@
 }
 
 .sy-welcome .sy-dialog-body {
-  min-height: min(388px, calc(100vh - 260px));
+  min-height: min(388px, calc(100vh - 304px));
 }
 
 .sy-welcome-checks {

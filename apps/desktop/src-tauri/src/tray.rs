@@ -39,7 +39,12 @@ pub fn create(app: &mut App) -> tauri::Result<()> {
             QUIT => crate::quit::request(app),
             _ => {}
         });
-    if let Some(icon) = app.default_window_icon() {
+    if cfg!(target_os = "macos") {
+        // A template image: macOS draws it black or white to suit the menu bar.
+        builder = builder
+            .icon(tauri::include_image!("icons/tray.png"))
+            .icon_as_template(true);
+    } else if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;

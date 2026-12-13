@@ -38,10 +38,19 @@ Themes: `data-theme="light" | "dark"` on `<html>`, from the `ui.theme` setting (
 | `SplitPane.tsx` | Two panes with a divider you can drag or move with the arrow keys |
 | `toasts.tsx` | `toast()` with `Toasts` |
 | `time.tsx` | `Age`, `Elapsed`: times that keep themselves current |
+| `Logo.tsx` | `Logo`: the mark and the name, in the text's color |
 | `commands.tsx`, `keymap.ts` | `useCommands` (palette, menu bar and keys in one), `useShortcuts` |
 | `roving.ts` | `useRoving`: arrow keys, Home, End and typeahead in a list |
 
 Every screen starts with a `Toolbar` (`src/shell/Toolbar.tsx`), which is also the window's title bar: title, one line of detail, and its actions at the right.
+
+## The logo
+
+Two parallel tracks and a route that switches between them, which together read as an S. Drawings: `src-tauri/icons/source/`.
+
+- `icon.svg`: the app icon, on Apple's 1024 grid. `icon-small.svg`: the same with thicker tracks on whole pixels, for 16 and 32 px.
+- `tray.svg`: black on clear, for the menu bar, where macOS picks the color. `mark.svg`: the mark alone.
+- Orange (`#ff7a1a`) is for the app icon only. In the app the mark is one color, because color means status.
 
 ## Rules
 

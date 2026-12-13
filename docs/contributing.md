@@ -38,6 +38,8 @@ Useful commands (all in [AGENTS.md](../AGENTS.md)):
 cargo build --workspace && pnpm build
 cargo test --workspace && pnpm test
 pnpm test:e2e            # Playwright through sy-devbridge (first: playwright install webkit)
+pnpm check:all           # every check CI runs on macOS, with a summary at the end
+pnpm stop:all            # stop what your projects run in a terminal (--list only shows it)
 pnpm protocol:gen        # after changing sy-protocol
 cargo fmt --all && cargo clippy --workspace --all-targets --all-features -- -D warnings
 pnpm typecheck && pnpm lint && pnpm format:check

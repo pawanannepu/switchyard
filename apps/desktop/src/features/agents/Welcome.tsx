@@ -14,6 +14,7 @@ import {
   Button,
   Dialog,
   Icon,
+  Logo,
   Select,
   Spinner,
   StatusMark,
@@ -329,7 +330,14 @@ function WelcomeDialog({
   return (
     <Dialog
       className="sy-welcome"
-      top={<Steps step={step} />}
+      top={
+        <>
+          <div className="sy-welcome-logo">
+            <Logo size={18} />
+          </div>
+          <Steps step={step} />
+        </>
+      }
       title={title}
       description={intro}
       onClose={onFinish}

@@ -16,3 +16,4 @@ export * from "./keymap.ts";
 export * from "./modal.ts";
 export * from "./toasts.tsx";
 export { Icon } from "./icons.tsx";
+export { Logo } from "./Logo.tsx";

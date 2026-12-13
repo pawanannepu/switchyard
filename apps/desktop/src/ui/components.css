@@ -1336,3 +1336,13 @@ body:has(.sy-composer) .sy-toasts {
   border-radius: var(--sy-radius-pill);
   background-clip: padding-box;
 }
+
+/* The mark and the name (Logo.tsx). */
+.sy-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--sy-text-lg);
+  font-weight: var(--sy-weight-bold);
+  letter-spacing: -0.015em;
+}

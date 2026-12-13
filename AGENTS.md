@@ -27,6 +27,8 @@ cargo fmt --all && cargo clippy --workspace --all-targets --all-features -- -D w
 pnpm typecheck && pnpm lint && pnpm format:check
 pnpm boundaries:check && pnpm protocol:check
 cargo deny --all-features check       # licences, advisories, bans, sources (deny.toml)
+pnpm check:all                        # every gate above in one run, with a summary
+pnpm stop:all                         # stop what runs in a terminal in any project beside this one (--list only shows it)
 ```
 
 ## Specs

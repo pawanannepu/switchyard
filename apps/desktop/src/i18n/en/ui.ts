@@ -22,6 +22,7 @@ export const ui = {
     paused: "Paused",
   },
   common: {
+    appName: "switchyard",
     cancel: "Cancel",
     close: "Close",
     typeToConfirm: (text: string) => `Type “${text}” to confirm`,

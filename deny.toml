@@ -22,6 +22,8 @@ allow = [
   "Apache-2.0 WITH LLVM-exception",
   "BSD-3-Clause",
   "CC0-1.0",
+  # ring, rustls-webpki and untrusted: the TLS stack of the updater.
+  "ISC",
   "MIT",
   "MIT-0",
   "MPL-2.0",

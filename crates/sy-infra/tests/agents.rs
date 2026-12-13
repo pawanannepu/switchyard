@@ -206,7 +206,9 @@ fn a_held_zombie_should_read_as_gone_and_never_be_signalled() {
     let started = table.started_at(child.pid);
     child.process.wait().unwrap();
     assert!(exists(child.pid), "the zombie should still be held");
-    assert_eq!(table.started_at(child.pid), None);
+    // macOS leaves a zombie out of the table, Linux lists it as one. Both are gone.
+    let state = table.started_at(child.pid);
+    assert!(state.is_none_or(|s| s.zombie), "{state:?}");
     let at = started.map_or(0, |s| s.started_at_ms);
     assert_eq!(
         table.signal(child.pid, at, ProcSignal::Kill),

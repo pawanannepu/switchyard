@@ -32,9 +32,12 @@ const rules = {
   "sy-adapter-api": { allow: ["serde", "serde_json", "thiserror", "vte"] },
   "sy-core": {
     // spec 0002 adds uuid (typed ids) and async-trait (the `Store` port as `Arc<dyn Store>`)
-    allow: ["sy-adapter-api", "serde", "tokio", "thiserror", "tracing", "uuid", "async-trait"],
+    // spec 0005 adds sy-log (`Redacted`, `chain`)
+    allow: ["sy-adapter-api", "sy-log", "serde", "tokio", "thiserror", "tracing", "uuid", "async-trait"],
     forbid: ["sy-infra", "sy-daemon", TAURI, isAdapter, ...STORAGE],
   },
+  // spec 0005: every process logs through it, so it depends on no workspace crate
+  "sy-log": { allowWorkspace: [], forbid: ["sy-core", "sy-infra", "sy-daemon", TAURI, isAdapter] },
   "sy-infra": { forbid: ["sy-daemon", TAURI, isAdapter] },
   "sy-daemon": { forbid: [TAURI] },
   "sy-devbridge": { forbid: ["sy-core", "sy-infra", "sy-daemon", TAURI, isAdapter] },
@@ -91,8 +94,9 @@ for (const id of workspace) {
   }
 }
 
-// OS specific code only in sy-infra, sy-client and src-tauri.
-const osAllowed = ["crates/sy-infra", "crates/sy-client", "apps/desktop/src-tauri"];
+// OS specific code only in sy-infra, sy-client and src-tauri, plus the one file
+// of sy-log that sets log file modes (spec 0005).
+const osAllowed = ["crates/sy-infra/", "crates/sy-client/", "apps/desktop/src-tauri/", "crates/sy-log/src/rotate.rs"];
 const osPattern = /cfg\((target_os|unix|windows)|cfg\(not\((target_os|unix|windows)/;
 function walk(dir) {
   for (const entry of readdirSync(dir)) {

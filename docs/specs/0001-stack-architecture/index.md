@@ -106,19 +106,20 @@ These rules keep "a new agent never touches the core" and "nothing in the core t
 | Crate | May depend on | Must never depend on |
 |---|---|---|
 | `sy-protocol` | serde, schemars | anything else in the workspace |
-| `sy-client` | `sy-protocol`, tokio, serde_json, `dirs` (or similar for OS paths) | `sy-core`, `sy-infra`, any adapter, tauri |
+| `sy-client` | `sy-protocol`, `sy-log`, tokio, serde_json, `dirs` (or similar for OS paths) | `sy-core`, `sy-infra`, any adapter, tauri |
 | `sy-adapter-api` | serde, serde_json, thiserror, vte (changed by [spec 0003](../0003-agent-adapter-contract-fake-agent/index.md): the contract is pure and synchronous) | `sy-core`, `sy-infra`, any adapter |
-| `sy-core` | `sy-adapter-api`, serde, tokio, thiserror, tracing | `sy-infra`, any adapter, tauri, rusqlite, portable-pty, keyring. No `cfg(target_os)` code. |
-| `sy-infra` | `sy-core` (to implement its ports), rusqlite, portable-pty, keyring, sysinfo (spec 0004) | `sy-daemon`, tauri, any adapter |
+| `sy-log` (added by [spec 0005](../0005-logging-diagnostics/index.md)) | no workspace crate | every workspace crate |
+| `sy-core` | `sy-adapter-api`, `sy-log`, serde, tokio, thiserror, tracing | `sy-infra`, any adapter, tauri, rusqlite, portable-pty, keyring. No `cfg(target_os)` code. |
+| `sy-infra` | `sy-core` (to implement its ports), `sy-log`, rusqlite, portable-pty, keyring, sysinfo (spec 0004) | `sy-daemon`, tauri, any adapter |
 | `sy-adapters/*` | `sy-adapter-api` only (plus general utility crates) | `sy-core`, `sy-infra`, any other adapter |
 | `sy-daemon` | everything above | tauri |
-| `apps/desktop/src-tauri` | `sy-protocol`, `sy-client`, tauri and its plugins | `sy-core`, `sy-infra`, `sy-daemon`, adapters |
-| `sy-devbridge` (dev and test only) | `sy-protocol`, `sy-client` | everything else |
+| `apps/desktop/src-tauri` | `sy-protocol`, `sy-client`, `sy-log`, tauri and its plugins | `sy-core`, `sy-infra`, `sy-daemon`, adapters |
+| `sy-devbridge` (dev and test only) | `sy-protocol`, `sy-client`, `sy-log` | everything else |
 | `sy-signal` (hook helper, bundled beside `switchyardd`, spec 0003) | `sy-protocol`, `sy-client` | everything else |
 | `sy-fake-agent` (dev and test only, spec 0003) | no workspace crate | every workspace crate |
 | UI (`apps/desktop/src`) | `packages/protocol-ts`, React and the UI libraries | Tauri's file system, shell or HTTP plugins |
 
-Operating system specific code (`cfg(target_os)`) lives only in `sy-infra`, `sy-client` (path and socket details only) and `src-tauri`. There is exactly one data dir and socket path resolver, in `sy-client`. The engine, the app host and the dev bridge all call it, so they can never disagree about where the socket is. Each adapter registers itself with the daemon at startup, so adding one touches `sy-adapters/<new>/` plus one registration line in `sy-daemon`, and nothing in `sy-core`.
+Operating system specific code (`cfg(target_os)`) lives only in `sy-infra`, `sy-client` (path and socket details only) and `src-tauri`, plus the log file modes in `sy-log`'s `rotate.rs` (spec 0005). There is exactly one data dir and socket path resolver, in `sy-client`. The engine, the app host and the dev bridge all call it, so they can never disagree about where the socket is. Each adapter registers itself with the daemon at startup, so adding one touches `sy-adapters/<new>/` plus one registration line in `sy-daemon`, and nothing in `sy-core`.
 
 ### Engine protocol (the contract every client speaks)
 

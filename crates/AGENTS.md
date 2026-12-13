@@ -30,7 +30,7 @@ pnpm boundaries:check                          # enforces the dependency table
 ## Conventions
 
 - Dependency direction is the spec table, checked by `scripts/check-boundaries.mjs`. `sy-core` never depends on `sy-infra`, an adapter, tauri, rusqlite, portable-pty or keyring.
-- `cfg(target_os)` / `cfg(unix|windows)` only in `sy-infra`, `sy-client` (paths and socket details) and `src-tauri`.
+- `cfg(target_os)` / `cfg(unix|windows)` only in `sy-infra`, `sy-client` (paths and socket details) and `src-tauri`, plus the log file modes in `sy-log/src/rotate.rs`.
 - New ports are traits in `sy-core`; their real implementations go in `sy-infra`, test doubles beside the tests.
 - Adding an agent touches only `sy-adapters/<new>/` plus one registration line in `sy-daemon`.
 - Errors: `thiserror` enums in library crates, `anyhow` only in binaries (`sy-daemon`, `sy-devbridge`). Protocol error codes live once in `sy-protocol`.
